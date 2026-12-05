@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'common.dart';
+import 'network_section.dart';
+import 'update_section.dart';
 
 class SystemTab extends StatefulWidget {
   const SystemTab({super.key});
@@ -13,7 +15,6 @@ class _SystemTabState extends State<SystemTab> {
   List<dynamic> _phones = [];
   String _you = '';
   double? _brightness;
-  bool _checking = false;
 
   @override
   void initState() {
@@ -45,8 +46,9 @@ class _SystemTabState extends State<SystemTab> {
   }
 
   Future<void> _hotspot() async {
-    final name = TextEditingController(text: '${_net['hotspot_name'] ?? _net['hotspot.name'] ?? ''}');
-    final pass = TextEditingController();
+    // ozark-net status calls the hotspot's name hotspot.ssid
+    final name = TextEditingController(text: '${_net['hotspot.ssid'] ?? ''}');
+    final pass = TextEditingController(text: '${_net['hotspot.password'] ?? ''}');
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
@@ -74,17 +76,17 @@ class _SystemTabState extends State<SystemTab> {
     final radio = RadioScope.of(context);
     final theme = Theme.of(context);
     final dark = radio.dash['mode'] == 'dark';
-    final netRows = _net.entries.where((e) => '${e.value}'.isNotEmpty && !e.key.contains('password') && !e.key.contains('key')).take(10);
 
     return RefreshIndicator(
       onRefresh: _load,
-      child: ListView(children: [
+      child: ListView(padding: const EdgeInsets.only(bottom: 110), children: [
+        // The radio's own screen
         SectionCard(
-          title: 'Screen',
+          title: 'Radio screen',
           child: Column(children: [
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Dark mode'),
+              title: const Text('Dark mode on the radio'),
               value: dark,
               onChanged: (v) => act(context, () => radio.call('dash.theme', {'mode': v ? 'dark' : 'light'})),
             ),
@@ -102,52 +104,18 @@ class _SystemTabState extends State<SystemTab> {
                 ),
               ),
             ]),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Imperial units in this app'),
-              subtitle: const Text('mph, °F, psi'),
-              value: radio.imperial,
-              onChanged: radio.setImperial,
-            ),
           ]),
         ),
-        SectionCard(
-          title: 'Radio',
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text([radio.radioName, if ('${_info['version'] ?? ''}'.isNotEmpty) 'version ${_info['version']}'].join(' · '),
-                style: theme.textTheme.bodyLarge),
-            if (_info['uptime_s'] != null) Text('On for ${(asInt(_info['uptime_s']) / 3600).toStringAsFixed(1)} h'),
-            const SizedBox(height: 8),
-            Text('Software update: ${_update['available.version'] != null ? 'version ${_update['available.version']} available' : _update['state'] ?? 'unknown'}'),
-            Row(children: [
-              TextButton.icon(
-                icon: _checking ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.system_update),
-                label: const Text('Check for updates'),
-                onPressed: _checking
-                    ? null
-                    : () async {
-                        setState(() => _checking = true);
-                        final r = await act(context, () => radio.call('system.update.check'));
-                        if (mounted) {
-                          setState(() {
-                            _checking = false;
-                            if (r != null) _update = asMap(r);
-                          });
-                        }
-                      },
-              ),
-            ]),
-            const Text('Updates are installed on the radio itself (Settings > Update).'),
-          ]),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 6),
+          child: Text('Software', style: theme.textTheme.titleMedium),
         ),
-        SectionCard(
-          title: 'Network',
-          trailing: TextButton(onPressed: _hotspot, child: const Text('Change Wi-Fi')),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (_net.isEmpty) const Text('Not available'),
-            for (final e in netRows) Text('${e.key}: ${e.value}'),
-          ]),
+        UpdateSection(status: _update, info: _info, onRefresh: _load),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 6),
+          child: Text('Network', style: theme.textTheme.titleMedium),
         ),
+        NetworkSection(net: _net, onChangeWifi: _hotspot),
         SectionCard(
           title: 'Phones that control this radio',
           child: Column(children: [
@@ -172,7 +140,7 @@ class _SystemTabState extends State<SystemTab> {
         Padding(
           padding: const EdgeInsets.all(16),
           child: Wrap(spacing: 12, runSpacing: 8, children: [
-            OutlinedButton.icon(icon: const Icon(Icons.link_off), label: const Text('Disconnect'), onPressed: radio.detach),
+            OutlinedButton.icon(icon: const Icon(Icons.link_off), label: const Text('Disconnect'), onPressed: radio.disconnect),
             OutlinedButton.icon(
               icon: const Icon(Icons.delete_outline),
               label: const Text('Forget this radio'),

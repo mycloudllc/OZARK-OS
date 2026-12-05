@@ -6,6 +6,7 @@
 #   ozark-update check [--auto]      ask the update feed for a newer version
 #   ozark-update download            download the newer version it found
 #   ozark-update install [FILE.swu]  install FILE, or the download, into the other slot
+#   ozark-update import FILE [NAME]  take FILE (sent from the phone app) as the download
 #   ozark-update usb                 look for .swu files on USB drives
 #   ozark-update usb-release         unmount the USB drives usb mounted
 #   ozark-update reboot              restart; into the new system once installed
@@ -316,6 +317,44 @@ install() {
     echo "done"
 }
 
+# A file sent from the phone app (ozark-remoted): check it's an update for
+# this radio and newer than what runs, then make it the download, as if the
+# feed had offered it. Settings > Update then offers to install it. Prints
+# version= and build=; moves FILE away (or deletes it if it's no good).
+import_file() {
+    file=$1
+    name=${2:-$(basename "$1")}
+    [ -f "$file" ] || fail "No update file: $file"
+    lock
+    if ! "$helper" swu-version "$file" > "$run/swu" 2>/dev/null; then
+        rm -f "$file"
+        fail "$name isn't an Ozark OS update file."
+    fi
+    version=$(value version "$run/swu")
+    build=$(value description "$run/swu" | sed -n 's/.*(build \([0-9]*\)).*/\1/p')
+    if ! newer "$version" "$build"; then
+        rm -f "$file"
+        fail "This radio already runs version $(this_version) (build $(this_build)); $name is version $version${build:+ (build $build)}."
+    fi
+    rm -f "$download.part"
+    mv "$file" "$download"
+    {
+        echo "newer=yes"
+        echo "version=$version"
+        echo "build=$build"
+        echo "url=phone:$name"
+        echo "sha256=$(sha256sum "$download" | cut -d' ' -f1)"
+        echo "size=$(stat -c %s "$download")"
+        echo "notes=Sent from the phone app ($name)"
+        echo "checked=$(date +%s)"
+        echo "source=phone"
+    } > "$available_file.tmp"
+    mv "$available_file.tmp" "$available_file"
+    sync
+    echo "version=$version"
+    echo "build=$build"
+}
+
 # Mounts USB drives read-only and lists their .swu files: swu=PATH|VERSION
 usb() {
     mkdir -p "$run/usb"
@@ -465,6 +504,7 @@ case "$cmd" in
     check) check "$@" ;;
     download) download ;;
     install) install "$@" ;;
+    import) import_file "$@" ;;
     usb) usb ;;
     usb-release) usb_release ;;
     reboot) do_reboot ;;

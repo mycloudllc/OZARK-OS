@@ -43,3 +43,6 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# tool/mock_radio.dart: phones paired with the mock radio
+/tool/.mock_radio_clients.json

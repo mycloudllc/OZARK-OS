@@ -28,6 +28,17 @@ Phones are listed, and removed, in **Settings > Bluetooth > Phone app** on the r
 Wi-Fi is only accepted from local addresses (the hotspot, a wired LAN), never from LTE.
 Bluetooth LE is not link-encrypted in version 1: the token is what keeps others out.
 
+## First run and reconnecting
+
+With no radio saved, the app opens a setup wizard: welcome, Bluetooth or the radio's Wi-Fi,
+find the radio, pair with the on-screen code, done. After that it reconnects to the last
+radio by itself when it opens (its Wi-Fi address first, then Bluetooth), with **Choose
+another way** to stop and pick by hand. Coming back to the app from the background does the
+same if the link dropped meanwhile, unless you tapped **Disconnect**. While the app is open, a
+dropped link or a radio it couldn't reach is retried quietly (after 3, 5, 10 and 20 s, then every
+30 s), shown on the connect screen with **Try now** and **Stop**. **+** on the connect screen adds another radio;
+forgetting the last one brings the wizard back.
+
 ## The radio side
 
 `ozark-remoted.service`. Its log says how each transport is doing:
@@ -64,7 +75,17 @@ Icon: the Ozark Mountain Technologies badge (`branding/ozark-badge.svg`), in
 size. Colours follow the phone's accent (Material You, Android 12+); elsewhere the Ozark
 orange.
 
-Tests: `flutter test` (protocol framing and client). `flutter test --tags screens
+Mock radio, for trying the app without the vehicle: `dart run tool/mock_radio.dart` on a PC
+on the same network as the phone; in the app pick the radio's Wi-Fi and enter the PC's address
+(printed at start). The pairing code shows in its console. It has made-up media, lights and
+vehicle data that change, and keys to drop the link (`d`), go offline for 30 s (`o`) or remove
+every phone (`r`), to try reconnecting and pairing again. The app's **Search** on the Wi-Fi option finds it
+(it tries the hotspot address 10.42.0.1, then every address of the phone's Wi-Fi network on
+port 54546). Under **Radio > Software > Send an update file**, the mock takes any `.swu`
+file and stages it as version 1.2.0. An address can carry a port
+(`192.168.1.20:54600`) for one started with `--port`.
+
+Tests: `flutter test` (protocol framing and client, and the client against the mock radio). `flutter test --tags screens
 --run-skipped --update-goldens test/screens_test.dart` renders the screens into
 `test/screens/`. `dart run tool/smoke.dart <radio> <token>` talks to a real radio with the
 app's protocol code.

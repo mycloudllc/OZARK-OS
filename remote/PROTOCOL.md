@@ -179,6 +179,25 @@ Values are SI (`speed_kmh`, `coolant_c`, ...); convert in the app. Events: `vehi
 Changing the hotspot's name or password disconnects every phone on Wi-Fi, this one included.
 Installing updates isn't offered remotely: it's started on the radio, where its warning shows.
 
+### Sending an update file
+
+A phone can send an update file (`.swu`) for the radio to install. **Wi-Fi only** (`unavailable` over
+Bluetooth: too slow), one file at a time for the whole radio (`busy` while another phone sends one).
+
+| Method | Params | Result |
+|---|---|---|
+| `system.update.upload.begin` | `name` (ends in `.swu`), `size` (bytes, up to 2 GB) | `chunk`: the most bytes per piece (32768) |
+| `system.update.upload.chunk` | `offset` (bytes sent so far), `data` (base64, 1 to `chunk` bytes) | `received` |
+| `system.update.upload.finish` | | `version`, `build`, `sha256` of the file |
+| `system.update.upload.cancel` | | `ok` |
+
+Pieces go in order (`bad_params` names the `offset` expected otherwise); a phone may send a few before
+the answers come back. `begin` again starts over. Nothing sent for a minute, or the phone disconnecting,
+drops the file. `finish` hands it to `ozark-update import`, which checks it's an Ozark OS update for this
+radio, newer than what it runs, and stages it like a download (`failed` with the reason otherwise; this
+can take a minute). It's then installed on the radio: Settings > Update offers it, and
+`system.update.status` shows `available.source=phone` and `downloaded=yes`.
+
 ## D-Bus (on the radio)
 
 `org.ozark.Remote1` at `/org/ozark/Remote1`: `GetStatus()`, `ListClients()`, `RevokeClient(s id)`,

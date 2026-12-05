@@ -40,6 +40,8 @@ dependencies:
   flutter_secure_storage: ^9.2.2
   # The phone's accent colour (Android 12+ Material You); the Ozark orange elsewhere
   dynamic_color: 1.7.0  # pinned: 1.8+ needs a newer Flutter than 3.27
+  # Picking an update file (.swu) to send to the radio (pinned to the Flutter 3.27 era)
+  file_picker: 8.1.7
 
 dev_dependencies:
   flutter_test:

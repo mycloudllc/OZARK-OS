@@ -11,6 +11,7 @@
 #include "clients.h"
 
 class Bridge;
+class UpdateUpload;
 
 // One connected phone, over Wi-Fi (WebSocket) or Bluetooth LE. A transport
 // turns its bytes into whole JSON messages and back.
@@ -69,6 +70,7 @@ class Remote : public QObject {
 
     ClientStore store;
     Bridge *bridge;
+    UpdateUpload *upload;  // an update file coming from a phone
     QList<QPointer<Session>> sessions;
     Pairing pairing;
     QTimer pairing_timer;

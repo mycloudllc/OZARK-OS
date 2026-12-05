@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'color_wheel.dart';
 import 'common.dart';
+import 'theme.dart';
 
 /// lighting/PROTOCOL.md: pattern ids, in the radio's order
 const patterns = [
@@ -24,7 +26,7 @@ class LightsTab extends StatelessWidget {
     final radio = RadioScope.of(context);
     final status = asMap(radio.lighting['status']);
     final looks = asMap(radio.lighting['zones']);
-    return ListView(children: [
+    return ListView(padding: const EdgeInsets.only(bottom: 110), children: [
       if (status.isNotEmpty && status['connected'] != true)
         const Padding(
           padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -62,10 +64,32 @@ class _ZoneState extends State<_Zone> {
     if (pattern != 0) _lastPattern = pattern;
     final color = parseColor(look['color']);
     final on = pattern != 0;
+    final theme = Theme.of(context);
     return SectionCard(
-      title: zones[widget.zone],
-      trailing: Switch(value: on, onChanged: (v) => _set({'pattern': v ? _lastPattern : 0})),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        // The zone, its colour glowing while on, and the switch
+        Row(children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: on ? color : Ozark.cardHigh,
+              boxShadow: on ? [BoxShadow(color: color.withValues(alpha: 0.55), blurRadius: 18, spreadRadius: 1)] : null,
+            ),
+            child: Icon(widget.zone == 'E' ? Icons.highlight : Icons.light,
+                size: 22, color: on ? (color.computeLuminance() > 0.5 ? Ozark.onAccent : Colors.white) : Ozark.muted),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(zones[widget.zone] ?? widget.zone, style: theme.textTheme.titleMedium),
+              Text(on ? patterns[pattern.clamp(0, patterns.length - 1)] : 'Off', style: theme.textTheme.labelMedium),
+            ]),
+          ),
+          Switch(value: on, onChanged: (v) => _set({'pattern': v ? _lastPattern : 0})),
+        ]),
+        const SizedBox(height: 16),
         Wrap(spacing: 10, runSpacing: 10, children: [
           for (final c in swatches)
             InkWell(
@@ -79,25 +103,38 @@ class _ZoneState extends State<_Zone> {
                   shape: BoxShape.circle,
                   border: Border.all(
                     width: colorHex(c) == colorHex(color) ? 3 : 1,
-                    color: colorHex(c) == colorHex(color) ? Theme.of(context).colorScheme.primary : Colors.black26,
+                    color: colorHex(c) == colorHex(color) ? Ozark.text : Ozark.line,
                   ),
                 ),
               ),
             ),
-        ]),
-        const SizedBox(height: 8),
-        // Any colour: the hue
-        Row(children: [
-          const Icon(Icons.palette_outlined),
-          Expanded(
-            child: Slider(
-              value: HSVColor.fromColor(color).hue,
-              max: 360,
-              onChangeEnd: (h) => _set({'color': colorHex(HSVColor.fromAHSV(1, h, 1, 1).toColor())}),
-              onChanged: (_) {},
+          // Any colour: the wheel
+          Tooltip(
+            message: 'Colour wheel',
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => showColorSheet(context, zone: widget.zone, title: zones[widget.zone] ?? widget.zone, look: look),
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: const SweepGradient(colors: [
+                    Color(0xFFFF0000), Color(0xFFFFFF00), Color(0xFF00FF00), Color(0xFF00FFFF),
+                    Color(0xFF0000FF), Color(0xFFFF00FF), Color(0xFFFF0000),
+                  ]),
+                  // A colour from the wheel (none of the swatches): ringed like a chosen swatch
+                  border: Border.all(
+                    width: swatches.any((c) => colorHex(c) == colorHex(color)) ? 1 : 3,
+                    color: swatches.any((c) => colorHex(c) == colorHex(color)) ? Ozark.line : Ozark.text,
+                  ),
+                ),
+                child: Icon(Icons.add, size: 18, color: Colors.white.withValues(alpha: 0.9)),
+              ),
             ),
           ),
         ]),
+        const SizedBox(height: 8),
         Row(children: [
           const Icon(Icons.brightness_6_outlined),
           Expanded(
@@ -128,7 +165,9 @@ class _ZoneState extends State<_Zone> {
         ]),
         DropdownButtonFormField<int>(
           value: pattern.clamp(0, patterns.length - 1),
-          decoration: const InputDecoration(labelText: 'Pattern', border: OutlineInputBorder()),
+          decoration: const InputDecoration(labelText: 'Pattern'),
+          dropdownColor: Ozark.cardHigh,
+          borderRadius: BorderRadius.circular(16),
           items: [for (var i = 0; i < patterns.length; i++) DropdownMenuItem(value: i, child: Text(patterns[i]))],
           onChanged: (v) => v == null ? null : _set({'pattern': v}),
         ),

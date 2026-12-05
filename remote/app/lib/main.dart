@@ -1,4 +1,3 @@
-import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 
 import 'radio_model.dart';
@@ -6,50 +5,86 @@ import 'ui/common.dart';
 import 'ui/connect_screen.dart';
 import 'ui/home_screen.dart';
 import 'ui/pair_screen.dart';
+import 'ui/setup_wizard.dart';
+import 'ui/startup_screen.dart';
+import 'ui/theme.dart';
 
 void main() {
-  runApp(OzarkRemoteApp(model: RadioModel()));
+  // The saved radios are in the Keychain / Keystore: platform channels before runApp
+  WidgetsFlutterBinding.ensureInitialized();
+  // First run: the setup wizard; after that, straight back to the last radio
+  final model = RadioModel()..start();
+  runApp(OzarkRemoteApp(model: model));
 }
 
 class OzarkRemoteApp extends StatelessWidget {
   final RadioModel model;
-  final ThemeMode themeMode;
-  const OzarkRemoteApp({super.key, required this.model, this.themeMode = ThemeMode.system});
-
-  // Ozark brand orange (the About page's "TECHNOLOGIES"): the accent where the
-  // phone doesn't offer one (iPhone, Android before 12)
-  static const brand = Color(0xFFC8602B);
+  /// Overrides the saved light/dark choice (the screenshot tests)
+  final ThemeMode? themeMode;
+  const OzarkRemoteApp({super.key, required this.model, this.themeMode});
 
   @override
   Widget build(BuildContext context) {
-    // The phone's own accent colour (Material You on Android 12+)
-    return DynamicColorBuilder(builder: (ColorScheme? light, ColorScheme? dark) {
-      final lightScheme = light?.harmonized() ?? ColorScheme.fromSeed(seedColor: brand);
-      final darkScheme = dark?.harmonized() ?? ColorScheme.fromSeed(seedColor: brand, brightness: Brightness.dark);
-      return RadioScope(
-        notifier: model,
-        child: MaterialApp(
+    return RadioScope(
+      notifier: model,
+      child: ValueListenableBuilder<ThemeMode>(
+        valueListenable: model.appearance,
+        builder: (context, mode, _) => MaterialApp(
           title: 'Ozark Remote',
           debugShowCheckedModeBanner: false,
-          theme: ThemeData(colorScheme: lightScheme, useMaterial3: true),
-          darkTheme: ThemeData(colorScheme: darkScheme, useMaterial3: true),
-          themeMode: themeMode,
+          theme: Ozark.lightTheme,
+          darkTheme: Ozark.darkTheme,
+          themeMode: themeMode ?? mode,
+          // The colours screens read (Ozark.card, ...) follow the theme in use:
+          // set here, above every screen, whenever it changes
+          builder: (context, child) {
+            Ozark.use(Theme.of(context).brightness);
+            return child!;
+          },
           home: const _Root(),
         ),
-      );
-    });
+      ),
+    );
   }
 }
 
-class _Root extends StatelessWidget {
+class _Root extends StatefulWidget {
   const _Root();
+  @override
+  State<_Root> createState() => _RootState();
+}
+
+class _RootState extends State<_Root> {
+  String _kind = '';
 
   @override
   Widget build(BuildContext context) {
     final radio = RadioScope.of(context);
-    return switch (radio.link) {
-      LinkState.ready => const HomeScreen(),
-      LinkState.needsPairing || LinkState.pairing => const PairScreen(),
+    // With a radio saved, the app lands on Overview whether or not it's
+    // connected (Overview says "Vehicle not found" and links to Settings)
+    final kind = radio.starting
+        ? 'startup'
+        : radio.setupActive
+            ? 'setup'
+            : radio.link == LinkState.needsPairing || radio.link == LinkState.pairing
+                ? 'pair'
+                : radio.saved.isNotEmpty || radio.link == LinkState.ready
+                    ? 'home'
+                    : 'connect';
+    if (kind != _kind) {
+      // Pairing or setup takes over: close Settings and anything else on top
+      if (_kind.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+        });
+      }
+      _kind = kind;
+    }
+    return switch (kind) {
+      'startup' => const StartupScreen(),
+      'setup' => const SetupWizard(),
+      'pair' => const PairScreen(),
+      'home' => const HomeScreen(),
       _ => const ConnectScreen(),
     };
   }

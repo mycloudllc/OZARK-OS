@@ -7,6 +7,7 @@
 #include <QSysInfo>
 
 #include "bridge.h"
+#include "upload.h"
 
 namespace {
 // How long the code stays on the radio's screen, and how many tries a phone gets
@@ -37,6 +38,7 @@ Remote::Remote(const QString &store_path, QObject *parent)
     : QObject(parent)
     , store(store_path)
     , bridge(new Bridge(this))
+    , upload(new UpdateUpload(this))
 {
     connect(this->bridge, &Bridge::event, this, &Remote::broadcast);
     this->pairing_timer.setSingleShot(true);
@@ -56,6 +58,7 @@ void Remote::add(Session *session)
         this->sessions.removeAll(session);
         if (this->pairing.session == session)
             this->end_pairing(false);
+        this->upload->session_closed(session);
         session->deleteLater();
         emit StatusChanged();
     });
@@ -197,6 +200,21 @@ void Remote::handle(Session *session, const QByteArray &message)
         return;
     }
 
+    // ---- An update file sent in pieces (Wi-Fi only; installed on the radio)
+    if (UpdateUpload::handles(method)) {
+        QPointer<Session> guard(session);
+        this->upload->call(session, method, params,
+            [this, guard, id](const QVariant &result) {
+                if (guard)
+                    this->reply(guard, id, result);
+            },
+            [this, guard, id](const QString &code, const QString &message) {
+                if (guard)
+                    this->error(guard, id, code, message);
+            });
+        return;
+    }
+
     // ---- Everything else: the radio's services
     if (!Bridge::methods().contains(method)) {
         this->error(session, id, "unknown_method", QString("No method %1").arg(method));
@@ -219,7 +237,8 @@ QVariantMap Remote::hello_result(Session *session) const
     QVariantList methods;
     for (const QString &m : Bridge::methods())
         methods << m;
-    methods << "clients.list" << "clients.revoke";
+    methods << "clients.list" << "clients.revoke" << "system.update.upload.begin" << "system.update.upload.chunk"
+            << "system.update.upload.finish" << "system.update.upload.cancel";
     return {{"client_id", session->client_id},
             {"name", QSysInfo::machineHostName()},
             {"protocol", kProtocol},

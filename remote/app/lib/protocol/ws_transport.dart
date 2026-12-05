@@ -20,8 +20,13 @@ class WsTransport implements Transport {
     );
   }
 
-  static Future<WsTransport> connect(String host, {Duration timeout = const Duration(seconds: 6)}) async {
-    final socket = await WebSocket.connect('ws://$host:$port/').timeout(timeout);
+  /// [address]: the radio's address, optionally with a port (`192.168.1.20:54600`,
+  /// e.g. tool/mock_radio.dart on a PC).
+  static Future<WsTransport> connect(String address, {Duration timeout = const Duration(seconds: 6)}) async {
+    final colon = address.lastIndexOf(':');
+    final hasPort = colon > 0 && !address.contains(']') && address.indexOf(':') == colon;
+    final target = hasPort ? address : '$address:$port';
+    final socket = await WebSocket.connect('ws://$target/').timeout(timeout);
     return WsTransport._(socket);
   }
 

@@ -43,6 +43,21 @@ class RadioStore {
     await _storage.write(key: _key, value: jsonEncode([for (final r in all) r.toJson()]));
   }
 
+  /// A setting of this app (light/dark, ...): null if never set
+  Future<String?> setting(String key) async {
+    try {
+      return await _storage.read(key: 'setting.$key');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> setSetting(String key, String value) async {
+    try {
+      await _storage.write(key: 'setting.$key', value: value);
+    } catch (_) {}
+  }
+
   Future<SavedRadio?> find(String name) async {
     for (final r in await load()) {
       if (r.name == name) return r;

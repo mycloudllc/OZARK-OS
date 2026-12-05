@@ -40,24 +40,26 @@ Color parseColor(Object? hex, [Color fallback = Colors.white]) {
 String colorHex(Color c) =>
     '#${[c.r, c.g, c.b].map((v) => (v * 255).round().toRadixString(16).padLeft(2, '0')).join()}';
 
+/// A rounded dark card with an optional title row.
 class SectionCard extends StatelessWidget {
   final String? title;
   final Widget child;
   final Widget? trailing;
-  const SectionCard({super.key, this.title, required this.child, this.trailing});
+  final EdgeInsetsGeometry padding;
+  const SectionCard({super.key, this.title, required this.child, this.trailing, this.padding = const EdgeInsets.all(18)});
 
   @override
   Widget build(BuildContext context) {
     return Card(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      margin: const EdgeInsets.fromLTRB(16, 6, 16, 6),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: padding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (title != null)
               Padding(
-                padding: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.only(bottom: 12),
                 child: Row(children: [
                   Expanded(child: Text(title!, style: Theme.of(context).textTheme.titleMedium)),
                   if (trailing != null) trailing!,

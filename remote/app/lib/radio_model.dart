@@ -1,22 +1,55 @@
 import 'dart:async';
 import 'dart:io' show Platform;
+import 'dart:math' show min;
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
+import 'protocol/ble_transport.dart';
 import 'protocol/client.dart';
+import 'protocol/discovery.dart';
 import 'protocol/transport.dart';
+import 'protocol/ws_transport.dart';
 import 'storage.dart';
 
 enum LinkState { disconnected, connecting, needsPairing, pairing, ready }
 
 /// The connected radio and its state (PROTOCOL.md: state.get, then events).
-class RadioModel extends ChangeNotifier {
+class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
   final store = RadioStore();
   RemoteClient? _client;
   LinkState link = LinkState.disconnected;
   String radioName = '';
   String? error;
   String? _host, _bleId;
+
+  /// Radios this phone has paired with, the last one used first
+  List<SavedRadio> saved = [];
+  /// Reading the saved radios and reconnecting to the last one (app start)
+  bool starting = false;
+  /// Reconnecting to a saved radio; what it's trying, for the screen
+  bool autoConnecting = false;
+  String autoStatus = '';
+  int _attempt = 0;
+  /// The first-time setup wizard is showing (no radios yet, or "Add a radio")
+  bool setupActive = false;
+  /// The person chose to disconnect: coming back to the app doesn't reconnect
+  bool _userDisconnected = false;
+  /// The app went to the background (not just a permission dialog over it)
+  bool _wasBackground = false;
+  bool _foreground = true;
+
+  /// After a dropped link or a failed reconnect, the app keeps trying in the
+  /// background while it's open: after 3, 5, 10, 20 s, then every 30 s.
+  static const _retryDelays = [3, 5, 10, 20, 30];
+  Timer? _retryTimer;
+  int _retries = 0;
+  /// When the next quiet try is due (null: none planned)
+  DateTime? retryAt;
+  /// A quiet try is running (the connect screen says so; no startup screen)
+  bool retrying = false;
+  /// The radio those tries are for
+  String retryName = '';
 
   Map<String, dynamic> dash = {};
   Map<String, dynamic> lighting = {};
@@ -26,12 +59,26 @@ class RadioModel extends ChangeNotifier {
   DateTime dashAt = DateTime.now();
   /// Imperial units (mph, °F, psi) or metric
   bool imperial = true;
+  /// Light, dark, or as the phone is set (saved on the phone)
+  final appearance = ValueNotifier<ThemeMode>(ThemeMode.system);
+  /// How to reach a saved radio: 'auto' (Wi-Fi, then Bluetooth), 'wifi' or 'bluetooth'
+  String connection = 'auto';
 
   String get transportKind => _client?.transport.kind ?? '';
   bool get ready => link == LinkState.ready;
 
   /// Opens the link, asks who it is, and signs in if this phone knows it.
-  Future<void> attach(Transport transport, {String? host, String? bleId}) async {
+  /// [expect]: only this radio (looking for a saved one by name): another
+  /// radio that answers is let go, and the link stays disconnected.
+  Future<void> attach(Transport transport,
+      {String? host, String? bleId, bool fromReconnect = false, String? expect}) async {
+    if (!fromReconnect) {
+      // Picked by hand: any reconnecting in progress gives way
+      _attempt++;
+      _cancelRetry();
+      autoConnecting = false;
+      retrying = false;
+    }
     await detach();
     _host = host;
     _bleId = bleId;
@@ -44,32 +91,322 @@ class RadioModel extends ChangeNotifier {
     transport.done.then((_) {
       if (_client == client) {
         _client = null;
+        final wasReady = link == LinkState.ready;
         link = LinkState.disconnected;
         error ??= 'Disconnected from the radio';
         notifyListeners();
+        // Lost a paired radio (out of range, ignition off): try to get it back
+        if (wasReady) _scheduleRetry();
       }
     });
     try {
       final info = await client.call('info') as Map<String, dynamic>;
+      if (expect != null && '${info['name']}' != expect) {
+        await detach();
+        radioName = expect;
+        return;
+      }
       radioName = '${info['name']}';
-      final saved = await store.find(radioName);
-      if (saved != null) {
+      final known = await store.find(radioName);
+      if (known != null) {
         try {
-          await client.call('hello', {'token': saved.token});
-          await store.save(saved.copyWith(host: host, bleId: bleId));
+          await client.call('hello', {'token': known.token});
+          await store.save(known.copyWith(host: host, bleId: bleId));
           await _ready();
           return;
         } on RemoteError catch (e) {
           if (e.code != 'unauthorized') rethrow;
           await store.forget(radioName);  // removed on the radio: pair again
+          saved = await store.load();
         }
       }
       link = LinkState.needsPairing;
       notifyListeners();
     } catch (e) {
+      if (_client != client) return;  // cancelled or replaced meanwhile
       error = '$e';
       await detach();
     }
+  }
+
+  /// App start: no radios yet -> the setup wizard; otherwise straight back to the last one.
+  Future<void> start() async {
+    WidgetsBinding.instance.addObserver(this);
+    starting = true;
+    notifyListeners();
+    appearance.value = switch (await store.setting('appearance')) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
+    // Not set yet: imperial (the default before it was saved)
+    imperial = await store.setting('imperial') != 'no';
+    final how = await store.setting('connection');
+    connection = how == 'wifi' || how == 'bluetooth' ? how! : 'auto';
+    saved = await store.load();
+    starting = false;
+    if (saved.isEmpty) {
+      setupActive = true;
+      notifyListeners();
+      return;
+    }
+    notifyListeners();
+    await reconnect(saved.first);
+  }
+
+  /// A paired radio, by the way it was last reached: Wi-Fi first (quick to
+  /// fail when the phone isn't on its hotspot), then Bluetooth.
+  /// [quiet]: a background retry, shown on the connect screen rather than
+  /// the startup screen.
+  Future<bool> reconnect(SavedRadio r, {bool quiet = false}) async {
+    final attempt = ++_attempt;
+    _cancelRetry();
+    if (!quiet) _retries = 0;
+    _userDisconnected = false;
+    // Before detach(), so the screen doesn't flash
+    if (quiet) {
+      retrying = true;
+    } else {
+      autoConnecting = true;
+    }
+    await detach();
+    error = null;
+    radioName = r.name;
+    try {
+      bool cancelled() => attempt != _attempt;
+      final wifiOk = connection != 'bluetooth';
+      final bleOk = connection != 'wifi';
+
+      // 1. Where it was last reached
+      if (wifiOk && r.host != null) {
+        autoStatus = 'Connecting to ${r.name} over Wi-Fi…';
+        notifyListeners();
+        if (await _tryWifi(r.host!, r.name, attempt)) return true;
+      }
+      if (cancelled()) return false;
+      // A quiet try leaves Bluetooth alone while the person is scanning for radios
+      if (bleOk && r.bleId != null && !(quiet && FlutterBluePlus.isScanningNow) && await _bluetoothOn()) {
+        autoStatus = 'Connecting to ${r.name} over Bluetooth…';
+        notifyListeners();
+        if (await _tryBle(BluetoothDevice.fromId(r.bleId!), r.name, attempt)) return true;
+      }
+      if (cancelled()) return false;
+
+      // 2. Never reached this way, or not where it was: look for it by name.
+      // With Wi-Fi or Bluetooth chosen, always; on Auto, only the way it was
+      // never reached. Quiet retries only look when there's nothing saved.
+      final searchWifi = wifiOk && (connection == 'wifi' ? (!quiet || r.host == null) : r.host == null);
+      final searchBle = bleOk && (connection == 'bluetooth' ? (!quiet || r.bleId == null) : r.bleId == null);
+      if (searchWifi) {
+        autoStatus = 'Looking for ${r.name} on this Wi-Fi…';
+        notifyListeners();
+        String? address;
+        await for (final f in RadioDiscovery.search()) {
+          if (cancelled()) break;
+          if (f.name == r.name) {
+            address = f.address;
+            break;
+          }
+        }
+        if (cancelled()) return false;
+        if (address != null && await _tryWifi(address, r.name, attempt)) return true;
+      }
+      if (cancelled()) return false;
+      if (searchBle && !FlutterBluePlus.isScanningNow && await _bluetoothOn()) {
+        autoStatus = 'Looking for ${r.name} over Bluetooth…';
+        notifyListeners();
+        for (final device in await _scanRadios()) {
+          if (cancelled()) return false;
+          if (device.remoteId.str == r.bleId) continue;  // tried above
+          if (await _tryBle(device, r.name, attempt)) return true;
+        }
+      }
+
+      if (!cancelled()) {
+        final how = switch (connection) { 'wifi' => ' over Wi-Fi', 'bluetooth' => ' over Bluetooth', _ => '' };
+        error = connection == 'wifi'
+            ? 'Couldn\'t find ${r.name} over Wi-Fi. Is the phone on the radio\'s Wi-Fi?'
+            : 'Couldn\'t reach ${r.name}$how. Is the radio on and nearby?';
+      }
+      return false;
+    } finally {
+      if (attempt == _attempt) {
+        autoConnecting = false;
+        retrying = false;
+        if (link == LinkState.disconnected) _scheduleRetry(r.name);
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Plans the next quiet try, unless the person disconnected, is setting up,
+  /// or the app is in the background (coming back reconnects anyway).
+  void _scheduleRetry([String? name]) {
+    _cancelRetry();
+    final target = _savedNamed(name ?? radioName);
+    if (target == null || _userDisconnected || setupActive || !_foreground || link != LinkState.disconnected) return;
+    final delay = Duration(seconds: _retryDelays[min(_retries, _retryDelays.length - 1)]);
+    retryName = target.name;
+    retryAt = DateTime.now().add(delay);
+    _retryTimer = Timer(delay, () {
+      _retryTimer = null;
+      retryAt = null;
+      _retries++;
+      final r = _savedNamed(retryName);
+      if (r != null) reconnect(r, quiet: true);
+    });
+    notifyListeners();
+  }
+
+  void _cancelRetry() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    retryAt = null;
+  }
+
+  SavedRadio? _savedNamed(String name) {
+    for (final r in saved) {
+      if (r.name == name) return r;
+    }
+    return null;
+  }
+
+  /// "Try now" on the connect screen.
+  void retryNow() {
+    final r = _savedNamed(retryName);
+    if (r != null) reconnect(r, quiet: true);
+  }
+
+  /// "Stop" on the connect screen: no more tries until the person connects.
+  void stopRetrying() {
+    _attempt++;
+    _cancelRetry();
+    retrying = false;
+    _userDisconnected = true;
+    detach();
+  }
+
+  /// Back in the app after it was in the background: the radio again if the
+  /// link dropped meanwhile (the phone sleeps, walking away from the vehicle).
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.paused || AppLifecycleState.hidden:
+        _wasBackground = true;
+        _foreground = false;
+        // No tries while away; coming back reconnects
+        if (_retryTimer != null) {
+          _cancelRetry();
+          notifyListeners();
+        }
+      case AppLifecycleState.resumed:
+        final wasBackground = _wasBackground;
+        _wasBackground = false;
+        _foreground = true;
+        if (wasBackground &&
+            link == LinkState.disconnected &&
+            !starting &&
+            !autoConnecting &&
+            !retrying &&
+            !setupActive &&
+            !_userDisconnected &&
+            saved.isNotEmpty) {
+          reconnect(saved.first);
+        }
+      default:
+        break;
+    }
+  }
+
+  /// The person's Disconnect: stays disconnected until they connect again.
+  Future<void> disconnect() async {
+    _attempt++;
+    _cancelRetry();
+    retrying = false;
+    _userDisconnected = true;
+    await detach();
+  }
+
+  /// One try over Wi-Fi at [address], for the radio called [name] only.
+  Future<bool> _tryWifi(String address, String name, int attempt) async {
+    try {
+      final t = await WsTransport.connect(address, timeout: const Duration(seconds: 4));
+      if (attempt != _attempt) {
+        await t.close();
+        return false;
+      }
+      await attach(t, host: address, fromReconnect: true, expect: name);
+      return link != LinkState.disconnected;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// One try over Bluetooth to [device], for the radio called [name] only.
+  Future<bool> _tryBle(BluetoothDevice device, String name, int attempt) async {
+    try {
+      final t = await BleTransport.connect(device);
+      if (attempt != _attempt) {
+        await t.close();
+        return false;
+      }
+      await attach(t, bleId: device.remoteId.str, fromReconnect: true, expect: name);
+      return link != LinkState.disconnected;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Ozark radios advertising nearby, the strongest signal first (a few seconds).
+  Future<List<BluetoothDevice>> _scanRadios() async {
+    final found = <String, ScanResult>{};
+    final sub = BleTransport.scan(timeout: const Duration(seconds: 6)).listen((results) {
+      for (final r in results) {
+        found[r.device.remoteId.str] = r;
+      }
+    });
+    await Future.delayed(const Duration(seconds: 6));
+    await sub.cancel();
+    await BleTransport.stopScan();
+    final list = found.values.toList()..sort((a, b) => b.rssi.compareTo(a.rssi));
+    return [for (final r in list) r.device];
+  }
+
+  /// Stops reconnecting (the person wants to pick the radio themselves).
+  Future<void> cancelReconnect() async {
+    _userDisconnected = true;
+    _attempt++;
+    _cancelRetry();
+    retrying = false;
+    autoConnecting = false;
+    error = null;
+    await detach();
+  }
+
+  Future<bool> _bluetoothOn() async {
+    try {
+      if (!await FlutterBluePlus.isSupported) return false;
+      // iOS reports "unknown" for a moment after start
+      final s = await FlutterBluePlus.adapterState
+          .firstWhere((s) => s != BluetoothAdapterState.unknown)
+          .timeout(const Duration(seconds: 3));
+      return s == BluetoothAdapterState.on;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// "Add a radio": the wizard again, with radios already saved.
+  Future<void> beginSetup() async {
+    await cancelReconnect();
+    setupActive = true;
+    notifyListeners();
+  }
+
+  /// Leaves the wizard: after "Done", or closed with radios already saved.
+  void finishSetup() {
+    setupActive = false;
+    notifyListeners();
   }
 
   /// Puts a code on the radio's screen.
@@ -102,6 +439,10 @@ class RadioModel extends ChangeNotifier {
     dashAt = DateTime.now();
     lighting = Map<String, dynamic>.from(s['lighting'] ?? {});
     vehicle = Map<String, dynamic>.from(s['vehicle'] ?? {});
+    saved = await store.load();
+    _userDisconnected = false;
+    _cancelRetry();
+    _retries = 0;
     link = LinkState.ready;
     notifyListeners();
   }
@@ -138,7 +479,17 @@ class RadioModel extends ChangeNotifier {
   Future<dynamic> call(String method, [Map<String, dynamic>? params]) {
     final c = _client;
     if (c == null) return Future.error(RemoteError('closed', 'Not connected to the radio'));
-    return c.call(method, params, method == 'system.update.check' ? const Duration(minutes: 2) : const Duration(seconds: 20));
+    // Asking the update feed, and checking an uploaded update file, take a while
+    final slow = method == 'system.update.check' || method == 'system.update.upload.finish';
+    return c.call(method, params, slow ? const Duration(minutes: 3) : const Duration(seconds: 20));
+  }
+
+  @override
+  void dispose() {
+    _cancelRetry();
+    appearance.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   Future<void> detach() async {
@@ -149,13 +500,75 @@ class RadioModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setImperial(bool v) {
-    imperial = v;
+  void setAppearance(ThemeMode mode) {
+    appearance.value = mode;
+    notifyListeners();
+    store.setSetting('appearance', switch (mode) {
+      ThemeMode.light => 'light',
+      ThemeMode.dark => 'dark',
+      ThemeMode.system => 'system',
+    });
+  }
+
+  /// Settings > Connect using. Applies it now: connected the other way (on
+  /// Bluetooth with Wi-Fi chosen, or the reverse), it switches; not connected,
+  /// it tries the radio again the new way.
+  void setConnection(String how) {
+    if (how == connection) return;
+    connection = how;
+    notifyListeners();
+    store.setSetting('connection', how);
+
+    final target = _savedNamed(radioName) ?? (saved.isEmpty ? null : saved.first);
+    if (target == null || setupActive) return;
+    final kind = transportKind;  // 'Wi-Fi', 'Bluetooth' or '' (not connected)
+    final wrongWay = link == LinkState.ready &&
+        ((how == 'wifi' && kind == 'Bluetooth') || (how == 'bluetooth' && kind == 'Wi-Fi'));
+    // Not connected, connecting or waiting to retry: start over the new way
+    final notConnected = link != LinkState.ready && link != LinkState.needsPairing && link != LinkState.pairing;
+    if (wrongWay || notConnected) reconnect(target);
+  }
+
+  /// Settings > Remove: forgets a saved radio on this phone. The one connected
+  /// is also asked to forget this phone, as "Forget this radio" does.
+  Future<void> removeSaved(String name) async {
+    if (name == radioName && link == LinkState.ready) {
+      try {
+        final me = await call('clients.list');
+        if (me is Map && me['you'] != null) await call('clients.revoke', {'id': me['you']});
+      } catch (_) {}
+      await forgetRadio();
+      return;
+    }
+    await store.forget(name);
+    saved = await store.load();
+    if (retryName == name) _cancelRetry();
+    if (saved.isEmpty) {
+      _attempt++;
+      _cancelRetry();
+      setupActive = true;
+    }
     notifyListeners();
   }
 
+  void setImperial(bool v) {
+    imperial = v;
+    notifyListeners();
+    store.setSetting('imperial', v ? 'yes' : 'no');
+  }
+
   Future<void> forgetRadio() async {
+    _userDisconnected = true;
+    _attempt++;
+    _cancelRetry();
+    retrying = false;
     await store.forget(radioName);
+    saved = await store.load();
     await detach();
+    // The last radio gone: back to first-time setup
+    if (saved.isEmpty) {
+      setupActive = true;
+      notifyListeners();
+    }
   }
 }

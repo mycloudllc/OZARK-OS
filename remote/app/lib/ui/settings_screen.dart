@@ -16,7 +16,7 @@ class SettingsScreen extends StatelessWidget {
 
   static String _how(SavedRadio r) => [
         if (r.host != null) 'Wi-Fi ${r.host}',
-        if (r.bleId != null) 'Bluetooth',
+        if (r.btAddress != null) 'Bluetooth Classic' else if (r.bleId != null) 'Bluetooth',
       ].join(' · ');
 
   Future<void> _remove(BuildContext context, SavedRadio r) async {
@@ -71,7 +71,7 @@ class SettingsScreen extends StatelessWidget {
                   ? const Padding(padding: EdgeInsets.all(15), child: CircularProgressIndicator(strokeWidth: 2.5))
                   : Icon(
                       ready
-                          ? (radio.transportKind == 'Bluetooth' ? Icons.bluetooth_connected : Icons.wifi)
+                          ? (radio.onBluetooth ? Icons.bluetooth_connected : Icons.wifi)
                           : Icons.link_off,
                       color: ready ? Ozark.accent : Ozark.muted,
                     ),
@@ -127,7 +127,8 @@ class SettingsScreen extends StatelessWidget {
               switch (radio.connection) {
                 'wifi' => 'Only over the radio\'s Wi-Fi: fastest, best for sending update files. While wireless '
                     'Android Auto runs it has the radio\'s Wi-Fi to itself: use Auto or Bluetooth then.',
-                'bluetooth' => 'Only over Bluetooth: works without joining the radio\'s Wi-Fi.',
+                'bluetooth' => 'Only over Bluetooth: works alongside wireless Android Auto. On Android, Bluetooth '
+                    'Classic (faster) when the phone is paired with the radio, otherwise Bluetooth LE.',
                 _ => 'Tries the radio\'s Wi-Fi first, then Bluetooth.',
               },
               style: theme.textTheme.bodySmall,

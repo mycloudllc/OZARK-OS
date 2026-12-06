@@ -106,9 +106,10 @@ void Remote::handle(Session *session, const QByteArray &message)
         return;
     }
     if (method == "info") {
-        this->reply(session, id, QVariantMap{{"name", QSysInfo::machineHostName()},
-                                             {"protocol", kProtocol},
-                                             {"product", "Ozark OS"}});
+        QVariantMap info{{"name", QSysInfo::machineHostName()}, {"protocol", kProtocol}, {"product", "Ozark OS"}};
+        if (!this->bluetooth_address.isEmpty())
+            info.insert("bluetooth", this->bluetooth_address);
+        this->reply(session, id, info);
         return;
     }
 

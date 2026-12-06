@@ -24,7 +24,7 @@ class Session : public QObject {
     virtual void send(const QByteArray &message) = 0;
     virtual void close() = 0;
 
-    const QString transport;  // "wifi" or "ble"
+    const QString transport;  // "wifi", "ble" or "classic"
     const QString peer;       // address
     QString client_id;        // set once it has said hello with a valid token
 
@@ -47,6 +47,8 @@ class Remote : public QObject {
     Remote(const QString &store_path, QObject *parent = nullptr);
     void add(Session *session);
     void set_transport_state(const QString &transport, const QString &state);
+    // The radio's Bluetooth address, for the app's Bluetooth Classic link (in "info")
+    QString bluetooth_address;
 
    public slots:
     Q_SCRIPTABLE QVariantMap GetStatus() const;

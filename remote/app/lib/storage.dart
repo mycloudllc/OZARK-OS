@@ -8,15 +8,21 @@ class SavedRadio {
   final String name;
   final String token;
   final String? host;   // Wi-Fi address
-  final String? bleId;  // Bluetooth device id
-  SavedRadio({required this.name, required this.token, this.host, this.bleId});
+  final String? bleId;  // Bluetooth LE device id
+  final String? btAddress;  // Bluetooth Classic address (the radio says it in "info")
+  SavedRadio({required this.name, required this.token, this.host, this.bleId, this.btAddress});
 
-  Map<String, dynamic> toJson() => {'name': name, 'token': token, 'host': host, 'ble': bleId};
+  Map<String, dynamic> toJson() => {'name': name, 'token': token, 'host': host, 'ble': bleId, 'bt': btAddress};
   static SavedRadio fromJson(Map<String, dynamic> j) =>
-      SavedRadio(name: j['name'], token: j['token'], host: j['host'], bleId: j['ble']);
+      SavedRadio(name: j['name'], token: j['token'], host: j['host'], bleId: j['ble'], btAddress: j['bt']);
 
-  SavedRadio copyWith({String? host, String? bleId}) =>
-      SavedRadio(name: name, token: token, host: host ?? this.host, bleId: bleId ?? this.bleId);
+  SavedRadio copyWith({String? host, String? bleId, String? btAddress}) => SavedRadio(
+        name: name,
+        token: token,
+        host: host ?? this.host,
+        bleId: bleId ?? this.bleId,
+        btAddress: btAddress ?? this.btAddress,
+      );
 }
 
 class RadioStore {

@@ -52,7 +52,7 @@ class _UpdateSectionState extends State<UpdateSection> {
       messenger.showSnackBar(SnackBar(content: Text('${file.name} isn\'t an update file: they end in .swu')));
       return;
     }
-    // Over Bluetooth each piece takes a second or so: fewer in flight
+    // Over Bluetooth LE each piece takes a second or so: fewer in flight
     final upload = UpdateUpload(radio.call, window: radio.transportKind == 'Bluetooth' ? 2 : 4);
     setState(() {
       _upload = upload;
@@ -301,15 +301,35 @@ class _UpdateSectionState extends State<UpdateSection> {
                   text: _uploadResult!,
                 ),
               ),
-            if (!wifi)
+            if (!wifi) ...[
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: Text(
-                  'Over Bluetooth this takes a while: tens of minutes for a 130 MB update (over the radio\'s Wi-Fi, '
-                  'a minute or two). Android Auto keeps running; keep the phone near the radio and the app open.',
+                  radio.transportKind == 'Bluetooth Classic'
+                      ? 'Over Bluetooth Classic: roughly 10 to 20 minutes for a 130 MB update. Android Auto keeps '
+                          'running; keep the phone near the radio and the app open.'
+                      : 'Over Bluetooth LE this takes a while: tens of minutes for a 130 MB update. Android Auto '
+                          'keeps running; keep the phone near the radio and the app open.',
                   style: theme.textTheme.bodySmall,
                 ),
               ),
+              if (radio.classicAvailable)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.bluetooth_connected, size: 18),
+                    label: const Text('Switch to Bluetooth Classic (faster)'),
+                    onPressed: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      if (!await radio.switchToClassic()) {
+                        messenger.showSnackBar(const SnackBar(
+                            content: Text('Bluetooth Classic didn\'t connect. Is the phone paired with the radio '
+                                'in its Bluetooth settings?')));
+                      }
+                    },
+                  ),
+                ),
+            ],
             if (!supported)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),

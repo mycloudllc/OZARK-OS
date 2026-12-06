@@ -5,7 +5,7 @@ the app is [app/](app/).
 
 ## Transports
 
-Both carry the same JSON messages.
+All three carry the same JSON messages.
 
 ### Wi-Fi: WebSocket
 
@@ -30,6 +30,17 @@ sees `\n`. Ask for a large MTU (Android: `requestMtu(512)`; iOS negotiates by it
 the minimum. **One phone at a time:** while one phone is connected over BLE, writes from
 another are ignored. BLE traffic is not link-encrypted in version 1: only the pairing token
 protects access.
+
+### Bluetooth Classic: RFCOMM
+
+An RFCOMM channel registered with BlueZ as a profile under
+`7a6f0010-5a3b-4c1e-9f2d-0c8e4b1a6d20`: the phone finds the channel by that UUID (SDP) at the
+radio's Bluetooth address, which `info` gives as `bluetooth`. Faster than BLE (EDR), which is
+what update files want while wireless Android Auto has the radio's Wi-Fi. Android only (iPhones
+don't let apps use Bluetooth Classic serial). The phone must be paired with the radio in its
+Bluetooth settings (as for wireless Android Auto): the link is authenticated and encrypted by
+Bluetooth, and the app still signs in with its token. A stream: compact JSON followed by `\n`,
+no size limit per piece. Any number of phones.
 
 ## Messages
 
@@ -81,7 +92,7 @@ A paired session gets every event. Removing a phone closes its open connections 
 
 | Method | Params | Result |
 |---|---|---|
-| `info` | | `name`, `protocol`, `product` |
+| `info` | | `name`, `protocol`, `product`; `bluetooth`: the radio's Bluetooth address (for Bluetooth Classic) |
 | `ping` | | `pong` |
 | `state.get` | | `{dash, lighting, vehicle}`: everything below, at once |
 | `clients.list` | | `clients` [{`id`, `name`, `platform`, `created`, `last_seen`, `connected`}], `you` |
@@ -181,8 +192,9 @@ Installing updates isn't offered remotely: it's started on the radio, where its 
 
 ### Sending an update file
 
-A phone can send an update file (`.swu`) for the radio to install. **Wi-Fi only** (`unavailable` over
-Bluetooth: too slow), one file at a time for the whole radio (`busy` while another phone sends one).
+A phone can send an update file (`.swu`) for the radio to install, over Wi-Fi or Bluetooth (much slower:
+a 130 MB update takes tens of minutes; it's the way while wireless Android Auto holds the radio's Wi-Fi).
+One file at a time for the whole radio (`busy` while another phone sends one).
 
 | Method | Params | Result |
 |---|---|---|

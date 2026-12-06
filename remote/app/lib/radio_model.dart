@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import 'protocol/ble_transport.dart';
+import 'protocol/classic_transport.dart';
 import 'protocol/client.dart';
 import 'protocol/discovery.dart';
 import 'protocol/transport.dart';
@@ -22,6 +23,8 @@ class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
   String radioName = '';
   String? error;
   String? _host, _bleId;
+  // The radio's Bluetooth Classic address, from its "info"
+  String? _btAddress;
 
   /// Radios this phone has paired with, the last one used first
   List<SavedRadio> saved = [];
@@ -65,6 +68,8 @@ class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
   String connection = 'auto';
 
   String get transportKind => _client?.transport.kind ?? '';
+  /// Over Bluetooth, LE or Classic
+  bool get onBluetooth => transportKind.startsWith('Bluetooth');
   bool get ready => link == LinkState.ready;
 
   /// Opens the link, asks who it is, and signs in if this phone knows it.
@@ -107,11 +112,13 @@ class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
         return;
       }
       radioName = '${info['name']}';
+      final bt = '${info['bluetooth'] ?? ''}';
+      _btAddress = bt.isEmpty ? null : bt;
       final known = await store.find(radioName);
       if (known != null) {
         try {
           await client.call('hello', {'token': known.token});
-          await store.save(known.copyWith(host: host, bleId: bleId));
+          await store.save(known.copyWith(host: host, bleId: bleId, btAddress: _btAddress));
           await _ready();
           return;
         } on RemoteError catch (e) {
@@ -182,6 +189,14 @@ class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
         autoStatus = 'Connecting to ${r.name} over Wi-Fi…';
         notifyListeners();
         if (await _tryWifi(r.host!, r.name, attempt)) return true;
+      }
+      if (cancelled()) return false;
+      // Bluetooth Classic first where it can be had (Android, the radio's
+      // address known): several times faster than LE
+      if (bleOk && r.btAddress != null && ClassicTransport.supported && await _bluetoothOn()) {
+        autoStatus = 'Connecting to ${r.name} over Bluetooth…';
+        notifyListeners();
+        if (await _tryClassic(r.btAddress!, r.name, attempt)) return true;
       }
       if (cancelled()) return false;
       // A quiet try leaves Bluetooth alone while the person is scanning for radios
@@ -342,6 +357,49 @@ class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// One try over Bluetooth Classic to [address], for the radio called [name] only.
+  Future<bool> _tryClassic(String address, String name, int attempt) async {
+    try {
+      final t = await ClassicTransport.connect(address);
+      if (attempt != _attempt) {
+        await t.close();
+        return false;
+      }
+      await attach(t, fromReconnect: true, expect: name);
+      return link != LinkState.disconnected;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The radio connected over Bluetooth LE: over Classic instead, which is
+  /// faster (update files). False if it can't be had; LE stays then.
+  Future<bool> switchToClassic() async {
+    final r = _savedNamed(radioName);
+    final address = r?.btAddress ?? _btAddress;
+    if (r == null || address == null || !ClassicTransport.supported || transportKind != 'Bluetooth') return false;
+    final attempt = ++_attempt;
+    try {
+      final t = await ClassicTransport.connect(address);
+      if (attempt != _attempt) {
+        await t.close();
+        return false;
+      }
+      await attach(t, fromReconnect: true, expect: r.name);
+      if (link == LinkState.disconnected) {
+        reconnect(r);  // didn't take: back the usual way
+        return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Classic could be had right now (connected over LE, Android, address known)
+  bool get classicAvailable =>
+      ClassicTransport.supported && transportKind == 'Bluetooth' && (_savedNamed(radioName)?.btAddress ?? _btAddress) != null;
+
   /// One try over Bluetooth to [device], for the radio called [name] only.
   Future<bool> _tryBle(BluetoothDevice device, String name, int attempt) async {
     try {
@@ -429,7 +487,8 @@ class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
   /// Sends the code from the screen; throws RemoteError (wrong_code ...) if refused.
   Future<void> confirmPairing(String code) async {
     final r = await _client!.call('pair.confirm', {'code': code}) as Map<String, dynamic>;
-    await store.save(SavedRadio(name: radioName, token: r['token'] as String, host: _host, bleId: _bleId));
+    await store.save(
+        SavedRadio(name: radioName, token: r['token'] as String, host: _host, bleId: _bleId, btAddress: _btAddress));
     await _ready();
   }
 
@@ -479,9 +538,18 @@ class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
   Future<dynamic> call(String method, [Map<String, dynamic>? params]) {
     final c = _client;
     if (c == null) return Future.error(RemoteError('closed', 'Not connected to the radio'));
-    // Asking the update feed, and checking an uploaded update file, take a while
+    // Asking the update feed, and checking an uploaded update file, take a
+    // while; so does a piece of an update file over Bluetooth
     final slow = method == 'system.update.check' || method == 'system.update.upload.finish';
-    return c.call(method, params, slow ? const Duration(minutes: 3) : const Duration(seconds: 20));
+    final piece = method == 'system.update.upload.chunk';
+    return c.call(
+        method,
+        params,
+        slow
+            ? const Duration(minutes: 3)
+            : piece
+                ? const Duration(seconds: 90)
+                : const Duration(seconds: 20));
   }
 
   @override
@@ -523,7 +591,7 @@ class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
     if (target == null || setupActive) return;
     final kind = transportKind;  // 'Wi-Fi', 'Bluetooth' or '' (not connected)
     final wrongWay = link == LinkState.ready &&
-        ((how == 'wifi' && kind == 'Bluetooth') || (how == 'bluetooth' && kind == 'Wi-Fi'));
+        ((how == 'wifi' && kind.startsWith('Bluetooth')) || (how == 'bluetooth' && kind == 'Wi-Fi'));
     // Not connected, connecting or waiting to retry: start over the new way
     final notConnected = link != LinkState.ready && link != LinkState.needsPairing && link != LinkState.pairing;
     if (wrongWay || notConnected) reconnect(target);

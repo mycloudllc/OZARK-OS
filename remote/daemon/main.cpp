@@ -1,4 +1,5 @@
-// ozark-remoted: control the radio from a phone app, over Wi-Fi or Bluetooth LE.
+// ozark-remoted: control the radio from a phone app, over Wi-Fi, Bluetooth LE
+// or Bluetooth Classic.
 // See ../PROTOCOL.md.
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -7,6 +8,7 @@
 
 #include "ble.h"
 #include "remoted.h"
+#include "rfcomm.h"
 #include "ws.h"
 
 int main(int argc, char *argv[])
@@ -33,6 +35,9 @@ int main(int argc, char *argv[])
     BleTransport ble(remote);
     if (qEnvironmentVariable("OZARK_REMOTE_BLE", "1") != "0")
         ble.start();
+    ClassicTransport classic(remote);
+    if (qEnvironmentVariable("OZARK_REMOTE_CLASSIC", "1") != "0")
+        classic.start();
 
     return app.exec();
 }

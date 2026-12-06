@@ -16,6 +16,7 @@ const QList<QString> kPatterns = {"Off",     "Solid",    "Rainbow",  "Chase",   
 
 // Look keys of the two colours, in swatch order
 const char *kColorKeys[2] = {"color", "color2"};
+const int kEchoQuietMs = 500;  // after a wheel drag, ignore echoes of the colour this long
 
 QString zone_name(QChar zone)
 {
@@ -197,6 +198,7 @@ void LightingWidget::build_ui()
     });
     connect(this->wheel, &ColorWheel::released, this, [this](const QColor &color) {
         this->send_timer->stop();
+        this->wheel_released.start();
         this->set_look({{kColorKeys[this->editing], color.name()}});
     });
 
@@ -207,6 +209,7 @@ void LightingWidget::build_ui()
         if (!this->loading)
             this->set_look({{"speed", value}});
     });
+    ScrollHoldFilter::attach(this->speed_slider);  // dragged, not the page
     levels->addLayout(this->row("Speed", this->speed_slider));
 
     this->brightness_slider = new QSlider(Qt::Horizontal, content);
@@ -215,6 +218,7 @@ void LightingWidget::build_ui()
         if (!this->loading)
             this->set_look({{"brightness", value}});
     });
+    ScrollHoldFilter::attach(this->brightness_slider);
     levels->addLayout(this->row("Brightness", this->brightness_slider));
 
     auto music_hint = new QLabel("VU Meter, Spectrum and Beat Pulse react to the music playing on this unit.", content);
@@ -251,9 +255,15 @@ void LightingWidget::load_controls()
 
     this->loading = true;
     this->pattern_selector->set_current(kPatterns.value(look.value("pattern").toInt()));
-    for (int i = 0; i < 2; ++i)
-        this->show_swatch(i, QColor(look.value(kColorKeys[i]).toString()));
-    if (!this->wheel->dragging())
+    // The colour being dragged, and for a moment after the finger lifts, is the
+    // wheel's: ozark-lightd's echoes of earlier positions would snap it back
+    const bool wheel_busy = this->wheel->dragging() ||
+                            (this->wheel_released.isValid() && this->wheel_released.elapsed() < kEchoQuietMs);
+    for (int i = 0; i < 2; ++i) {
+        if (!(wheel_busy && i == this->editing))
+            this->show_swatch(i, QColor(look.value(kColorKeys[i]).toString()));
+    }
+    if (!wheel_busy)
         this->wheel->setColor(QColor(look.value(kColorKeys[this->editing]).toString()));
     // Don't fight a finger still on a slider with echoes of its own earlier values
     if (!this->speed_slider->isSliderDown())
@@ -274,6 +284,10 @@ void LightingWidget::select_color(int which)
 // A swatch button filled with its colour; the one the wheel edits is outlined
 void LightingWidget::show_swatch(int which, const QColor &color)
 {
+    // Restyling is slow on the Pi, and this runs on every move of a drag
+    if (this->swatch_colors[which] == color)
+        return;
+    this->swatch_colors[which] = color;
     // Dark text on colours that look light (perceived brightness: green counts most)
     const int luma = (299 * color.red() + 587 * color.green() + 114 * color.blue()) / 1000;
     const QColor text = luma > 150 ? Qt::black : Qt::white;

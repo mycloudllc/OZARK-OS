@@ -51,7 +51,9 @@ class LightingWidget : public QWidget {
     ColorWheel *wheel;
     QPushButton *swatches[2];  // "Color", "Color 2": which one the wheel edits
     int editing = 0;
+    QColor swatch_colors[2];   // as last drawn
     QTimer *send_timer;        // limits wheel drags to ~20 updates a second
+    QElapsedTimer wheel_released;  // since the finger last left the wheel
     QSlider *speed_slider;
     QSlider *brightness_slider;
 };

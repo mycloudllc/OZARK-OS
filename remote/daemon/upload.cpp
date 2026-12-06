@@ -59,10 +59,6 @@ void UpdateUpload::session_closed(Session *session)
 
 void UpdateUpload::begin(Session *session, const QVariantMap &params, Done done, Fail fail)
 {
-    if (session->transport != "wifi") {
-        fail("unavailable", "Send update files over the radio's Wi-Fi: Bluetooth is too slow for them");
-        return;
-    }
     if (this->importing || (this->owner && this->owner != session)) {
         fail("busy", "Another update file is being sent to the radio");
         return;

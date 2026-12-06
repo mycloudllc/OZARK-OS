@@ -8,10 +8,10 @@ import 'dart:typed_data';
 class UpdateUpload {
   /// The radio's calls (RadioModel.call)
   final Future<dynamic> Function(String method, [Map<String, dynamic>? params]) call;
-  UpdateUpload(this.call);
-
   /// Pieces sent before waiting for the first answer: keeps the link busy
-  static const _window = 4;
+  /// (4 over Wi-Fi; 2 over Bluetooth, where each takes a second or so)
+  final int window;
+  UpdateUpload(this.call, {this.window = 4});
   bool _cancelled = false;
 
   void cancel() => _cancelled = true;
@@ -51,7 +51,7 @@ class UpdateUpload {
     Future<void> queue(Uint8List bytes) async {
       check();
       inFlight.add(piece(bytes));
-      if (inFlight.length >= _window) await inFlight.removeAt(0);
+      if (inFlight.length >= window) await inFlight.removeAt(0);
       check();
     }
 

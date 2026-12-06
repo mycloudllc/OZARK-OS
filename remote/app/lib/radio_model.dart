@@ -479,9 +479,18 @@ class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
   Future<dynamic> call(String method, [Map<String, dynamic>? params]) {
     final c = _client;
     if (c == null) return Future.error(RemoteError('closed', 'Not connected to the radio'));
-    // Asking the update feed, and checking an uploaded update file, take a while
+    // Asking the update feed, and checking an uploaded update file, take a
+    // while; so does a piece of an update file over Bluetooth
     final slow = method == 'system.update.check' || method == 'system.update.upload.finish';
-    return c.call(method, params, slow ? const Duration(minutes: 3) : const Duration(seconds: 20));
+    final piece = method == 'system.update.upload.chunk';
+    return c.call(
+        method,
+        params,
+        slow
+            ? const Duration(minutes: 3)
+            : piece
+                ? const Duration(seconds: 90)
+                : const Duration(seconds: 20));
   }
 
   @override

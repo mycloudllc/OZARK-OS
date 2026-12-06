@@ -125,8 +125,8 @@ class SettingsScreen extends StatelessWidget {
             const SizedBox(height: 10),
             Text(
               switch (radio.connection) {
-                'wifi' => 'Only over the radio\'s Wi-Fi. Fastest, and needed to send update files. '
-                    'With wireless Android Auto on, the phone is on that Wi-Fi already.',
+                'wifi' => 'Only over the radio\'s Wi-Fi: fastest, best for sending update files. While wireless '
+                    'Android Auto runs it has the radio\'s Wi-Fi to itself: use Auto or Bluetooth then.',
                 'bluetooth' => 'Only over Bluetooth: works without joining the radio\'s Wi-Fi.',
                 _ => 'Tries the radio\'s Wi-Fi first, then Bluetooth.',
               },

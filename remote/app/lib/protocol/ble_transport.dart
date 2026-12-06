@@ -47,7 +47,18 @@ class BleTransport implements Transport {
     await device.connect(timeout: const Duration(seconds: 12), autoConnect: false);
     try {
       // Android starts at 23 bytes; iOS negotiates a large MTU by itself
-      if (Platform.isAndroid) await device.requestMtu(512);
+      if (Platform.isAndroid) {
+        await device.requestMtu(512);
+        // A short connection interval and, where both ends have it, the 2M
+        // radio mode: several times the throughput (update files go this way
+        // while wireless Android Auto holds the radio's Wi-Fi)
+        try {
+          await device.requestConnectionPriority(connectionPriorityRequest: ConnectionPriority.high);
+        } catch (_) {}
+        try {
+          await device.setPreferredPhy(txPhy: Phy.le2m.mask, rxPhy: Phy.le2m.mask, option: PhyCoding.noPreferred);
+        } catch (_) {}
+      }
       final services = await device.discoverServices();
       final s = services.firstWhere((s) => s.uuid == service,
           orElse: () => throw StateError('This device isn\'t an Ozark radio'));
@@ -81,8 +92,13 @@ class BleTransport implements Transport {
   @override
   Future<void> send(String message) {
     _queue = _queue.then((_) async {
-      for (final piece in LineFramer.split(message, device.mtuNow)) {
-        await _rx.write(piece, withoutResponse: false);
+      // Pieces go without waiting for the radio's reply to each (the link
+      // layer still delivers them in order); the last one of a message waits,
+      // which keeps the phone from running ahead of the radio
+      final pieces = LineFramer.split(message, device.mtuNow);
+      final fast = _rx.properties.writeWithoutResponse;
+      for (var i = 0; i < pieces.length; i++) {
+        await _rx.write(pieces[i], withoutResponse: fast && i < pieces.length - 1);
       }
     }).catchError((_) {});
     return _queue;

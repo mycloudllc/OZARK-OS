@@ -12,7 +12,8 @@
 class Session;
 
 // An update file sent from the phone in pieces (system.update.upload.*),
-// one at a time for the whole radio. Written next to ozark-update's own
+// one at a time for the whole radio, over Wi-Fi or Bluetooth (slower: there
+// while wireless Android Auto holds the radio's Wi-Fi). Written next to ozark-update's own
 // download, then handed to `ozark-update import`, which checks it and stages
 // it like a download: Settings > Update on the radio then offers to install
 // it. Installing itself stays on the radio, where its warning shows.

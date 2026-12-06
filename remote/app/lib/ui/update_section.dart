@@ -52,7 +52,8 @@ class _UpdateSectionState extends State<UpdateSection> {
       messenger.showSnackBar(SnackBar(content: Text('${file.name} isn\'t an update file: they end in .swu')));
       return;
     }
-    final upload = UpdateUpload(radio.call);
+    // Over Bluetooth each piece takes a second or so: fewer in flight
+    final upload = UpdateUpload(radio.call, window: radio.transportKind == 'Bluetooth' ? 2 : 4);
     setState(() {
       _upload = upload;
       _fileName = file.name;
@@ -303,8 +304,11 @@ class _UpdateSectionState extends State<UpdateSection> {
             if (!wifi)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: Text('Connect over the radio\'s Wi-Fi to send files: Bluetooth is too slow for them.',
-                    style: theme.textTheme.bodySmall),
+                child: Text(
+                  'Over Bluetooth this takes a while: tens of minutes for a 130 MB update (over the radio\'s Wi-Fi, '
+                  'a minute or two). Android Auto keeps running; keep the phone near the radio and the app open.',
+                  style: theme.textTheme.bodySmall,
+                ),
               ),
             if (!supported)
               Padding(
@@ -315,7 +319,7 @@ class _UpdateSectionState extends State<UpdateSection> {
             FilledButton.icon(
               icon: const Icon(Icons.folder_open, size: 18),
               label: const Text('Choose a file'),
-              onPressed: wifi && supported && !busy ? _pickAndSend : null,
+              onPressed: supported && !busy ? _pickAndSend : null,
             ),
           ],
         ]),

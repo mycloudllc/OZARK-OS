@@ -181,8 +181,9 @@ Installing updates isn't offered remotely: it's started on the radio, where its 
 
 ### Sending an update file
 
-A phone can send an update file (`.swu`) for the radio to install. **Wi-Fi only** (`unavailable` over
-Bluetooth: too slow), one file at a time for the whole radio (`busy` while another phone sends one).
+A phone can send an update file (`.swu`) for the radio to install, over Wi-Fi or Bluetooth (much slower:
+a 130 MB update takes tens of minutes; it's the way while wireless Android Auto holds the radio's Wi-Fi).
+One file at a time for the whole radio (`busy` while another phone sends one).
 
 | Method | Params | Result |
 |---|---|---|

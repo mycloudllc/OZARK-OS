@@ -59,6 +59,7 @@ SRC_URI = " \
     file://0041-Android-Auto-page-whole-icon-Android-Auto-will-conne.patch \
     file://0042-Settings-Phone-tab-becomes-Bluetooth-with-add-device.patch \
     file://0043-Remote-control-org.ozark.Dash1-for-the-phone-app-pai.patch \
+    file://0044-Settings-Update-USB-update-files-found-and-selected-.patch \
     file://trailcommand;subdir=git/plugins/vehicle \
     file://lighting/common \
     file://lighting/interior_lighting \

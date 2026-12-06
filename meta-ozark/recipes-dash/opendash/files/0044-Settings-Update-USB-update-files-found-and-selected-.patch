@@ -1,0 +1,219 @@
+From ed74400829ba0f1900ebf210acd3d369c39a6d86 Mon Sep 17 00:00:00 2001
+From: Ozark <ozark@localhost>
+Date: Sat, 5 Dec 2026 21:15:11 -0600
+Subject: [PATCH] Settings > Update: USB update files found and selected by
+ themselves
+
+The page looks on USB drives when it opens and when a drive is plugged in
+while it shows (it watches /dev/sd*): no "scan usb" needed, though the
+button stays. The file selected is the newest one newer than the running
+system (else the newest), and the page says it's ready to install.
+
+After an install from USB, ozark-update takes the file off the drive before
+the restart (removed=yes|no): the page says whether it did, then offers the
+restart. ozark-update usb also reports whether each file is newer
+(swu=PATH|VERSION|BUILD|NEWER).
+
+Upstream-Status: Inappropriate [Ozark OS behaviour]
+---
+ include/app/pages/update_settings.hpp |  8 ++-
+ src/app/pages/update_settings.cpp     | 98 +++++++++++++++++++++------
+ 2 files changed, 83 insertions(+), 23 deletions(-)
+
+diff --git a/include/app/pages/update_settings.hpp b/include/app/pages/update_settings.hpp
+index 5ac8fe0..685d6e3 100644
+--- a/include/app/pages/update_settings.hpp
++++ b/include/app/pages/update_settings.hpp
+@@ -49,7 +49,11 @@ class UpdateSettingsTab : public QWidget {
+     void check();
+     void download_and_install();
+     void install(const QString &file);
+-    void find_usb();
++    // quiet: the automatic scan (page shown, a drive plugged in), which only
++    // shows anything when it finds update files
++    void find_usb(bool quiet = false);
++    // The USB drives plugged in, to scan again when that changes
++    QString usb_drives() const;
+     void restart();
+ 
+     Arbiter &arbiter;
+@@ -81,6 +85,8 @@ class UpdateSettingsTab : public QWidget {
+     QMap<QString, QString> usb_paths;  // Selector text -> file
+     QWidget *usb_row;
+     QPushButton *install_usb;
++    QString usb_seen;      // usb_drives() at the last scan
++    QString usb_removed;   // "yes"/"no": the last USB install took the file off the drive
+ 
+     QList<QPushButton *> buttons;
+ };
+diff --git a/src/app/pages/update_settings.cpp b/src/app/pages/update_settings.cpp
+index 5715aef..8e00003 100644
+--- a/src/app/pages/update_settings.cpp
++++ b/src/app/pages/update_settings.cpp
+@@ -8,6 +8,7 @@
+ #include "app/pages/update_settings.hpp"
+ 
+ #include <QDate>
++#include <QDir>
+ #include <algorithm>
+ #include <unistd.h>
+ 
+@@ -46,16 +47,23 @@ UpdateSettingsTab::UpdateSettingsTab(Arbiter &arbiter, QWidget *parent)
+ 
+     this->timer->setInterval(5000);
+     connect(this->timer, &QTimer::timeout, [this] {
+-        if (!this->busy)
+-            this->refresh();
++        if (this->busy)
++            return;
++        this->refresh();
++        // A USB drive plugged in (or out) while this page shows: look on it
++        if (this->usb_drives() != this->usb_seen)
++            this->find_usb(true);
+     });
+ }
+ 
+ void UpdateSettingsTab::showEvent(QShowEvent *event)
+ {
+     QWidget::showEvent(event);
+-    if (!this->busy)
++    if (!this->busy) {
+         this->refresh();
++        // Update files on a USB drive: found and selected without asking
++        this->find_usb(true);
++    }
+     this->timer->start();
+ }
+ 
+@@ -251,11 +259,14 @@ void UpdateSettingsTab::job(const QStringList &args, std::function<void(bool, co
+                                                     : "Working on it: the radio keeps running meanwhile.");
+     // The buttons are further down: bring the progress into view
+     QTimer::singleShot(0, this, [this] { this->scroll->ensureWidgetVisible(this->state, 0, 40); });
++    this->usb_removed.clear();
+     this->run(args, [this](const QString &line) {
+         if (line.startsWith("step "))
+             this->step->setText(line.mid(5) + "...");
+         else if (line.startsWith("progress "))
+             this->progress->setValue(line.mid(9).toInt());
++        else if (line.startsWith("removed="))
++            this->usb_removed = line.mid(8);
+     }, [this, done](bool ok, const QString &message) {
+         this->progress->hide();
+         this->step->hide();
+@@ -388,51 +399,94 @@ void UpdateSettingsTab::install(const QString &file)
+     if (!file.isEmpty())
+         args << file;
+     this->job(args, [this](bool ok, const QString &message) {
+-        this->report(ok, ok ? "Installed. Restart the radio to start the new version." : message);
++        QString text = message;
++        if (ok) {
++            text = "Installed. Restart the radio to start the new version.";
++            // From a USB drive: ozark-update took the file off it (before the restart)
++            if (this->usb_removed == "yes")
++                text += " The update file was removed from the USB drive.";
++            else if (this->usb_removed == "no")
++                text += " The update file couldn't be removed from the USB drive: delete it there yourself.";
++        }
++        this->report(ok, text);
+         this->refresh();
++        if (!this->usb_removed.isEmpty())
++            this->find_usb(true);  // the list without the file
+         if (ok)
+             this->restart_dialog->open();
+     });
+ }
+ 
+-void UpdateSettingsTab::find_usb()
++QString UpdateSettingsTab::usb_drives() const
++{
++    return QDir("/dev").entryList({"sd*"}, QDir::System).join(',');
++}
++
++void UpdateSettingsTab::find_usb(bool quiet)
+ {
++    struct Found {
++        QString build;
++        bool newer;
++        QString text;
++    };
++    this->usb_seen = this->usb_drives();
++    // Nothing plugged in: nothing to look at (and nothing to say, unasked)
++    if (quiet && this->usb_seen.isEmpty()) {
++        this->usb_paths.clear();
++        this->usb_files->set_options({});
++        this->usb_row->setVisible(false);
++        this->install_usb->setVisible(false);
++        return;
++    }
+     this->set_busy(true);
+-    this->report(true, "Looking on USB drives...");
+-    // Every update file found, with its build stamp (to pick the newest)
+-    auto found = std::make_shared<QList<QPair<QString, QString>>>();
++    if (!quiet)
++        this->report(true, "Looking on USB drives...");
++    auto found = std::make_shared<QList<Found>>();
+     this->usb_paths.clear();
+     this->run({"usb"}, [this, found](const QString &line) {
+-        // swu=PATH|VERSION|BUILD (BUILD empty for a file without a stamp)
++        // swu=PATH|VERSION|BUILD|NEWER (BUILD empty for a file without a
++        // stamp; NEWER yes if newer than the running system)
+         if (!line.startsWith("swu="))
+             return;
+         // Taken from the right: a path may itself contain '|'
+         QStringList fields = line.mid(4).split('|');
+-        if (fields.size() < 3)
++        if (fields.size() < 4)
+             return;
++        const bool newer = fields.takeLast() == "yes";
+         const QString build = fields.takeLast();
+         const QString version = fields.takeLast();
+         const QString path = fields.join('|');
+         const QString text = QString("%1 (%2)").arg(QFileInfo(path).fileName(), ozark_version(version, build));
+         this->usb_paths[text] = path;
+-        found->append({build, text});
+-    }, [this, found](bool ok, const QString &message) {
++        found->append({build, newer, text});
++    }, [this, found, quiet](bool ok, const QString &message) {
+         this->set_busy(false);
+-        // Newest build first: it's the one selected
+-        std::stable_sort(found->begin(), found->end(), [](const QPair<QString, QString> &a, const QPair<QString, QString> &b) {
+-            return a.first > b.first;
+-        });
++        // Newest build first
++        std::stable_sort(found->begin(), found->end(), [](const Found &a, const Found &b) { return a.build > b.build; });
+         QStringList options;
+         for (const auto &entry : *found)
+-            options.append(entry.second);
++            options.append(entry.text);
+         this->usb_files->set_options(options);
+-        this->usb_row->setVisible(true);
++        // Selected: the newest file newer than what runs (else the newest)
++        const auto pick = std::find_if(found->begin(), found->end(), [](const Found &f) { return f.newer; });
++        if (pick != found->end())
++            this->usb_files->set_current(pick->text);
+         const bool any = !found->isEmpty();
++        this->usb_row->setVisible(any || !quiet);
+         this->install_usb->setVisible(any && this->status.value("supported") == "yes");
+-        if (!ok)
+-            this->report(false, message);
+-        else
+-            this->report(true, any ? QString() : "No .swu update files on the USB drives plugged in.");
++        // An automatic scan doesn't talk over another message (an install's result)
++        if (quiet && this->result->isVisible())
++            return;
++        if (!ok) {
++            if (!quiet)
++                this->report(false, message);
++        } else if (any) {
++            this->report(true, pick != found->end()
++                                   ? QString("Update file on USB: %1. Ready for \"install from USB\".").arg(pick->text)
++                                   : "The update files on USB aren't newer than this system.");
++        } else if (!quiet) {
++            this->report(true, "No .swu update files on the USB drives plugged in.");
++        }
+     });
+ }
+ 
+-- 
+2.43.0
+

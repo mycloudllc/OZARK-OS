@@ -8,6 +8,7 @@
 #   ozark-update install [FILE.swu]  install FILE, or the download, into the other slot
 #   ozark-update import FILE [NAME]  take FILE (sent from the phone app) as the download
 #   ozark-update usb                 look for .swu files on USB drives
+#                                    (an install from one deletes the file after)
 #   ozark-update usb-release         unmount the USB drives usb mounted
 #   ozark-update reboot              restart; into the new system once installed
 #   ozark-update feed URL            set the update feed ("" for none)
@@ -313,6 +314,15 @@ install() {
     STATE=pending
     save_state
     [ "$file" = "$download" ] && rm -f "$download"
+    # From a USB drive (mounted by "usb"): take the file off it now it's in,
+    # before the restart. Prints removed=yes or removed=no (the update counts
+    # either way)
+    case "$file" in
+        "$run"/usb/*)
+            echo "step Removing the update file from the USB drive"
+            remove_from_usb "$file"
+            ;;
+    esac
     echo "progress 100"
     echo "done"
 }
@@ -355,7 +365,8 @@ import_file() {
     echo "build=$build"
 }
 
-# Mounts USB drives read-only and lists their .swu files: swu=PATH|VERSION
+# Mounts USB drives read-only and lists their .swu files:
+# swu=PATH|VERSION|BUILD|NEWER (NEWER: yes if newer than the running system)
 usb() {
     mkdir -p "$run/usb"
     for dev in /dev/sd[a-z] /dev/sd[a-z][0-9]*; do
@@ -372,14 +383,33 @@ usb() {
         fi
         for f in "$dir"/*.swu "$dir"/*/*.swu; do
             [ -f "$f" ] || continue
-            # Not an update (no sw-description): leave it out. Prints
-            # swu=PATH|VERSION|BUILD (build stamp, if the file has one)
+            # Not an update (no sw-description): leave it out. BUILD: the
+            # build stamp, if the file has one
             "$helper" swu-version "$f" > "$run/usb.swu" 2>/dev/null || continue
             v=$(value version "$run/usb.swu")
             b=$(value description "$run/usb.swu" | sed -n 's/.*(build \([0-9]*\)).*/\1/p')
-            [ -n "$v" ] && echo "swu=$f|$v|$b"
+            [ -n "$v" ] || continue
+            if newer "$v" "$b"; then n=yes; else n=no; fi
+            echo "swu=$f|$v|$b|$n"
         done
     done
+}
+
+# Deletes FILE from the USB drive it's on: that drive is mounted read-only,
+# so for a moment read-write. Prints removed=yes or removed=no.
+remove_from_usb() {
+    file=$1
+    dir=$(printf '%s\n' "$file" | sed "s#^\($run/usb/[^/]*\)/.*#\1#")
+    if mountpoint -q "$dir" && mount -o remount,rw "$dir" 2>/dev/null; then
+        rm -f "$file"
+        sync
+        mount -o remount,ro "$dir" 2>/dev/null
+    fi
+    if [ -e "$file" ]; then
+        echo "removed=no"
+    else
+        echo "removed=yes"
+    fi
 }
 
 usb_release() {

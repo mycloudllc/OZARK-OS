@@ -1,8 +1,12 @@
 #include <algorithm>
 #include <cmath>
 
+#include <QAbstractScrollArea>
+#include <QApplication>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QScroller>
+#include <QTouchEvent>
 
 #include "color_wheel.hpp"
 
@@ -10,11 +14,136 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 }  // namespace
 
+// ---- ScrollHold
+
+void ScrollHold::hold(QWidget *widget)
+{
+    if (this->holding())
+        return;
+    for (QWidget *w = widget ? widget->parentWidget() : nullptr; w; w = w->parentWidget()) {
+        auto area = qobject_cast<QAbstractScrollArea *>(w);
+        if (!area)
+            continue;
+        QWidget *viewport = area->viewport();
+        if (QScroller::hasScroller(viewport)) {
+            QScroller::scroller(viewport)->stop();
+            QScroller::ungrabGesture(viewport);
+            this->viewport = viewport;
+        }
+        return;
+    }
+}
+
+void ScrollHold::release()
+{
+    if (!this->viewport)
+        return;
+    // As Session::Forge::to_touch_scroller set it up (its properties stay with the scroller)
+    QScroller::grabGesture(this->viewport, QScroller::LeftMouseButtonGesture);
+    this->viewport = nullptr;
+}
+
+// ---- ScrollHoldFilter
+
+void ScrollHoldFilter::attach(QWidget *control, HitTest hit)
+{
+    new ScrollHoldFilter(control, std::move(hit));
+}
+
+ScrollHoldFilter::ScrollHoldFilter(QWidget *control, HitTest hit)
+    : QObject(control)
+    , control(control)
+    , hit(std::move(hit))
+{
+    control->installEventFilter(this);
+    this->watch_window();
+}
+
+// The window can change when the page is reparented: follow it on every show
+void ScrollHoldFilter::watch_window()
+{
+    QWindow *window = this->control->window()->windowHandle();
+    if (window == this->window)
+        return;
+    if (this->window)
+        this->window->removeEventFilter(this);
+    this->window = window;
+    if (window)
+        window->installEventFilter(this);
+}
+
+bool ScrollHoldFilter::lands_on(const QPointF &global) const
+{
+    if (!this->control->isVisible() || !this->control->isEnabled())
+        return false;
+    const QPoint at = this->control->mapFromGlobal(global.toPoint());
+    if (!this->control->rect().contains(at))
+        return false;
+    // Not under a popup or another window's widget
+    if (QApplication::widgetAt(global.toPoint()) != this->control &&
+        !this->control->isAncestorOf(QApplication::widgetAt(global.toPoint())))
+        return false;
+    return !this->hit || this->hit(at);
+}
+
+bool ScrollHoldFilter::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == this->control) {
+        switch (event->type()) {
+            case QEvent::Show:
+                this->watch_window();
+                break;
+            case QEvent::Hide:
+                this->scroll.release();
+                break;
+            default:
+                break;
+        }
+        return false;
+    }
+
+    // The window: everything on its way to its widgets, before the page's scroller
+    switch (event->type()) {
+        case QEvent::MouseButtonPress: {
+            auto mouse = static_cast<QMouseEvent *>(event);
+            if (mouse->button() == Qt::LeftButton && this->lands_on(mouse->globalPos()))
+                this->scroll.hold(this->control);
+            break;
+        }
+        case QEvent::TouchBegin: {
+            auto touch = static_cast<QTouchEvent *>(event);
+            if (!touch->touchPoints().isEmpty() && this->lands_on(touch->touchPoints().first().screenPos()))
+                this->scroll.hold(this->control);
+            break;
+        }
+        case QEvent::MouseButtonRelease:
+        case QEvent::TouchEnd:
+        case QEvent::TouchCancel:
+            this->scroll.release();
+            break;
+        default:
+            break;
+    }
+    return false;  // the control still gets everything
+}
+
+// ---- ColorWheel
+
 ColorWheel::ColorWheel(QWidget *parent)
     : QWidget(parent)
 {
     this->setAttribute(Qt::WA_OpaquePaintEvent, false);
     this->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    // A finger on the wheel drags the marker from the first touch, not the page
+    ScrollHoldFilter::attach(this, [this](const QPoint &at) { return this->on_wheel(at); });
+}
+
+// On the wheel, with a little room around it for a fingertip
+bool ColorWheel::on_wheel(const QPointF &at) const
+{
+    const QRectF c = this->circle();
+    const QPointF d = at - c.center();
+    return std::hypot(d.x(), d.y()) <= c.width() / 2.0 + 12.0;
 }
 
 QColor ColorWheel::color() const
@@ -107,9 +236,7 @@ void ColorWheel::pick(const QPointF &position)
 void ColorWheel::mousePressEvent(QMouseEvent *event)
 {
     // Only start on the wheel itself, so the page can still be scrolled around it
-    const QRectF c = this->circle();
-    const QPointF d = event->pos() - c.center();
-    if (std::hypot(d.x(), d.y()) > c.width() / 2.0 + 12.0) {
+    if (!this->on_wheel(event->pos())) {
         event->ignore();
         return;
     }
@@ -131,4 +258,14 @@ void ColorWheel::mouseReleaseEvent(QMouseEvent *event)
     this->drag = false;
     this->update();
     emit released(this->color());
+}
+
+void ColorWheel::hideEvent(QHideEvent *event)
+{
+    // Left mid-drag (another page)
+    QWidget::hideEvent(event);
+    if (this->drag) {
+        this->drag = false;
+        emit released(this->color());
+    }
 }

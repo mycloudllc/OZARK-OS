@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "clock.h"
 
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -8,6 +9,7 @@
 #include <QDBusServiceWatcher>
 #include <QDBusVariant>
 #include <QDateTime>
+#include <QDebug>
 #include <QFile>
 #include <QProcess>
 #include <QSysInfo>
@@ -57,7 +59,7 @@ const QStringList &Bridge::methods()
         "lighting.get", "lighting.set",
         "vehicle.get", "vehicle.dtcs.get", "vehicle.dtcs.read", "vehicle.dtcs.clear",
         "system.info", "system.network", "system.hotspot.set", "system.update.status", "system.update.check",
-        "system.reboot",
+        "system.reboot", "system.time.set",
     };
     return list;
 }
@@ -272,7 +274,8 @@ void Bridge::call(const QString &method, const QVariantMap &params, Done done, F
                              {"build", u.value("build")},
                              {"slot", u.value("slot")},
                              {"uptime_s", up},
-                             {"time", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}});
+                             {"time", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+                             {"timezone", Clock().timezone()}});
         }, [done, up](const QString &, const QString &) {
             done(QVariantMap{{"hostname", QSysInfo::machineHostName()}, {"uptime_s", up}});
         }, true);
@@ -303,6 +306,19 @@ void Bridge::call(const QString &method, const QVariantMap &params, Done done, F
         this->run("ozark-update", {"check"}, [this, done](const QVariant &) {
             this->run("ozark-update", {"status"}, done, [done](const QString &, const QString &) { done(QVariantMap()); }, true);
         }, fail, false);
+        return;
+    }
+    if (method == "system.time.set") {
+        // The phone's clock and zone, sent by the app when it connects
+        const QVariantMap r = Clock().set(params.value("time_ms").toLongLong(), text(params, "timezone"));
+        if (r.contains("error")) {
+            fail(r.value("error").toString(), r.value("message").toString());
+            return;
+        }
+        if (r.value("clock") == "set" || r.value("timezone_changed").toBool())
+            qInfo().noquote() << "[remote] Clock from the phone:" << r.value("clock").toString() << "offset"
+                              << r.value("offset_ms").toLongLong() << "ms, time zone" << r.value("timezone").toString();
+        done(r);
         return;
     }
     if (method == "system.reboot") {

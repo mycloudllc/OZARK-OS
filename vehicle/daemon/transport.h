@@ -36,6 +36,17 @@ class ObdTransport : public QObject {
     // What the adapter says the car speaks, e.g. "ISO 15765-4 CAN (11 bit, 500 kbaud)"
     virtual QString protocol() const = 0;
 
+    // The battery voltage as the adapter measures it on the port's pin 16,
+    // for cars whose computer doesn't report it (PID 42). Same one-at-a-time
+    // rule as request(). Adapters that can't measure it say so here.
+    using VoltageDone = std::function<void(bool ok, double volts)>;
+    virtual bool can_read_voltage() const { return false; }
+    virtual void read_voltage(int timeout_ms, VoltageDone done)
+    {
+        Q_UNUSED(timeout_ms);
+        done(false, 0.0);
+    }
+
    signals:
     void opened(bool ok, const QString &message);
     // The adapter went away (unplugged, Bluetooth out of range)

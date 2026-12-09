@@ -350,6 +350,18 @@ void Elm327::request(const QByteArray &service, int timeout_ms, Done done)
     });
 }
 
+// "ATRV" answers like "12.6V" (some clones "12.6 V" or "12.60V")
+void Elm327::read_voltage(int timeout_ms, VoltageDone done)
+{
+    command("ATRV", timeout_ms, [done](const QString &text) {
+        static const QRegularExpression volts("(\\d{1,2}(?:\\.\\d+)?)\\s*V", QRegularExpression::CaseInsensitiveOption);
+        const QRegularExpressionMatch m = volts.match(text);
+        const double v = m.hasMatch() ? m.captured(1).toDouble() : 0.0;
+        // Below 5 V or above 20 V is a misreading, not a battery
+        done(v >= 5.0 && v <= 20.0, v);
+    });
+}
+
 void Elm327::parse_reply(const QString &text, const Done &done)
 {
     EcuReplies replies;

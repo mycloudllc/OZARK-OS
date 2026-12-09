@@ -42,6 +42,10 @@ const Pid kPids[] = {
     {0x01, "", false, 1, nullptr},
 };
 
+// In the slow list in place of PID 42 when the car doesn't have it: the
+// adapter's own reading of the battery voltage (pin 16 of the port)
+constexpr int kAdapterVoltage = 0x10042;
+
 const Pid *pid_info(int pid)
 {
     for (const Pid &p : kPids)
@@ -104,6 +108,7 @@ void Obd::set_transport(ObdTransport *t, const QString &description)
     transport = t;
     link_description = description;
     supported.clear();
+    adapter_voltage = false;
     ecus.clear();
     vin.clear();
     values_.clear();
@@ -147,16 +152,25 @@ QVariantMap Obd::status() const
         {"message", message},
         {"ecus", ecu_list},
         {"supported", pids},
+        // Where the battery gauge comes from: the car's computer (PID 42), the adapter, or nowhere
+        {"voltage_source", supported.contains(0x42) ? "car" : adapter_voltage ? "adapter" : ""},
     };
 }
 
 void Obd::enqueue(const QByteArray &request, int timeout_ms, ObdTransport::Done done, bool urgent)
 {
-    Job job {request, timeout_ms, std::move(done)};
+    Job job {request, timeout_ms, std::move(done), nullptr};
     if (urgent)
         queue.prepend(job);
     else
         queue.append(job);
+    run_next();
+}
+
+void Obd::enqueue_voltage(ObdTransport::VoltageDone done)
+{
+    Job job {QByteArray(), 1000, nullptr, std::move(done)};
+    queue.append(job);
     run_next();
 }
 
@@ -167,6 +181,16 @@ void Obd::run_next()
     busy = true;
     Job job = queue.takeFirst();
     ObdTransport *t = transport;
+    if (job.voltage) {
+        t->read_voltage(job.timeout_ms, [this, t, job](bool ok, double volts) {
+            if (t != transport)
+                return;
+            busy = false;
+            job.voltage(ok, volts);
+            run_next();
+        });
+        return;
+    }
     t->request(job.request, job.timeout_ms, [this, t, job](bool ok, const EcuReplies &r, const QString &error) {
         if (t != transport)  // switched adapters meanwhile
             return;
@@ -268,8 +292,16 @@ void Obd::discover(int range)
                 for (const Pid &p : kPids)
                     if (supported.contains(p.pid))
                         (p.fast ? fast : slow) << p.pid;
+                // Older cars (most before 2005) don't report the battery voltage:
+                // the adapter measures it at the port instead
+                adapter_voltage = !supported.contains(0x42) && transport && transport->can_read_voltage();
+                if (adapter_voltage)
+                    slow << kAdapterVoltage;
                 qInfo().noquote() << "[obd]" << supported.size() << "PIDs supported;" << fast.size() << "fast,"
-                                  << slow.size() << "slow";
+                                  << slow.size() << "slow;"
+                                  << (supported.contains(0x42) ? "battery voltage from the car"
+                                      : adapter_voltage        ? "battery voltage from the adapter"
+                                                               : "no battery voltage");
                 set_state(State::Connected, transport && !transport->protocol().isEmpty()
                                                 ? QString("Connected: %1").arg(transport->protocol())
                                                 : QString("Connected"));
@@ -332,6 +364,16 @@ void Obd::poll()
     cycle++;
     if (pid < 0) {
         poll_timer.start(2000);
+        return;
+    }
+    if (pid == kAdapterVoltage) {
+        // Not an answer from the car (the adapter has power with the ignition
+        // off), so it doesn't count towards the car still being awake
+        enqueue_voltage([this](bool ok, double volts) {
+            if (ok)
+                set_value("voltage_v", qRound(volts * 100) / 100.0);
+            poll_timer.start(20);
+        });
         return;
     }
     QByteArray request;

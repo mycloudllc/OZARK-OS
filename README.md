@@ -10,7 +10,7 @@ An **Orange Pi 3B** version is in development on the
 [`orange-pi-3b`](https://github.com/mycloudllc/OZARK-OS/tree/orange-pi-3b) branch (see its
 `ORANGE-PI.md`).
 
-![Android Auto](docs/screenshots/android-auto.png)
+![Overview](docs/screenshots/overview.png)
 
 ## Download
 
@@ -60,51 +60,47 @@ Release images have no SSH or serial login. To debug, build a dev image yourself
 
 ## Screenshots
 
-Taken on a PC build of 0.2.0 with a simulated car, phone and TrailCommand hub.
+Taken on a PC build with a simulated truck, phone and lighting controller, at the radio's own
+settings: 1280x800, text at 180 DPI and the layout at 1.25x (`QT_FONT_DPI` and `DASH_UI_SCALE` in
+`/etc/default/ozark-display`).
+
+### Overview
+
+| Overview | Overview (light) |
+|---|---|
+| ![Overview](docs/screenshots/overview.png) | ![Overview, light](docs/screenshots/overview-light.png) |
+| **A low tire and a trouble code** | **Incoming call** |
+| ![Overview with alerts](docs/screenshots/overview-low-tire.png) | ![Incoming call](docs/screenshots/phone-call.png) |
 
 ### Media
 
-| Radio | Radio (dark) |
+| Radio | Radio (light) |
 |---|---|
-| ![Radio](docs/screenshots/radio.png) | ![Radio, dark](docs/screenshots/radio-dark.png) |
-| **Bluetooth player** | **Local player** |
-| ![Bluetooth](docs/screenshots/bluetooth.png) | ![Local player](docs/screenshots/local-player.png) |
-| **Local player (dark)** | **Android Auto** |
-| ![Local player, dark](docs/screenshots/local-player-dark.png) | ![Android Auto](docs/screenshots/android-auto.png) |
+| ![Radio](docs/screenshots/radio.png) | ![Radio, light](docs/screenshots/radio-light.png) |
+| **Bluetooth** | **Local music** |
+| ![Bluetooth](docs/screenshots/bluetooth.png) | ![Local music](docs/screenshots/local-player.png) |
+| **Equalizer** | **Android Auto** |
+| ![Equalizer](docs/screenshots/equalizer.png) | ![Android Auto](docs/screenshots/android-auto.png) |
 
-### Vehicle
+### Vehicle and lighting
 
 | Gauges | Trouble codes |
 |---|---|
 | ![Gauges](docs/screenshots/vehicle-gauges.png) | ![Trouble codes](docs/screenshots/vehicle-diagnostics.png) |
-| **Tires** | **Lighting** |
-| ![Tires](docs/screenshots/vehicle-tires.png) | ![Lighting](docs/screenshots/lighting.png) |
-
-### TrailCommand
-
-| Overview | Overview (dark) |
-|---|---|
-| ![Overview](docs/screenshots/trailcommand-overview.png) | ![Overview, dark](docs/screenshots/trailcommand-overview-dark.png) |
-| **Controls** | **Controls (dark)** |
-| ![Controls](docs/screenshots/trailcommand-controls.png) | ![Controls, dark](docs/screenshots/trailcommand-controls-dark.png) |
-| **Tyres** | **Service** |
-| ![Tyres](docs/screenshots/trailcommand-tires.png) | ![Service](docs/screenshots/trailcommand-service.png) |
-| **Power** | |
-| ![Power](docs/screenshots/trailcommand-power.png) | |
+| **Tires** | **TrailCommand** |
+| ![Tires](docs/screenshots/vehicle-tires.png) | ![TrailCommand](docs/screenshots/trailcommand.png) |
+| **Lighting** | **Lighting (light)** |
+| ![Lighting](docs/screenshots/lighting.png) | ![Lighting, light](docs/screenshots/lighting-light.png) |
 
 ### Settings
 
-| Settings | Bluetooth |
+| Main | Android Auto |
 |---|---|
-| ![Settings](docs/screenshots/settings-main.png) | ![Bluetooth](docs/screenshots/settings-bluetooth.png) |
-| **Adding a device** | **Pairing the phone app** |
-| ![Add device](docs/screenshots/settings-bluetooth-add.png) | ![Pairing code](docs/screenshots/remote-pairing.png) |
-| **Network** | **On-screen keyboard** |
-| ![Network](docs/screenshots/settings-network.png) | ![Keyboard](docs/screenshots/keyboard.png) |
-| **Theme colour** | **Update** |
-| ![Theme colour](docs/screenshots/theme-color.png) | ![Update](docs/screenshots/settings-update.png) |
-| **About** | **About (dark)** |
-| ![About](docs/screenshots/about.png) | ![About, dark](docs/screenshots/about-dark.png) |
+| ![Settings](docs/screenshots/settings-main.png) | ![Android Auto settings](docs/screenshots/settings-android-auto.png) |
+| **Bluetooth** | **Network** |
+| ![Bluetooth settings](docs/screenshots/settings-bluetooth.png) | ![Network settings](docs/screenshots/settings-network.png) |
+| **Lighting** | |
+| ![Lighting settings](docs/screenshots/settings-lighting.png) | |
 
 ## Hardware
 

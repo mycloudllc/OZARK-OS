@@ -4,6 +4,9 @@
 #
 #   ./scripts/make-release.sh [--notes "What's new"] [OUTDIR]
 #
+# OZARK_WORK_DIR: the build tree, as for build.sh (default: <repo>/build).
+# GitHub builds and publishes releases by itself: see docs/RELEASING.md.
+#
 # Writes to OUTDIR (default: release/<version>-<build>/):
 #   ozark-os-<version>-<build>.swu   the update (from ./scripts/build.sh)
 #   ozark-update.json                the feed: version, build, file, checksum, notes
@@ -22,7 +25,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 machine="raspberrypi4-64"
-deploy="$ROOT/build/build/tmp/deploy/images/$machine"
+deploy="${OZARK_WORK_DIR:-$ROOT/build}/build/tmp/deploy/images/$machine"
 notes=""
 out=""
 

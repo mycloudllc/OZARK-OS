@@ -33,15 +33,17 @@ Release images have no SSH or serial login. To debug, build a dev image yourself
 - **Bluetooth player**: track details, album art and progress from your phone (AVRCP).
 - **Local player**: browse folders on the SD card or a USB drive, with embedded cover art.
   Plays MP3, FLAC, Ogg/Opus and WAV.
-- **TrailCommand**: live vehicle data and controls from the TrailCommand hub. Covers
-  switches, tyres, service log and power flow.
-- **Lighting**: interior front, interior rear and exterior RGBIC zones, with patterns and music
+- **TrailCommand**: live vehicle data and controls from the TrailCommand hub, on the Accessories
+  page. Covers switches, tyres, service log and power flow.
+- **Lighting** (Accessories): interior front, interior rear and exterior RGBIC zones, with patterns and music
   sync. Drives the Ozark ESP32 firmware or a [WLED](https://kno.wled.ge) controller over Wi-Fi,
   USB (JSON) or USB (Adalight).
 - **Vehicle**: speed, rpm, temperatures, battery, fuel and more from the OBD-II port (ELM327
   adapter on USB or Bluetooth, or CAN), trouble codes (read and clear), tire pressures from
   Bluetooth LE sensors or the TrailCommand hub, and dark mode with the headlights
   ([vehicle/](vehicle/)).
+- **Camera**: a USB or network (RTSP) camera filling the page, with parking guide lines, mirror
+  and next-camera controls over the picture.
 - **Bluetooth**: pair, connect and forget phones, and add OBD adapters and tire sensors, all from
   the touchscreen.
 - **Phone app**: the Ozark Remote app (Android and iOS) controls media, radio, volume, lights,
@@ -53,6 +55,9 @@ Release images have no SSH or serial login. To debug, build a dev image yourself
 - **Software updates**: install a new version from Settings, online or from a USB drive. Updates are
   signed, install alongside the running system, keep every setting, and roll back by themselves
   if the new version doesn't start.
+- **Module updates**: the lighting controller, the OBD reader and other ESP32 boards on USB or the
+  radio's Wi-Fi get the firmware that comes with each Ozark OS version, from Settings → Update
+  ([modules/](modules/)).
 - **On-screen keyboard**: works for every text box, plugin settings included.
 - **Boot**: a branded splash from power-on until Dash is drawn, then quiet.
 - **Material 3 look**, light and dark mode, with the colour scheme made from any accent colour on
@@ -82,25 +87,50 @@ settings: 1280x800, text at 180 DPI and the layout at 1.25x (`QT_FONT_DPI` and `
 | **Equalizer** | **Android Auto** |
 | ![Equalizer](docs/screenshots/equalizer.png) | ![Android Auto](docs/screenshots/android-auto.png) |
 
-### Vehicle and lighting
+### Vehicle and camera
 
 | Gauges | Trouble codes |
 |---|---|
 | ![Gauges](docs/screenshots/vehicle-gauges.png) | ![Trouble codes](docs/screenshots/vehicle-diagnostics.png) |
-| **Tires** | **TrailCommand** |
-| ![Tires](docs/screenshots/vehicle-tires.png) | ![TrailCommand](docs/screenshots/trailcommand.png) |
-| **Lighting** | **Lighting (light)** |
+| **Tires** | **Camera, nothing connected** |
+| ![Tires](docs/screenshots/vehicle-tires.png) | ![Camera](docs/screenshots/camera.png) |
+| **Camera with guide lines** (GStreamer's test picture) | |
+| ![Camera view](docs/screenshots/camera-view.png) | |
+
+### Accessories
+
+Lighting and TrailCommand, switched from the column on the left.
+
+| Lighting | Lighting (light) |
+|---|---|
 | ![Lighting](docs/screenshots/lighting.png) | ![Lighting, light](docs/screenshots/lighting-light.png) |
+| **TrailCommand: batteries** | **Controls** |
+|---|---|
+| ![TrailCommand](docs/screenshots/trailcommand.png) | ![Controls](docs/screenshots/trailcommand-controls.png) |
+| **History** | **Power flow** |
+| ![History](docs/screenshots/trailcommand-history.png) | ![Power flow](docs/screenshots/trailcommand-power.png) |
+| **Tires** | **Service log** |
+| ![Hub tires](docs/screenshots/trailcommand-tires.png) | ![Service log](docs/screenshots/trailcommand-service.png) |
 
 ### Settings
 
-| Main | Android Auto |
+| Settings | General |
 |---|---|
-| ![Settings](docs/screenshots/settings-main.png) | ![Android Auto settings](docs/screenshots/settings-android-auto.png) |
+| ![Settings](docs/screenshots/settings-home.png) | ![General settings](docs/screenshots/settings-main.png) |
+| **Android Auto** | |
+| ![Android Auto settings](docs/screenshots/settings-android-auto.png) | |
 | **Bluetooth** | **Network** |
 | ![Bluetooth settings](docs/screenshots/settings-bluetooth.png) | ![Network settings](docs/screenshots/settings-network.png) |
-| **Lighting** | |
-| ![Lighting settings](docs/screenshots/settings-lighting.png) | |
+| **Lighting** | **Vehicle** |
+| ![Lighting settings](docs/screenshots/settings-lighting.png) | ![Vehicle settings](docs/screenshots/settings-vehicle.png) |
+| **Date and time** | **Software update** |
+| ![Date and time](docs/screenshots/settings-datetime.png) | ![Software update](docs/screenshots/settings-update.png) |
+| **Module updates** | **About** |
+| ![Module updates](docs/screenshots/settings-modules.png) | ![About](docs/screenshots/settings-about.png) |
+| **Theme colour** | **On-screen keyboard** |
+| ![Theme colour](docs/screenshots/theme-colour.png) | ![Keyboard](docs/screenshots/keyboard.png) |
+| **Pairing the phone app** | |
+| ![Pairing](docs/screenshots/pairing.png) | |
 
 ## Hardware
 
@@ -126,16 +156,19 @@ meta-ozark/             The Yocto layer: distro, image, Dash/OpenAuto recipes an
   recipes-dash/         OpenDash, OpenAuto, aasdk and their libraries (patches in */files/)
   recipes-connectivity/ ozark-hotspot, ozark-network, USB Wi-Fi firmware, BlueZ setup
   recipes-multimedia/   ozark-audio (PulseAudio), ozark-eq10 (equalizer)
-  recipes-ozark/        ozark-lightd (lighting daemon), ozark-logs, ozark-update, ozark-data, ozark-swu
+  recipes-ozark/        ozark-lightd (lighting daemon), ozark-modulesd, ozark-logs, ozark-update, ozark-data, ozark-swu
+  recipes-devtools/     python3-esptool (writes ESP32 firmware over USB)
   recipes-support/      SWUpdate configuration (signed updates, no U-Boot)
   classes/              ozark-slots: the A/B system slot layout
   recipes-graphics/     ozark-display (Qt/EGLFS environment), Barlow Condensed font
-opendash-trailcommand/  TrailCommand vehicle plugin for Dash
+opendash-trailcommand/  TrailCommand plugin for Dash (the Accessories page)
 vehicle/                ozark-vehicled: OBD-II, trouble codes, tire sensors, headlight input
 remote/                 ozark-remoted (the radio's side), the Ozark Remote app (Flutter), PROTOCOL.md
 lighting/               Lighting plugins, ozark-lightd daemon, ESP32 firmware
+modules/                ozark-modulesd: updates the ESP32 boards connected to the radio; bundled firmware
 branding/               Logo, badge and splash sources
-scripts/                build.sh, flash.sh, run-qemu.sh, make-splash.sh, make-keys.sh, make-release.sh
+scripts/                build.sh, flash.sh, run-qemu.sh, make-splash.sh, make-keys.sh, make-release.sh,
+                        build-module-firmware.sh
 docs/                   Build guide and screenshots
 ```
 
@@ -149,7 +182,7 @@ builds take minutes.
 git init && git add -A && git commit -m "initial"   # kas finds meta-ozark through git
 ./scripts/build.sh                 # Ozark OS with Dash, TrailCommand and lighting
 ./scripts/flash.sh /dev/sdX        # write the image to an SD card
-./scripts/make-release.sh          # an update for Settings > Update (.swu + feed)
+./scripts/make-release.sh          # an update for Settings > Update (.swu + feed), by hand
 ```
 
 The first build makes the key that signs updates, in `keys/` (not in git). **Back it up**: radios
@@ -159,6 +192,10 @@ See **[docs/BUILDING.md](docs/BUILDING.md)** for options (`--rpi7`, `--release`,
 `--mirrors`), QEMU testing, software updates and releases, debugging over SSH and serial, and
 iterating without reflashing.
 For the lighting firmware, see [lighting/README.md](lighting/README.md).
+
+**Releases** are built by GitHub: push a version tag (`v0.3.0`), and a build machine of yours
+builds the signed update and publishes it as a GitHub Release. Radios check the newest release by
+default. Setting up the build machine and the signing key: **[docs/RELEASING.md](docs/RELEASING.md)**.
 
 ## Changes to OpenDash
 
@@ -235,11 +272,14 @@ Beyond Dash, the layer adds:
   `ozark-data` keeps settings, pairings and Dash's files on a data partition across updates.
   `ozark-swu` builds the update and `scripts/make-release.sh` writes the feed radios check.
 - **ozark-logs**: keeps logs on an `OZARKLOGS` partition on the SD card, so you can read them on a PC.
-- **TrailCommand plugin**: a Dash vehicle plugin for the TrailCommand hub
+- **TrailCommand plugin**: a Dash launcher plugin (the Accessories page) for the TrailCommand hub
   ([opendash-trailcommand/](opendash-trailcommand/)).
 - **ozark-vehicled**: OBD-II over an ELM327 or CAN, trouble codes, Bluetooth LE tire sensors and
   the headlight input, on D-Bus for Dash's Vehicle page, forwarded to the TrailCommand hub
   ([vehicle/](vehicle/)).
+- **ozark-modulesd**: finds the ESP32 boards on USB and on the hotspot (ArduinoOTA, mDNS) and
+  updates them with the bundled firmware: esptool over USB (the service using the port is
+  stopped meanwhile), or ArduinoOTA over Wi-Fi ([modules/](modules/)).
 - **ozark-remoted**: the phone app's way in, over a WebSocket on the hotspot or a Bluetooth LE
   GATT service, with pairing by on-screen code; it drives Dash, the lights, the vehicle service
   and the network and update tools ([remote/](remote/)).
@@ -249,6 +289,8 @@ Beyond Dash, the layer adds:
 - [OpenDash (Dash)](https://github.com/openDsh/dash), [OpenAuto](https://github.com/openDsh/openauto)
   and [aasdk](https://github.com/openDsh/aasdk) are GPL-3.0. The patches in this repo modify them
   and are under the same license.
+- [esptool](https://github.com/espressif/esptool) is GPL-2.0-or-later. Ozark OS installs it
+  unchanged and runs it as a separate program.
 - [Barlow Condensed](https://github.com/jpt/barlow) is under the SIL Open Font License 1.1.
 - Yocto Project / OpenEmbedded layers keep their own licenses.
 - Ozark Mountain Technologies branding © Ozark Mountain Technologies.

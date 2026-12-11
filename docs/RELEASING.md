@@ -1,0 +1,128 @@
+# Releasing Ozark OS
+
+GitHub builds each release and publishes it, and radios update from there.
+Pushing a version tag runs [.github/workflows/release.yml](../.github/workflows/release.yml)
+on your own build machine (a self-hosted runner). The workflow:
+
+1. Checks that the tag matches `DISTRO_VERSION` in `meta-ozark/conf/distro/ozark.conf`.
+2. Builds the release image (`./scripts/build.sh --release`: no SSH, no serial console, no empty
+   root password), signed with the key stored in the repository's secrets.
+3. Publishes a GitHub Release with these files:
+   - `ozark-os-<version>-<build>.swu`: the update
+   - `ozark-update.json`: the feed that radios check
+   - `ozark-os-<version>-<build>.img.bz2` and `.img.bmap`: the SD-card image, for new cards
+
+Radios check `https://github.com/mycloudllc/ozark-os/releases/latest/download/ozark-update.json`,
+which always points at the newest release. That's the default update address in images built
+from now on; Settings > Update can change it. Radios built before this have an empty address:
+type it into Settings > Update once.
+
+## Making a release
+
+```sh
+# 1. Raise the version
+sed -i 's/^DISTRO_VERSION = .*/DISTRO_VERSION = "0.3.0"/' meta-ozark/conf/distro/ozark.conf
+git commit -am "Ozark OS 0.3.0"
+git push
+
+# 2. Tag it. The first line of the message is what radios show as the update's notes;
+#    the release page also lists the commits since the last tag.
+git tag -a v0.3.0 -m "Camera page, Accessories and Settings tiles"
+git push origin v0.3.0
+```
+
+Follow the build under the repository's **Actions** tab. A first build on a new runner takes
+several hours. Later builds reuse the runner's cache and are much quicker.
+
+**Pre-releases.** A tag with a suffix (`v0.3.0-rc1`, `v0.3.0-beta2`) is published as a
+pre-release. It's never "latest", so radios aren't offered it. To try one on a radio, point
+Settings > Update at that release's own feed:
+`https://github.com/mycloudllc/ozark-os/releases/download/v0.3.0-rc1/ozark-update.json`.
+
+**Versions.** A radio offers an update when the feed's version is higher than its own, or when
+the version is the same and the build is newer. Release each version once, and raise the version
+for the next one.
+
+## Setting up (once)
+
+### 1. The signing key
+
+Radios only install updates signed with the key their image was built with. Give GitHub the key
+your radios already have, `keys/swupdate-private.pem` from the machine you've been building on.
+Never commit it.
+
+From the repository folder, with the GitHub CLI signed in:
+
+```sh
+gh secret set SWUPDATE_PRIVATE_KEY -R mycloudllc/ozark-os < keys/swupdate-private.pem
+```
+
+Or add it in the browser: the repository's **Settings > Secrets and variables > Actions > New
+repository secret**, named `SWUPDATE_PRIVATE_KEY`, with the whole file pasted in (including the
+`BEGIN` and `END` lines).
+
+Keep a backup of the key somewhere safe. Losing it means radios in the field can't be updated
+without being reflashed.
+
+Each build prints the key's fingerprint in its log ("Signing key: ..."). To compare it with your
+copy:
+
+```sh
+openssl rsa -in keys/swupdate-private.pem -pubout -outform DER 2>/dev/null | sha256sum | cut -c1-16
+```
+
+### 2. The build machine (self-hosted runner)
+
+A full build needs more disk space and time than GitHub's own machines have, so it runs on yours.
+The runner only does work when a tag is pushed, and is otherwise idle.
+
+What it needs:
+
+- **System:** Linux on x86-64 (Ubuntu 22.04 or 24.04 works well).
+- **Disk:** 200 GB free on an SSD (downloads, shared state and the build tree).
+- **CPU and memory:** at least 8 cores and 16 GB of RAM. More cores make for shorter builds.
+- **Software:** Docker Engine (not Docker Desktop), plus `git`, `curl`, `openssl`, `python3` and
+  the GitHub CLI (`gh`).
+
+Then:
+
+1. Install Docker Engine and let the runner's user use it:
+   `sudo usermod -aG docker $USER` (log out and back in afterwards).
+2. On GitHub, open the repository's **Settings > Actions > Runners > New self-hosted runner**,
+   and choose **Linux** and **x64**. Run the download and `./config.sh` commands it shows, on the
+   build machine.
+3. When `config.sh` asks for extra labels, enter `ozark-build`. The workflow only runs on a
+   runner with that label.
+4. Install the runner as a service, so it starts with the machine:
+   `sudo ./svc.sh install && sudo ./svc.sh start`
+
+**Where the cache goes.** By default the runner keeps its cache in `~/ozark-cache` (the
+runner user's home folder). To put it on a different disk, add a repository variable
+`OZARK_CACHE_DIR` under **Settings > Secrets and variables > Actions > Variables**, set to the
+folder's path. Don't put the cache inside the runner's work folder: that folder is cleaned before
+every build.
+
+**On a Windows PC (WSL 2).** The runner can live in an Ubuntu WSL 2 distribution, with
+these differences:
+
+- Install Docker Engine inside WSL itself, not Docker Desktop.
+- Turn on systemd in WSL (`/etc/wsl.conf`, `[boot] systemd=true`) so the runner service starts.
+- Keep the cache on WSL's own disk (under `/home`), not on `/mnt/c`, which is too slow for Yocto.
+- The PC has to be on and awake for a build to run.
+
+### 3. Keep the runner to this repository's tags
+
+The repository is public, and a self-hosted runner runs whatever a workflow tells it to. The
+release workflow only runs for tags, and only people with write access can push those. Keep it
+that way:
+
+- Don't add `pull_request` triggers to workflows that run on the self-hosted runner.
+- Under **Settings > Actions > General > Approval for running fork pull request workflows from
+  contributors**, choose **Require approval for all external contributors**. GitHub's default
+  only asks for first-time contributors.
+
+## Other repositories
+
+Only Ozark OS is released from here. The phone app, the lighting controller and the OBD reader
+firmware will move to repositories of their own, with their own releases. Ozark OS will keep
+bundling the module firmware it ships (see [modules/](../modules/README.md)).

@@ -22,9 +22,11 @@ DEPENDS = "swupdate json-c"
 inherit systemd
 
 # The update feed a new unit checks: a JSON file (scripts/make-release.sh
-# writes it), e.g. https://github.com/OWNER/REPO/releases/latest/download/ozark-update.json
-# Settings > Update can change it. Empty: none until set there.
-OZARK_UPDATE_FEED ?= ""
+# writes it). By default the newest GitHub Release of this repository, which
+# .github/workflows/release.yml publishes for each version tag (pre-releases,
+# tagged v1.2.3-rc1 and so on, are never "latest", so radios skip them).
+# Settings > Update can change it; set it to "" in local.conf for none.
+OZARK_UPDATE_FEED ?= "https://github.com/mycloudllc/ozark-os/releases/latest/download/ozark-update.json"
 
 # Public half of the update signing key (scripts/make-keys.sh)
 OZARK_UPDATE_KEY ?= "${OZARK_KEYS_DIR}/swupdate-public.pem"

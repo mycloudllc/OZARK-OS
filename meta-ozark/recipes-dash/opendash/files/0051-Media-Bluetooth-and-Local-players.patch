@@ -1,0 +1,437 @@
+From ae40d040c4c8b9f7e98093da064e2fefdf98b43b Mon Sep 17 00:00:00 2001
+From: Ozark OS <dev@ozark.local>
+Date: Thu, 10 Dec 2026 23:30:49 -0600
+Subject: [PATCH] Media: Bluetooth as B2 (the art beside a big title, the
+ progress line and round controls; no card) and Local as L1 (the player
+ centred, the folder in a card on the right)
+
+---
+ assets/stylesheets/dark.qss         |  17 ++++
+ assets/stylesheets/light.qss        |  17 ++++
+ include/app/widgets/now_playing.hpp |  15 ++-
+ src/app/pages/media.cpp             |  35 ++++---
+ src/app/widgets/now_playing.cpp     | 150 ++++++++++++++++++++--------
+ 5 files changed, 173 insertions(+), 61 deletions(-)
+
+diff --git a/assets/stylesheets/dark.qss b/assets/stylesheets/dark.qss
+index 4805d53..eea3fcb 100644
+--- a/assets/stylesheets/dark.qss
++++ b/assets/stylesheets/dark.qss
+@@ -484,6 +484,23 @@ Switch {
+     qproperty-checked_thumb_color: @md-on-primary;
+ }
+ 
++/* The Bluetooth and Local players: round skip buttons, play in the accent */
++QPushButton[np="skip"] {
++    background-color: @md-surface-container-high;
++    border: 0px;
++    border-radius: 36px;
++}
++
++QPushButton[np="skip"]:pressed {
++    background-color: @md-surface-container-highest;
++}
++
++QPushButton[np="play"] {
++    background-color: @md-primary;
++    border: 0px;
++    border-radius: 44px;
++}
++
+ /* The radio (Minimal): seek either side, presets as plain numbers, play in
+    the accent */
+ QPushButton[radio="seek"] {
+diff --git a/assets/stylesheets/light.qss b/assets/stylesheets/light.qss
+index 99f102d..212cb17 100644
+--- a/assets/stylesheets/light.qss
++++ b/assets/stylesheets/light.qss
+@@ -484,6 +484,23 @@ Switch {
+     qproperty-checked_thumb_color: @md-on-primary;
+ }
+ 
++/* The Bluetooth and Local players: round skip buttons, play in the accent */
++QPushButton[np="skip"] {
++    background-color: @md-surface-container-high;
++    border: 0px;
++    border-radius: 36px;
++}
++
++QPushButton[np="skip"]:pressed {
++    background-color: @md-surface-container-highest;
++}
++
++QPushButton[np="play"] {
++    background-color: @md-primary;
++    border: 0px;
++    border-radius: 44px;
++}
++
+ /* The radio (Minimal): seek either side, presets as plain numbers, play in
+    the accent */
+ QPushButton[radio="seek"] {
+diff --git a/include/app/widgets/now_playing.hpp b/include/app/widgets/now_playing.hpp
+index 5edcb86..b1c68ce 100644
+--- a/include/app/widgets/now_playing.hpp
++++ b/include/app/widgets/now_playing.hpp
+@@ -21,9 +21,9 @@ class AlbumArt : public QWidget {
+     QImage art;
+ };
+ 
+-// The now-playing view of the Bluetooth and Local players: album art, title,
+-// artist and album, a progress bar with times, and previous / play-pause /
+-// next. Sources feed it track details and react to its signals.
++// The now-playing view of the Bluetooth and Local players: album art, a big
++// title, artist and album, a progress line with times, and previous /
++// play-pause / next. Sources feed it track details and react to its signals.
+ class NowPlaying : public QWidget {
+     Q_OBJECT
+ 
+@@ -39,6 +39,8 @@ class NowPlaying : public QWidget {
+     // Milliseconds; a zero duration hides the progress bar's times
+     void set_position(qint64 position, qint64 duration);
+     void set_seekable(bool seekable);
++    // No art, everything centred (Local, beside its folder)
++    void set_centered(bool centered);
+ 
+    signals:
+     void play_pause(bool play);
+@@ -51,8 +53,15 @@ class NowPlaying : public QWidget {
+ 
+    private:
+     void update_text();
++    void paint_play();
+     QPushButton *control(const QString &icon, int size);
+ 
++    QHBoxLayout *layout;
++    QVBoxLayout *right;
++    QHBoxLayout *controls;
++    QWidget *progress_box;
++    bool centered = false;
++
+     Arbiter &arbiter;
+     AlbumArt *art;
+     QLabel *source;
+diff --git a/src/app/pages/media.cpp b/src/app/pages/media.cpp
+index 9d9f836..484a2c5 100644
+--- a/src/app/pages/media.cpp
++++ b/src/app/pages/media.cpp
+@@ -48,14 +48,9 @@ BluetoothPlayerTab::BluetoothPlayerTab(Arbiter &arbiter, QWidget *parent)
+     , now_playing(new NowPlaying(arbiter, this))
+     , ticker(new QTimer(this))
+ {
++    // B2: straight on the page, no card
+     auto layout = new QVBoxLayout(this);
+-    auto card = new QFrame(this);
+-    card->setProperty("md", "card");
+-    auto card_layout = new QVBoxLayout(card);
+-    card_layout->setContentsMargins(16, 16, 16, 16);
+-    this->now_playing->setParent(card);
+-    card_layout->addWidget(this->now_playing);
+-    layout->addWidget(card);
++    layout->addWidget(this->now_playing);
+     // AVRCP can skip and pause, not seek
+     this->now_playing->set_seekable(false);
+ 
+@@ -155,7 +150,7 @@ void BluetoothPlayerTab::attach(const QString &device, BluezQt::MediaPlayerPtr p
+     }
+ 
+     this->now_playing->set_message(QString());
+-    this->now_playing->set_source(device);
++    this->now_playing->set_source(QString("%1 · Bluetooth").arg(device));
+     this->position_connection = connect(player.data(), &BluezQt::MediaPlayer::positionChanged, this, [this](quint32 position){
+         this->position_base = position;
+         this->since_report.restart();
+@@ -644,17 +639,21 @@ LocalPlayerTab::LocalPlayerTab(Arbiter &arbiter, QWidget *parent)
+     playlist->setPlaybackMode(QMediaPlaylist::Loop);
+     this->player->setPlaylist(playlist);
+ 
++    // L1: the player centred on the page, the folder in a card on the right
+     auto layout = new QHBoxLayout(this);
+-    layout->setSpacing(8);
+-    for (QWidget *part : {this->browser_widget(), (QWidget *)this->now_playing}) {
+-        auto card = new QFrame(this);
+-        card->setProperty("md", "card");
+-        auto card_layout = new QVBoxLayout(card);
+-        card_layout->setContentsMargins(12, 12, 12, 12);
+-        part->setParent(card);
+-        card_layout->addWidget(part);
+-        layout->addWidget(card, part == this->now_playing ? 3 : 2);
+-    }
++    layout->setSpacing(int(14 * this->arbiter.layout().scale));
++    this->now_playing->set_centered(true);
++    this->now_playing->set_source("On this radio");
++    layout->addWidget(this->now_playing, 1);
++    auto card = new QFrame(this);
++    card->setProperty("md", "card");
++    card->setFixedWidth(int(400 * this->arbiter.layout().scale));
++    auto card_layout = new QVBoxLayout(card);
++    card_layout->setContentsMargins(14, 14, 14, 14);
++    auto browser = this->browser_widget();
++    browser->setParent(card);
++    card_layout->addWidget(browser);
++    layout->addWidget(card);
+ 
+     connect(this->now_playing, &NowPlaying::play_pause, [this](bool play){
+         if (play)
+diff --git a/src/app/widgets/now_playing.cpp b/src/app/widgets/now_playing.cpp
+index 4a5f3ad..d7de4f0 100644
+--- a/src/app/widgets/now_playing.cpp
++++ b/src/app/widgets/now_playing.cpp
+@@ -1,3 +1,5 @@
++#include <QSvgRenderer>
++
+ #include "app/arbiter.hpp"
+ #include "app/utilities/icon_engine.hpp"
+ 
+@@ -34,7 +36,7 @@ void AlbumArt::paintEvent(QPaintEvent *)
+     painter.setRenderHint(QPainter::Antialiasing);
+     painter.setRenderHint(QPainter::SmoothPixmapTransform);
+     const QRectF frame = this->rect();
+-    const qreal radius = 16 * this->arbiter.layout().scale;
++    const qreal radius = 28 * this->arbiter.layout().scale;
+     QPainterPath path;
+     path.addRoundedRect(frame, radius, radius);
+     painter.setClipPath(path);
+@@ -54,92 +56,152 @@ void AlbumArt::paintEvent(QPaintEvent *)
+     painter.drawPixmap((this->width() - note) / 2, (this->height() - note) / 2, pixmap);
+ }
+ 
++// B2 (Bluetooth): the art on the left, the words big on the right with the
++// progress line and the controls under them. Centred (L1, Local): no art,
++// everything centred, like the radio.
+ NowPlaying::NowPlaying(Arbiter &arbiter, QWidget *parent)
+     : QWidget(parent)
+     , arbiter(arbiter)
+ {
+     const double scale = arbiter.layout().scale;
+-    auto layout = new QHBoxLayout(this);
+-    layout->setSpacing(24 * scale);
++    this->layout = new QHBoxLayout(this);
++    this->layout->setContentsMargins(int(32 * scale), 0, int(32 * scale), 0);
++    this->layout->setSpacing(int(48 * scale));
+ 
+     this->art = new AlbumArt(arbiter, this);
+-    layout->addWidget(this->art, 0, Qt::AlignVCenter);
++    this->layout->addWidget(this->art, 0, Qt::AlignVCenter);
+ 
+     auto right = new QVBoxLayout();
+-    right->setSpacing(4 * scale);
++    right->setSpacing(0);
+     right->addStretch(1);
+ 
+     this->source = new QLabel(this);
+-    this->source->setFont(arbiter.forge().font(11));
++    QFont caption = arbiter.forge().font(11);
++    caption.setLetterSpacing(QFont::AbsoluteSpacing, 4 * scale);
++    this->source->setFont(caption);
+     this->source->setProperty("muted", true);
+     right->addWidget(this->source);
++    right->addSpacing(int(10 * scale));
+ 
+     this->title = new QLabel(this);
+-    QFont title_font = arbiter.forge().font(20);
+-    title_font.setBold(true);
++    QFont title_font = arbiter.forge().font(40);
++    title_font.setWeight(QFont::Black);
++    title_font.setLetterSpacing(QFont::AbsoluteSpacing, -0.5 * scale);
+     this->title->setFont(title_font);
+     right->addWidget(this->title);
+ 
+     this->artist = new QLabel(this);
+-    this->artist->setFont(arbiter.forge().font(15));
++    this->artist->setFont(arbiter.forge().font(18));
++    this->artist->setProperty("muted", true);
+     right->addWidget(this->artist);
+ 
+     this->album = new QLabel(this);
+-    this->album->setFont(arbiter.forge().font(12));
++    this->album->setFont(arbiter.forge().font(14));
+     this->album->setProperty("muted", true);
+     right->addWidget(this->album);
+-    right->addSpacing(12 * scale);
++    right->addSpacing(int(30 * scale));
+ 
+-    auto times = new QHBoxLayout();
+-    this->elapsed = new QLabel(this);
+-    this->elapsed->setFont(arbiter.forge().font(11));
+-    this->progress = new QSlider(Qt::Horizontal, this);
++    // The progress line, its times under it
++    this->progress_box = new QWidget(this);
++    auto box = new QVBoxLayout(this->progress_box);
++    box->setContentsMargins(0, 0, 0, 0);
++    box->setSpacing(int(4 * scale));
++    this->progress = new QSlider(Qt::Horizontal, this->progress_box);
+     this->progress->setTracking(false);
+     this->progress->setRange(0, 0);
+-    this->total = new QLabel(this);
++    box->addWidget(this->progress);
++    auto times = new QHBoxLayout();
++    this->elapsed = new QLabel(this->progress_box);
++    this->elapsed->setFont(arbiter.forge().font(11));
++    this->elapsed->setProperty("muted", true);
++    this->total = new QLabel(this->progress_box);
+     this->total->setFont(arbiter.forge().font(11));
++    this->total->setProperty("muted", true);
+     times->addWidget(this->elapsed);
+-    times->addWidget(this->progress, 1);
++    times->addStretch(1);
+     times->addWidget(this->total);
+-    right->addLayout(times);
++    box->addLayout(times);
++    right->addWidget(this->progress_box);
+     connect(this->progress, &QSlider::sliderMoved, [this](int position){ this->elapsed->setText(clock(position)); });
+     connect(this->progress, &QSlider::sliderReleased, [this]{ emit seek(this->progress->sliderPosition()); });
++    right->addSpacing(int(22 * scale));
+ 
+-    auto controls = new QHBoxLayout();
+-    controls->setSpacing(24 * scale);
+-    controls->addStretch(1);
+-    auto prev = this->control("skip_previous", 40);
++    this->controls = new QHBoxLayout();
++    this->controls->setSpacing(int(16 * scale));
++    auto prev = this->control("skip_previous", 72);
+     connect(prev, &QPushButton::clicked, [this]{ emit previous(); });
+-    controls->addWidget(prev);
++    this->controls->addWidget(prev);
+ 
+-    // The main control: a round button; its icon follows the playing state
++    // The main control: round, in the accent; its icon follows the playing state
+     this->play = new QPushButton(this);
+-    const int side = 76 * scale;
++    this->play->setProperty("np", "play");
++    const int side = int(88 * scale);
+     this->play->setFixedSize(side, side);
+-    this->play->setStyleSheet(QString("QPushButton { border-radius: %1px; padding: 0; }").arg(side / 2));
+-    this->arbiter.forge().iconize("play", this->play, 40);
++    this->play->setAccessibleName("Play");
+     connect(this->play, &QPushButton::clicked, [this]{ emit play_pause(!this->playing); });
+-    controls->addWidget(this->play);
++    this->controls->addWidget(this->play);
+ 
+-    auto nxt = this->control("skip_next", 40);
++    auto nxt = this->control("skip_next", 72);
+     connect(nxt, &QPushButton::clicked, [this]{ emit next(); });
+-    controls->addWidget(nxt);
+-    controls->addStretch(1);
+-    right->addLayout(controls);
++    this->controls->addWidget(nxt);
++    this->controls->addStretch(1);
++    right->addLayout(this->controls);
+     right->addStretch(1);
+ 
+-    layout->addLayout(right, 1);
++    this->layout->addLayout(right, 1);
++    this->right = right;
++    this->paint_play();
++    connect(&arbiter, &Arbiter::mode_changed, this, [this]{ this->paint_play(); });
++    connect(&arbiter, &Arbiter::color_changed, this, [this]{ this->paint_play(); });
+     this->set_position(0, 0);
+ }
+ 
++// Play or pause, in the colour that reads on the accent
++void NowPlaying::paint_play()
++{
++    const QColor ink = this->arbiter.theme().scheme().on_primary;
++    const int side = int(36 * this->arbiter.layout().scale);
++    QPixmap pm(side * 2, side * 2);
++    pm.fill(Qt::transparent);
++    QPainter p(&pm);
++    QSvgRenderer(QString(":/icons/%1.svg").arg(this->playing ? "pause" : "play")).render(&p);
++    p.setCompositionMode(QPainter::CompositionMode_SourceIn);
++    p.fillRect(pm.rect(), ink);
++    p.end();
++    this->play->setIcon(QIcon(pm));
++    this->play->setIconSize(QSize(side, side));
++    this->play->setAccessibleName(this->playing ? "Pause" : "Play");
++}
++
+ QPushButton *NowPlaying::control(const QString &icon, int size)
+ {
++    const int side = int(size * this->arbiter.layout().scale);
+     auto button = new QPushButton(this);
+-    button->setFlat(true);
+-    this->arbiter.forge().iconize(icon, button, size);
++    button->setProperty("np", "skip");
++    button->setFixedSize(side, side);
++    this->arbiter.forge().iconize(icon, button, int(size * 0.42));
+     return button;
+ }
+ 
++void NowPlaying::set_centered(bool centered)
++{
++    this->centered = centered;
++    this->art->setVisible(!centered);
++    const Qt::Alignment align = centered ? Qt::AlignHCenter : Qt::AlignLeft;
++    for (QLabel *label : {this->source, this->title, this->artist, this->album})
++        label->setAlignment(align);
++    QFont title_font = this->title->font();
++    title_font.setPointSizeF(this->arbiter.forge().font(centered ? 46 : 40).pointSizeF());
++    this->title->setFont(title_font);
++    // Centred: the controls in the middle, the progress line not too wide
++    if (centered) {
++        this->controls->insertStretch(0, 1);
++        this->progress_box->setFixedWidth(int(560 * this->arbiter.layout().scale));
++        this->right->setAlignment(this->progress_box, Qt::AlignHCenter);
++    }
++    this->update_text();
++}
++
+ void NowPlaying::set_track(const QString &title, const QString &artist, const QString &album)
+ {
+     this->title_text = title;
+@@ -150,7 +212,7 @@ void NowPlaying::set_track(const QString &title, const QString &artist, const QS
+ 
+ void NowPlaying::set_source(const QString &source)
+ {
+-    this->source->setText(source);
++    this->source->setText(source.toUpper());
+     this->source->setVisible(!source.isEmpty());
+ }
+ 
+@@ -166,7 +228,7 @@ void NowPlaying::set_playing(bool playing)
+     if (playing == this->playing)
+         return;
+     this->playing = playing;
+-    this->arbiter.forge().iconize(playing ? "pause" : "play", this->play, 40);
++    this->paint_play();
+ }
+ 
+ void NowPlaying::set_position(qint64 position, qint64 duration)
+@@ -188,8 +250,8 @@ void NowPlaying::set_seekable(bool seekable)
+ void NowPlaying::resizeEvent(QResizeEvent *event)
+ {
+     QWidget::resizeEvent(event);
+-    // Art: as tall as fits, but leave the text at least ~55% of the width
+-    const int side = std::max(80, std::min(int(event->size().height() * 0.8), int(event->size().width() * 0.42)));
++    // Art: as tall as fits, but leave the words at least ~55% of the width
++    const int side = std::max(80, std::min(int(event->size().height() * 0.62), int(event->size().width() * 0.4)));
+     if (side != this->art->width())
+         this->art->setFixedSize(side, side);
+     this->update_text();
+@@ -198,7 +260,9 @@ void NowPlaying::resizeEvent(QResizeEvent *event)
+ // Long names end in "…" rather than widening the layout
+ void NowPlaying::update_text()
+ {
+-    const int width = std::max(100, this->width() - this->art->width() - int(48 * this->arbiter.layout().scale));
++    const double scale = this->arbiter.layout().scale;
++    const int art = this->centered ? 0 : this->art->width() + int(48 * scale);
++    const int width = std::max(100, this->width() - art - int(64 * scale));
+     auto put = [width](QLabel *label, const QString &text) {
+         label->setText(label->fontMetrics().elidedText(text, Qt::ElideRight, width));
+         label->setVisible(!text.isEmpty());
+@@ -207,6 +271,12 @@ void NowPlaying::update_text()
+     // A message (nothing playing) wraps; track details stay on one line each
+     for (QLabel *label : {this->title, this->artist})
+         label->setWordWrap(message);
++    // A message is a sentence: bold, not the title's black, and normal spacing
++    QFont title_font = this->title->font();
++    title_font.setWeight(message ? QFont::Bold : QFont::Black);
++    title_font.setLetterSpacing(QFont::AbsoluteSpacing, message ? 0 : -0.5 * this->arbiter.layout().scale);
++    this->title->setFont(title_font);
++    this->progress_box->setVisible(!message);
+     if (message) {
+         this->title->setText(this->message_text);
+         this->artist->setText(this->hint_text);
+-- 
+2.43.0
+

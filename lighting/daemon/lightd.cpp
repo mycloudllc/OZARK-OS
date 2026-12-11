@@ -13,8 +13,9 @@ const char *kService = "org.ozark.Lighting1";
 const char *kPath = "/org/ozark/Lighting1";
 const char *kSettings = "/var/lib/ozark-lightd/lighting.conf";
 
-constexpr int kPatterns = 11;
-constexpr int kFirstMusicPattern = 8;  // VU Meter, Spectrum, Beat Pulse
+constexpr int kPatterns = 21;          // 0-10, 11-19 (the orange-pi-3b branch), 20 Candy Cane
+constexpr int kFirstMusicPattern = 8;  // VU Meter, Spectrum, Beat Pulse: 8-10
+constexpr int kLastMusicPattern = 10;
 constexpr int kSaveDelayMs = 2000;     // debounce flash writes on the board
 
 // Nested maps arrive from D-Bus as QDBusArgument, not QVariantMap
@@ -368,7 +369,7 @@ void Lighting::refresh_audio()
 {
     bool music = false;
     for (Zone *zone : zones)
-        music |= zone->pattern() >= kFirstMusicPattern;
+        music |= zone->pattern() >= kFirstMusicPattern && zone->pattern() <= kLastMusicPattern;
     if (music && controller->isConnected())
         audio.start();
     else

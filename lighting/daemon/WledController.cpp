@@ -36,7 +36,18 @@ const Effect kEffects[] = {
     {"Gravimeter", 132},  // 8 VU Meter (sound reactive)
     {"Freqmatrix", 138},  // 9 Spectrum (sound reactive)
     {"Puddlepeak", 144},  // 10 Beat Pulse (sound reactive)
+    {"Solid", 0},         // 11-19: the orange-pi-3b branch's patterns
+    {"Solid", 0},
+    {"Solid", 0},
+    {"Solid", 0},
+    {"Solid", 0},
+    {"Solid", 0},
+    {"Solid", 0},
+    {"Solid", 0},
+    {"Solid", 0},
+    {"Chase 2", 37},      // 20 Candy Cane: WLED dropped its own; Chase 2 in red and white
 };
+constexpr int kCandyCane = 20;
 constexpr int kPatterns = sizeof(kEffects) / sizeof(kEffects[0]);
 
 QJsonArray rgb(const QColor& c) { return {c.red(), c.green(), c.blue()}; }
@@ -354,7 +365,10 @@ QJsonObject WledController::segment(char zone, const Look& look) const {
     seg["sx"] = look.speed;
     seg["bri"] = look.brightness;
     seg["pal"] = 0;  // the effect's default palette: most use the colours
-    seg["col"] = QJsonArray{rgb(look.color), rgb(look.color2), QJsonArray{0, 0, 0}};
+    if (look.pattern == kCandyCane)
+        seg["col"] = QJsonArray{QJsonArray{255, 0, 0}, QJsonArray{255, 255, 255}, QJsonArray{0, 0, 0}};
+    else
+        seg["col"] = QJsonArray{rgb(look.color), rgb(look.color2), QJsonArray{0, 0, 0}};
     return seg;
 }
 

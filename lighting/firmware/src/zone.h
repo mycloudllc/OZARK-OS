@@ -19,6 +19,8 @@ enum Pattern : uint8_t {
     PAT_VU,
     PAT_SPECTRUM,
     PAT_BEAT,
+    // 11-19: the orange-pi-3b branch's patterns (Fire ... Rainbow Runner)
+    PAT_CANDY = 20,  // Candy Cane: red and white stripes
     PAT_COUNT
 };
 

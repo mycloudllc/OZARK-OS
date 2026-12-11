@@ -7,13 +7,40 @@
 
 class Arbiter;
 class ColorWheel;
-class Selector;
+class Switch;
+
+// The truck from above with the zones lit in their colours: interior front
+// and rear over the cabin, exterior as a glow around it. Tap one to pick it.
+class ZoneTruck : public QWidget {
+    Q_OBJECT
+
+   public:
+    ZoneTruck(Arbiter &arbiter, const QString &zones, QWidget *parent = nullptr);
+    // Zones that are on, in their colour; the index (into zones) picked
+    void set_state(const QMap<QString, QColor> &lit, int selected);
+
+   signals:
+    void picked(int index);
+
+   protected:
+    void paintEvent(QPaintEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+
+   private:
+    QRectF body() const;
+
+    Arbiter &arbiter;
+    const QString zones;
+    QMap<QString, QColor> lit;
+    int selected = 0;
+};
 
 // A lighting page for some of the lighting controller's zones ('F' interior
-// front, 'R' interior rear, 'E' exterior): pattern, colours, speed and
-// brightness. Talks to ozark-lightd (org.ozark.Lighting1 on the system bus),
+// front, 'R' interior rear, 'E' exterior): the truck with the zones lit and a
+// list with on/off, then the chosen zone's colours, pattern, brightness and
+// speed. Talks to ozark-lightd (org.ozark.Lighting1 on the system bus),
 // which finds the controller itself; its port and strip setup are in Dash's
-// Settings > Lighting. Used by the Interior Lighting (F, R) and Exterior
+// Settings > Lighting. Used by the Lighting (F, R, E) and Exterior
 // Lighting (E) plugins.
 class LightingWidget : public QWidget {
     Q_OBJECT
@@ -40,14 +67,26 @@ class LightingWidget : public QWidget {
     void set_look(const QVariantMap &changes);
     void select_color(int which);
     void show_swatch(int which, const QColor &color);
+    void show_zones();
+    void set_power(int index, bool on);
 
     Arbiter &arbiter;
     const QString zones;              // e.g. "FR" or "E"
     QMap<QString, QVariantMap> looks;  // zone -> look, as ozark-lightd last reported it
-    int target = -1;                  // index into zones, or -1 for all of them
+    int target = 0;                   // index into zones: the zone being edited
+    QMap<QString, int> last_on;       // zone -> its last pattern that wasn't Off
     bool loading = false;
 
-    Selector *pattern_selector;
+    struct ZoneRow {
+        QPushButton *button;
+        QLabel *dot;
+        QLabel *pattern;
+        Switch *power;
+    };
+    QList<ZoneRow> rows;
+    ZoneTruck *truck;
+    QLabel *title;
+    QButtonGroup *pattern_group;
     ColorWheel *wheel;
     QPushButton *swatches[2];  // "Color", "Color 2": which one the wheel edits
     int editing = 0;

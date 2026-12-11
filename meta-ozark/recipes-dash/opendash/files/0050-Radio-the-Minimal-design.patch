@@ -1,0 +1,578 @@
+From fd6d7bd9986f6c85a7ff118edfb1a9c6fbe8654b Mon Sep 17 00:00:00 2001
+From: Ozark OS <dev@ozark.local>
+Date: Thu, 10 Dec 2026 23:20:36 -0600
+Subject: [PATCH] Radio: the Minimal design (the station big in the middle, the
+ whole band on one scale under it, seek either side; band, presets and play
+ along the bottom)
+
+---
+ assets/stylesheets/dark.qss   |  34 +++++++
+ assets/stylesheets/light.qss  |  34 +++++++
+ include/app/pages/media.hpp   |   6 +-
+ include/app/widgets/tuner.hpp |   3 +
+ src/app/pages/media.cpp       | 185 +++++++++++++++++++++++-----------
+ src/app/widgets/tuner.cpp     | 105 ++++++++-----------
+ 6 files changed, 244 insertions(+), 123 deletions(-)
+
+diff --git a/assets/stylesheets/dark.qss b/assets/stylesheets/dark.qss
+index 3295eac..4805d53 100644
+--- a/assets/stylesheets/dark.qss
++++ b/assets/stylesheets/dark.qss
+@@ -484,6 +484,40 @@ Switch {
+     qproperty-checked_thumb_color: @md-on-primary;
+ }
+ 
++/* The radio (Minimal): seek either side, presets as plain numbers, play in
++   the accent */
++QPushButton[radio="seek"] {
++    background-color: @md-surface-container-low;
++    border: 0px;
++    border-radius: 30px;
++}
++
++QPushButton[radio="seek"]:pressed {
++    background-color: @md-surface-container-high;
++}
++
++QPushButton[radio="preset"] {
++    background-color: transparent;
++    border: 0px;
++    color: @md-on-surface-variant;
++    padding: 8px 6px;
++}
++
++QPushButton[radio="preset"]:checked {
++    color: @md-primary;
++    font-weight: 700;
++}
++
++QPushButton[radio="play"] {
++    background-color: @md-primary;
++    border: 0px;
++    border-radius: 30px;
++}
++
++QFrame[radio="divider"] {
++    background-color: @md-outline-variant;
++}
++
+ Tuner {
+     qproperty-color: @md-on-surface-variant;
+     qproperty-accent: @md-primary;
+diff --git a/assets/stylesheets/light.qss b/assets/stylesheets/light.qss
+index 3de2797..99f102d 100644
+--- a/assets/stylesheets/light.qss
++++ b/assets/stylesheets/light.qss
+@@ -484,6 +484,40 @@ Switch {
+     qproperty-checked_thumb_color: @md-on-primary;
+ }
+ 
++/* The radio (Minimal): seek either side, presets as plain numbers, play in
++   the accent */
++QPushButton[radio="seek"] {
++    background-color: @md-surface-container-low;
++    border: 0px;
++    border-radius: 30px;
++}
++
++QPushButton[radio="seek"]:pressed {
++    background-color: @md-surface-container-high;
++}
++
++QPushButton[radio="preset"] {
++    background-color: transparent;
++    border: 0px;
++    color: @md-on-surface-variant;
++    padding: 8px 6px;
++}
++
++QPushButton[radio="preset"]:checked {
++    color: @md-primary;
++    font-weight: 700;
++}
++
++QPushButton[radio="play"] {
++    background-color: @md-primary;
++    border: 0px;
++    border-radius: 30px;
++}
++
++QFrame[radio="divider"] {
++    background-color: @md-outline-variant;
++}
++
+ Tuner {
+     qproperty-color: @md-on-surface-variant;
+     qproperty-accent: @md-primary;
+diff --git a/include/app/pages/media.hpp b/include/app/pages/media.hpp
+index dfdc5b2..147cc38 100644
+--- a/include/app/pages/media.hpp
++++ b/include/app/pages/media.hpp
+@@ -73,6 +73,7 @@ class RadioPlayerTab : public QWidget {
+     QPushButton *fm_button;
+     QPushButton *am_button;
+     QLabel *unit;
++    QLabel *band_caption;
+     QList<QPushButton *> preset_buttons;
+     QSettings settings;
+ 
+@@ -87,8 +88,9 @@ class RadioPlayerTab : public QWidget {
+     QString band_key() const;
+     QWidget *dialog_body();
+     QWidget *top_widget();
+-    QWidget *tuner_widget();
+-    QWidget *controls_widget();
++    QWidget *station_widget();
++    QPushButton *seek_button(const QString &icon, int step);
++    QWidget *bottom_widget();
+     QWidget *presets_widget();
+ 
+ };
+diff --git a/include/app/widgets/tuner.hpp b/include/app/widgets/tuner.hpp
+index eb651c2..319ad55 100644
+--- a/include/app/widgets/tuner.hpp
++++ b/include/app/widgets/tuner.hpp
+@@ -39,6 +39,9 @@ class Tuner : public QSlider {
+     void mouseMoveEvent(QMouseEvent *event) override;
+ 
+    private:
++    double x_for(int value) const;
++    int value_at(double x) const;
++
+     QColor color;
+     QColor accent;
+     QPoint mouse_pos;
+diff --git a/src/app/pages/media.cpp b/src/app/pages/media.cpp
+index fb47be9..9d9f836 100644
+--- a/src/app/pages/media.cpp
++++ b/src/app/pages/media.cpp
+@@ -6,6 +6,8 @@
+ #include <BluezQt/PendingCall>
+ #include "app/services/media_remote.hpp"
+ #include <QDirIterator>
++#include <QPainter>
++#include <QSvgRenderer>
+ #include <QListWidget>
+ #include <QListWidgetItem>
+ #include <QMediaPlaylist>
+@@ -220,9 +222,31 @@ RadioPlayerTab::RadioPlayerTab(Arbiter &arbiter, QWidget *parent)
+     , plugin_selector(new Selector(this->plugins.keys(), this->config->get_radio_plugin(), this->arbiter.forge().font(14), this->arbiter, nullptr, "unloader"))
+     , play_button(new QPushButton())
+ {
+-    this->play_button->setFlat(true);
+     this->play_button->setCheckable(true);
+-    this->arbiter.forge().iconize("play", "stop", this->play_button, 48);
++    this->play_button->setProperty("radio", "play");
++    this->play_button->setAccessibleName("Play");
++    // Play and stop drawn in the colour that reads on the accent
++    auto tint_play = [this] {
++        const QColor ink = this->arbiter.theme().scheme().on_primary;
++        const int side = int(30 * this->arbiter.layout().scale);
++        auto draw = [ink, side](const QString &name) {
++            QPixmap pm(side * 2, side * 2);
++            pm.fill(Qt::transparent);
++            QPainter p(&pm);
++            QSvgRenderer(QString(":/icons/%1.svg").arg(name)).render(&p);
++            p.setCompositionMode(QPainter::CompositionMode_SourceIn);
++            p.fillRect(pm.rect(), ink);
++            return pm;
++        };
++        QIcon icon;
++        icon.addPixmap(draw("play"), QIcon::Normal, QIcon::Off);
++        icon.addPixmap(draw("stop"), QIcon::Normal, QIcon::On);
++        this->play_button->setIcon(icon);
++        this->play_button->setIconSize(QSize(side, side));
++    };
++    tint_play();
++    connect(&this->arbiter, &Arbiter::mode_changed, this, tint_play);
++    connect(&this->arbiter, &Arbiter::color_changed, this, tint_play);
+     connect(this->play_button, &QPushButton::clicked, [this](bool checked){ this->set_playing(checked); });
+ 
+     connect(&MediaRemote::instance(), &MediaRemote::request, this, [this](const QString &source, const QString &action, const QVariantMap &params) {
+@@ -254,17 +278,17 @@ RadioPlayerTab::RadioPlayerTab(Arbiter &arbiter, QWidget *parent)
+             this->save_preset(params.value("index").toInt());
+     });
+ 
++    // Minimal: the station big in the middle with the band's scale under
++    // it, seek on either side; band, presets and play along the bottom
+     auto layout = new QVBoxLayout(this);
+     layout->addWidget(this->top_widget());
+-    // The station and the dial on a Material 3 card
+-    auto card = new QFrame(this);
+-    card->setProperty("md", "card");
+-    auto card_layout = new QVBoxLayout(card);
+-    card_layout->setContentsMargins(12, 12, 12, 12);
+-    card_layout->addWidget(this->tuner_widget(), 1);
+-    card_layout->addWidget(this->controls_widget(), 3);
+-    layout->addWidget(card, 4);
+-    layout->addWidget(this->presets_widget());
++    auto middle = new QHBoxLayout();
++    middle->setSpacing(int(24 * this->arbiter.layout().scale));
++    middle->addWidget(this->seek_button("chevron_left", -1), 0, Qt::AlignVCenter);
++    middle->addWidget(this->station_widget(), 1);
++    middle->addWidget(this->seek_button("chevron_right", 1), 0, Qt::AlignVCenter);
++    layout->addLayout(middle, 1);
++    layout->addWidget(this->bottom_widget());
+ 
+     this->load_plugin();
+     const bool am = this->settings.value("Pages/Media/Radio/band", "fm").toString() == "am";
+@@ -336,6 +360,7 @@ void RadioPlayerTab::set_band(Tuner::Band band)
+     this->fm_button->setChecked(!am);
+     this->am_button->setChecked(am);
+     this->unit->setText(am ? "kHz" : "MHz");
++    this->band_caption->setText(am ? "AM RADIO" : "FM RADIO");
+     this->settings.setValue("Pages/Media/Radio/band", am ? "am" : "fm");
+     if (RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance())) {
+         plugin->am(am);
+@@ -392,62 +417,129 @@ QWidget *RadioPlayerTab::dialog_body()
+     return widget;
+ }
+ 
+-QWidget *RadioPlayerTab::tuner_widget()
++// The middle: band, the station as big as it gets, the unit, the scale
++QWidget *RadioPlayerTab::station_widget()
+ {
++    const double s = this->arbiter.layout().scale;
+     auto widget = new QWidget(this);
+-    auto layout = new QHBoxLayout(widget);
++    auto layout = new QVBoxLayout(widget);
++    layout->setContentsMargins(0, 0, 0, 0);
+     layout->setSpacing(0);
+ 
+-    auto station = new QLabel(this->tuner->label(this->tuner->value()));
+-    station->setFont(this->arbiter.forge().font(36, true));
+-    station->setAlignment(Qt::AlignRight | Qt::AlignBottom);
+-    this->unit = new QLabel("MHz");
+-    this->unit->setFont(this->arbiter.forge().font(14));
+-    this->unit->setAlignment(Qt::AlignLeft | Qt::AlignBottom);
++    this->band_caption = new QLabel("FM RADIO", widget);
++    QFont caption = this->arbiter.forge().font(12);
++    caption.setLetterSpacing(QFont::AbsoluteSpacing, 5 * s);
++    this->band_caption->setFont(caption);
++    this->band_caption->setProperty("muted", true);
++    this->band_caption->setAlignment(Qt::AlignHCenter);
++
++    auto station = new QLabel(this->tuner->label(this->tuner->value()), widget);
++    QFont huge = this->arbiter.forge().font(150);
++    huge.setWeight(QFont::Black);
++    huge.setLetterSpacing(QFont::AbsoluteSpacing, -6 * s);
++    station->setFont(huge);
++    station->setAlignment(Qt::AlignHCenter);
++
++    this->unit = new QLabel("MHz", widget);
++    this->unit->setFont(this->arbiter.forge().font(18));
++    this->unit->setProperty("muted", true);
++    this->unit->setAlignment(Qt::AlignHCenter);
++
+     connect(this->tuner, &Tuner::valueChanged, [this, station](int value){
+         if (this->tuner->band() == Tuner::Band::AM)
+             this->settings.setValue("Pages/Media/Radio/am_station", value);
+         else
+             this->config->set_radio_station(value);
+         station->setText(this->tuner->label(value));
++        this->tuner->update();
+         this->update_presets();
+         if (RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance()))
+             plugin->freq(this->tuner->hz());
+     });
++    this->tuner->setFont(this->arbiter.forge().font(12));
++    this->tuner->setFixedWidth(int(780 * s));
+ 
+-    layout->addStretch(2);
++    layout->addStretch(1);
++    layout->addWidget(this->band_caption);
+     layout->addWidget(station);
+-    layout->addSpacing(8);
+     layout->addWidget(this->unit);
+-    layout->addSpacing(24);
+-    layout->addWidget(this->play_button);
+-    layout->addStretch(2);
++    layout->addSpacing(int(24 * s));
++    layout->addWidget(this->tuner, 0, Qt::AlignHCenter);
++    layout->addStretch(1);
+ 
+     return widget;
+ }
+ 
+-// AM/FM switch on the left, the tuner settings (plugin) at the top right
+-QWidget *RadioPlayerTab::top_widget()
++// A tall rounded button either side: a step down or up the band (held, it
++// keeps stepping)
++QPushButton *RadioPlayerTab::seek_button(const QString &icon, int step)
+ {
++    const double s = this->arbiter.layout().scale;
++    auto button = new QPushButton(this);
++    button->setProperty("radio", "seek");
++    button->setFixedSize(int(96 * s), int(140 * s));
++    button->setAutoRepeat(true);
++    button->setAutoRepeatDelay(400);
++    button->setAutoRepeatInterval(90);
++    this->arbiter.forge().iconize(icon, button, 48);
++    connect(button, &QPushButton::clicked, [tuner = this->tuner, step]{
++        tuner->setSliderPosition(tuner->sliderPosition() + step);
++    });
++    return button;
++}
++
++// FM/AM, the presets as a row of numbers, and play
++QWidget *RadioPlayerTab::bottom_widget()
++{
++    const double s = this->arbiter.layout().scale;
+     auto widget = new QWidget(this);
+     auto layout = new QHBoxLayout(widget);
+-    layout->setContentsMargins(0, 0, 0, 0);
++    layout->setContentsMargins(0, 0, 0, int(4 * s));
++    layout->setSpacing(int(20 * s));
+ 
+     auto bands = new QButtonGroup(widget);
+     this->fm_button = new QPushButton("FM", widget);
+     this->am_button = new QPushButton("AM", widget);
+     this->fm_button->setProperty("segment", "first");
+     this->am_button->setProperty("segment", "last");
+-    layout->setSpacing(0);
++    auto band_row = new QHBoxLayout();
++    band_row->setSpacing(0);
+     for (QPushButton *button : {this->fm_button, this->am_button}) {
+         button->setCheckable(true);
+         button->setFont(this->arbiter.forge().font(14, true));
+         button->setMinimumWidth(QFontMetrics(button->font()).horizontalAdvance("FM") * 3);
+         bands->addButton(button);
+-        layout->addWidget(button);
++        band_row->addWidget(button);
+     }
+     connect(this->fm_button, &QPushButton::clicked, [this]{ this->set_band(Tuner::Band::FM); });
+     connect(this->am_button, &QPushButton::clicked, [this]{ this->set_band(Tuner::Band::AM); });
++
++    auto divider = [widget, s] {
++        auto line = new QFrame(widget);
++        line->setProperty("radio", "divider");
++        line->setFixedSize(qMax(1, int(s)), int(28 * s));
++        return line;
++    };
++
++    this->play_button->setFixedSize(int(60 * s), int(60 * s));
++
++    layout->addStretch(1);
++    layout->addLayout(band_row);
++    layout->addWidget(divider());
++    layout->addWidget(this->presets_widget());
++    layout->addWidget(divider());
++    layout->addWidget(this->play_button);
++    layout->addStretch(1);
++
++    return widget;
++}
++
++// The tuner settings (plugin) at the top right
++QWidget *RadioPlayerTab::top_widget()
++{
++    auto widget = new QWidget(this);
++    auto layout = new QHBoxLayout(widget);
++    layout->setContentsMargins(0, 0, 0, 0);
+     layout->addStretch();
+ 
+     auto dialog = new Dialog(this->arbiter, true, this->window());
+@@ -473,15 +565,16 @@ QWidget *RadioPlayerTab::presets_widget()
+     auto widget = new QWidget(this);
+     auto layout = new QHBoxLayout(widget);
+     layout->setContentsMargins(0, 0, 0, 0);
++    layout->setSpacing(int(4 * this->arbiter.layout().scale));
+ 
+     auto save = [this](int index) { this->save_preset(index); };
+ 
+     for (int i = 0; i < PRESETS; i++) {
+         auto button = new QPushButton(widget);
+         button->setCheckable(true);
+-        button->setProperty("md", "chip");
+-        button->setFont(this->arbiter.forge().font(14, true));
+-        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
++        button->setProperty("radio", "preset");
++        button->setFont(this->arbiter.forge().font(16));
++        button->setMinimumWidth(int(64 * this->arbiter.layout().scale));
+         auto hold = new QTimer(button);
+         hold->setSingleShot(true);
+         hold->setInterval(800);
+@@ -507,34 +600,6 @@ QWidget *RadioPlayerTab::presets_widget()
+     return widget;
+ }
+ 
+-QWidget *RadioPlayerTab::controls_widget()
+-{
+-    auto widget = new QWidget();
+-    auto layout = new QHBoxLayout(widget);
+-
+-    auto prev_station = new QPushButton();
+-    prev_station->setFlat(true);
+-    this->arbiter.forge().iconize("chevron_left", prev_station, 56);
+-    connect(prev_station, &QPushButton::clicked, [tuner = this->tuner]{
+-        tuner->setSliderPosition(tuner->sliderPosition() - 1);
+-    });
+-
+-    auto next_station = new QPushButton();
+-    next_station->setFlat(true);
+-    this->arbiter.forge().iconize("chevron_right", next_station, 56);
+-    connect(next_station, &QPushButton::clicked, [tuner = this->tuner]{
+-        tuner->setSliderPosition(tuner->sliderPosition() + 1);
+-    });
+-
+-    layout->addStretch(1);
+-    layout->addWidget(prev_station);
+-    layout->addWidget(this->tuner, 4);
+-    layout->addWidget(next_station);
+-    layout->addStretch(1);
+-
+-    return widget;
+-}
+-
+ namespace {
+ // Audio files the local player lists: what Ozark OS's GStreamer decodes
+ // (meta-ozark opendash recipe; AAC/M4A would need gst-libav)
+diff --git a/src/app/widgets/tuner.cpp b/src/app/widgets/tuner.cpp
+index 68a4b62..4b42d8b 100644
+--- a/src/app/widgets/tuner.cpp
++++ b/src/app/widgets/tuner.cpp
+@@ -1,3 +1,4 @@
++#include <algorithm>
+ #include <cmath>
+ 
+ #include <QFontMetrics>
+@@ -16,7 +17,7 @@ Tuner::Tuner(Arbiter &arbiter)
+     , mouse_pos()
+     , scale(arbiter.layout().scale)
+ {
+-    this->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
++    this->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+ 
+     this->setRange(880, 1080);
+     this->setTickInterval(1);
+@@ -41,85 +42,67 @@ QString Tuner::label(int value) const
+ 
+ QSize Tuner::sizeHint() const
+ {
+-    return QSize(this->width(), this->width() / 3);
++    return QSize(int(640 * this->scale), int(76 * this->scale));
+ }
+ 
+-void Tuner::paintEvent(QPaintEvent *event)
++// The whole band on one thin scale: a tick every 0.5 MHz (FM) or 50 kHz
++// (AM), taller with a number every 2 MHz or 200 kHz, and the accent dot at
++// the station. Tap or drag along it to tune.
++double Tuner::x_for(int value) const
+ {
+-    QPainter painter(this);
+-    const QFontMetrics fontMetrics(this->font());
+-
+-    const bool half_tick = (value() % 2) == 1;
+-
+-    const int ticks = 12;
+-    const double spacing = this->width() / (double)(ticks + 2);
+-
+-    const double needle_y = this->height() * 0.1;
+-    const double needle_x = this->width() / 2.0;
+-
+-    const double min_tick_height = this->height() * 0.3;
+-    const int bottom = this->height() - fontMetrics.height();
+-    const double slice = (bottom - min_tick_height) / (double)ticks;
++    const double margin = 16 * this->scale;
++    const double span = this->maximum() - this->minimum();
++    return margin + (this->width() - 2 * margin) * (value - this->minimum()) / (span > 0 ? span : 1);
++}
+ 
+-    double x = 0;
+-    if (half_tick)
+-        x -= (spacing / 2.0);
+-    for (int i = 0; i <= (ticks * 2); i += 2) {
+-        int station = (this->value() - ticks) + i;
+-        int slices = i - ticks;
+-        if (half_tick) {
+-            station -= 1;
+-            slices -= 1;
+-        }
++int Tuner::value_at(double x) const
++{
++    const double margin = 16 * this->scale;
++    const double ratio = (x - margin) / std::max(1.0, this->width() - 2 * margin);
++    return this->minimum() + qRound(ratio * (this->maximum() - this->minimum()));
++}
+ 
+-        x += spacing;
+-        const double y = (slice * std::abs(slices)) + (this->height() * 0.1);
+-
+-        int alpha_offset = (255 * (y / (double)this->height())) + 24;
+-        auto tick_color = this->color;
+-        if (station % 10 == 0) {
+-            if (station != this->value()) {
+-                // whole MHz on FM, every 100 kHz on AM
+-                QString num = (this->band_ == Band::FM) ? QString::number(station / 10) : QString::number(station * 10);
+-                auto pen = painter.pen();
+-                pen.setColor(this->color);
+-                painter.setPen(pen);
+-                painter.drawText(QPointF(x - (fontMetrics.width(num) / 2.0), this->height()), num);
+-                alpha_offset = 12;
+-            }
++void Tuner::paintEvent(QPaintEvent *)
++{
++    QPainter painter(this);
++    painter.setRenderHint(QPainter::Antialiasing);
++    const QFontMetrics metrics(this->font());
++
++    const double baseline = this->height() - metrics.height() - 6 * this->scale;
++    const double major = 26 * this->scale, minor = 12 * this->scale;
++    for (int v = this->minimum(); v <= this->maximum(); v++) {
++        if (v % 5 != 0)
++            continue;
++        const bool is_major = v % 20 == 0;
++        const double x = this->x_for(v);
++        QColor tick = this->color;
++        tick.setAlphaF(is_major ? 0.6 : 0.3);
++        painter.setPen(QPen(tick, (is_major ? 2.0 : 1.4) * this->scale, Qt::SolidLine, Qt::RoundCap));
++        painter.drawLine(QLineF(x, baseline - (is_major ? major : minor), x, baseline));
++        if (is_major) {
++            const QString num = this->band_ == Band::FM ? QString::number(v / 10) : QString::number(v * 10);
++            painter.setPen(this->color);
++            painter.drawText(QPointF(x - metrics.horizontalAdvance(num) / 2.0, this->height() - 2 * this->scale), num);
+         }
+-        tick_color.setAlpha(255 - alpha_offset);
+-        painter.setPen(QPen(tick_color, 4 * this->scale, Qt::SolidLine, Qt::RoundCap));
+-        painter.drawLine(QLineF(x, y, x, bottom));
+     }
+ 
+-    // The needle: a rounded bar with a dot on top (Material 3 slider handle style)
+-    painter.setRenderHint(QPainter::Antialiasing);
+-    painter.setPen(QPen(this->accent, 6 * this->scale, Qt::SolidLine, Qt::RoundCap));
+-    painter.drawLine(QLineF(needle_x, needle_y, needle_x, bottom));
++    // The station
+     painter.setPen(Qt::NoPen);
+     painter.setBrush(this->accent);
+-    painter.drawEllipse(QPointF(needle_x, needle_y), 8 * this->scale, 8 * this->scale);
++    painter.drawEllipse(QPointF(this->x_for(this->value()), baseline - major / 2), 8 * this->scale, 8 * this->scale);
+ }
+ 
+-void Tuner::resizeEvent(QResizeEvent *event)
++void Tuner::resizeEvent(QResizeEvent *)
+ {
+-    // idk why this works but oh 🐳
+-    this->updateGeometry();
++    this->update();
+ }
+ 
+ void Tuner::mousePressEvent(QMouseEvent *event)
+ {
+-    this->mouse_pos = event->pos();
++    this->setSliderPosition(this->value_at(event->pos().x()));
+ }
+ 
+ void Tuner::mouseMoveEvent(QMouseEvent *event)
+ {
+-    int dist = this->mouse_pos.x() - event->pos().x();
+-    double ratio = (this->maximum() - this->minimum()) / (double)this->width();
+-    int trans = dist * ratio;
+-    if (trans != 0) {
+-        this->setSliderPosition(this->value() + trans);
+-        this->mouse_pos = event->pos();
+-    }
++    this->setSliderPosition(this->value_at(event->pos().x()));
+ }
+-- 
+2.43.0
+

@@ -216,6 +216,16 @@ void Zone::render(uint32_t now, const Music &music, uint8_t max_bri)
             break;
         }
 
+        case PAT_CANDY: {
+            // Candy cane: red and white stripes, 4 LEDs each, moving along
+            const int offset = phase(now, 8000, 400) * 8 >> 16;
+            for (int i = 0; i < n; i++) {
+                const bool red = (i + offset) % 8 < 4;
+                set(i, 255, red ? 0 : 255, red ? 0 : 255, scale);
+            }
+            break;
+        }
+
         case PAT_OFF:
         default:
             strip.clear();

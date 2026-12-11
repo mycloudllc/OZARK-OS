@@ -19,6 +19,10 @@ class PhoneLink {
   void Function(String id)? onNotificationRemoved;
   void Function(Map<String, dynamic> call)? onCall;
 
+  /// Which way the truck is going (the GPS course, degrees from north), for
+  /// the radio's compass
+  void Function(double heading)? onHeading;
+
   PhoneLink() {
     if (!supported) return;
     _channel.setMethodCallHandler((call) async {
@@ -30,6 +34,9 @@ class PhoneLink {
           onNotificationRemoved?.call('${args['id']}');
         case 'call':
           onCall?.call(args);
+        case 'heading':
+          final h = args['heading'];
+          if (h is num) onHeading?.call(h.toDouble());
       }
       return null;
     });
@@ -54,6 +61,7 @@ class PhoneLink {
   List<String> get apps => [for (final a in (status['apps'] as List? ?? const [])) '$a'];
   bool get calls => status['calls'] == true;
   bool get background => status['background'] == true;
+  bool get heading => status['heading'] == true;
 
   /// Apps with a launcher icon: (package, name), by name
   Future<List<(String, String)>> installedApps() async {
@@ -77,6 +85,9 @@ class PhoneLink {
 
   /// Asks for the phone permissions the first time
   Future<void> setCalls(bool on) => _status(_channel.invokeMethod('setCalls', on));
+
+  /// The heading for the radio's compass (asks for Location the first time)
+  Future<void> setHeading(bool on) => _status(_channel.invokeMethod('setHeading', on));
 
   /// The background service ("Connected to the radio" notification)
   Future<void> setBackground(bool on, String radio) =>

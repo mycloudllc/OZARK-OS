@@ -31,7 +31,11 @@ class RadioService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = notification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            // The location type only with Location allowed (Android 14 refuses it
+            // otherwise): the heading for the radio's compass, with the app closed
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (PhoneBridge.headingOn()) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            startForeground(ID, notification, type)
         } else {
             startForeground(ID, notification)
         }
@@ -68,7 +72,8 @@ class RadioService : Service() {
         return builder
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(if (radio.isNotEmpty()) "Connected to $radio" else "Connected to the radio")
-            .setContentText("Sending notifications and calls to the radio")
+            .setContentText(if (PhoneBridge.headingOn()) "Sending notifications, calls and heading to the radio"
+                            else "Sending notifications and calls to the radio")
             .setContentIntent(open)
             .setOngoing(true)
             .build()

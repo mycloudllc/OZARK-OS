@@ -61,7 +61,7 @@ const QStringList &Bridge::methods()
         "system.info", "system.network", "system.hotspot.set", "system.update.status", "system.update.check",
         "system.reboot", "system.time.set",
         // The phone's notifications and calls, for Dash to show (PROTOCOL.md)
-        "phone.notify", "phone.notify.remove", "phone.call",
+        "phone.notify", "phone.notify.remove", "phone.call", "phone.heading",
     };
     return list;
 }

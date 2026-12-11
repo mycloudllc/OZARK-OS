@@ -186,10 +186,15 @@ show: a banner over any page, and the latest notifications on the Overview.
 | `phone.notify` | `id` (the phone's key for it), `app` (package), `app_name`, `title`, `text`, optional `time_ms` | `ok` |
 | `phone.notify.remove` | `id`, or `all: true` | `ok` |
 | `phone.call` | `state` `ringing`, `dialing`, `active` or `ended`; `name`, `number` (may be empty) | `ok` |
+| `phone.heading` | `heading`: which way the truck is going, degrees from north (0 to 360) | `ok` |
 
 The same `id` replaces a notification: with new words (a chat's next message) it shows again, unchanged it doesn't. The radio keeps the 20
 latest. Answer, Decline and End tapped on the radio arrive as the `phone.action` event `{action}`: `answer`,
 `decline` or `end`; the app with a call acts on it, another ignores it.
+
+`phone.heading` feeds the compass on the Overview, shown while Android Auto isn't giving turn-by-turn
+directions (its next turn takes the place then). The app sends the phone's GPS course while moving (over
+about 5 km/h), when it turns 3° or more and at least every 20 s; the radio drops a heading 90 s old.
 
 ### System
 

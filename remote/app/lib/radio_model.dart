@@ -579,6 +579,7 @@ class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
     phone.onNotification = (n) => _forward('phone.notify', n);
     phone.onNotificationRemoved = (id) => _forward('phone.notify.remove', {'id': id});
     phone.onCall = (c) => _forward('phone.call', c);
+    phone.onHeading = (h) => _forward('phone.heading', {'heading': h});
     unawaited(() async {
       await phone.refresh();
       // Stay connected was on: the service again (after the phone restarted, say)
@@ -603,6 +604,11 @@ class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> setPhoneCalls(bool on) async {
     await phone.setCalls(on);
+    notifyListeners();
+  }
+
+  Future<void> setPhoneHeading(bool on) async {
+    await phone.setHeading(on);
     notifyListeners();
   }
 

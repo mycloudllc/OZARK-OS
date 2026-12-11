@@ -9,6 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -27,6 +30,9 @@ import io.flutter.plugin.common.MethodChannel
 //     the app's Settings (Android's Notification access must be on)
 //   calls: the phone's call state, the caller's number and contact name, and
 //     Answer / Decline / End tapped on the radio (TelecomManager)
+//   heading: which way the truck is going, for the radio's compass when
+//     Android Auto isn't guiding: the GPS course (the phone's own compass
+//     says which way the phone faces, not the truck), while moving
 //   background: RadioService, which keeps the app's process (and the link to
 //     the radio) running with its screen closed
 object PhoneBridge {
@@ -76,12 +82,14 @@ object PhoneBridge {
                     result.success(null)
                 }
                 "setCalls" -> setCalls(call.arguments == true, result)
+                "setHeading" -> setHeading(call.arguments == true, result)
                 "setBackground" -> setBackground(call.argument<Boolean>("on") == true, call.argument<String>("radio") ?: "", result)
                 "answer", "decline", "end" -> result.success(act(call.method))
                 else -> result.notImplemented()
             }
         }
         if (prefs().getBoolean("calls", false) && callsGranted()) watchCalls(true)
+        if (headingOn()) watchHeading(true)
     }
 
     private fun prefs() = context!!.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -93,6 +101,7 @@ object PhoneBridge {
         "apps" to allowedApps().toList(),
         "calls" to (prefs().getBoolean("calls", false) && callsGranted()),
         "callsGranted" to callsGranted(),
+        "heading" to headingOn(),
         "background" to RadioService.running,
         "sdk" to Build.VERSION.SDK_INT,
     )
@@ -197,6 +206,10 @@ object PhoneBridge {
                 watchCalls(true)
             }
             "background" -> startService()
+            "heading" -> if (locationGranted()) {
+                prefs().edit().putBoolean("heading", true).apply()
+                watchHeading(true)
+            }
         }
         result.success(status())
     }
@@ -283,6 +296,63 @@ object PhoneBridge {
         } catch (e: SecurityException) {
             false
         }
+    }
+
+    // ---- heading
+
+    private var locationListener: LocationListener? = null
+    private var lastHeading = -1f
+    private var lastHeadingAt = 0L
+
+    fun locationGranted() = granted(Manifest.permission.ACCESS_FINE_LOCATION)
+
+    fun headingOn() = context != null && prefs().getBoolean("heading", false) && locationGranted()
+
+    private fun setHeading(on: Boolean, result: MethodChannel.Result) {
+        if (!on) {
+            prefs().edit().putBoolean("heading", false).apply()
+            watchHeading(false)
+            return result.success(status())
+        }
+        if (locationGranted()) {
+            prefs().edit().putBoolean("heading", true).apply()
+            watchHeading(true)
+            return result.success(status())
+        }
+        ask(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), "heading", result)
+    }
+
+    @SuppressLint("MissingPermission")  // checked: locationGranted()
+    private fun watchHeading(on: Boolean) {
+        val ctx = context ?: return
+        val manager = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        locationListener?.let { manager.removeUpdates(it) }
+        locationListener = null
+        // With Stay connected, the service needs the location type to keep
+        // getting it with the app closed: start it again with that
+        if (RadioService.running) startService()
+        if (!on || !locationGranted()) return
+        val listener = LocationListener { onLocation(it) }
+        locationListener = listener
+        try {
+            manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
+        } catch (e: Exception) {
+            locationListener = null
+        }
+    }
+
+    // A course only means something moving: over about 5 km/h. Sent when it
+    // turns 3 degrees or more, or every 20 s (the radio forgets one after 90)
+    private fun onLocation(location: Location) {
+        if (!location.hasBearing() || !location.hasSpeed() || location.speed < 1.4f) return
+        val bearing = location.bearing
+        val now = System.currentTimeMillis()
+        var turned = Math.abs(bearing - lastHeading)
+        if (turned > 180f) turned = 360f - turned
+        if (lastHeading >= 0 && turned < 3f && now - lastHeadingAt < 20000L) return
+        lastHeading = bearing
+        lastHeadingAt = now
+        main.post { channel?.invokeMethod("heading", mapOf("heading" to bearing.toDouble())) }
     }
 
     // ---- background

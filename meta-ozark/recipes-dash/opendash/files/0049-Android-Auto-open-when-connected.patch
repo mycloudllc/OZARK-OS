@@ -1,0 +1,311 @@
+From bd6be78ba2067db2968440c4e35d6037da16a443 Mon Sep 17 00:00:00 2001
+From: Ozark OS <dev@ozark.local>
+Date: Thu, 10 Dec 2026 22:36:36 -0600
+Subject: [PATCH] Android Auto: its settings under Settings > Android Auto
+ (saved as they change; the gear and dialog on its page are gone), and Open
+ when connected (on by default), back to the page before on disconnecting
+
+---
+ include/app/config.hpp         | 10 +++++
+ include/app/pages/openauto.hpp | 13 +++++--
+ include/app/pages/settings.hpp |  1 +
+ src/app/config.cpp             |  1 +
+ src/app/pages/openauto.cpp     | 70 ++++++++++++++++++++--------------
+ src/app/pages/settings.cpp     | 43 ++++++++++++++++++++-
+ 6 files changed, 104 insertions(+), 34 deletions(-)
+
+diff --git a/include/app/config.hpp b/include/app/config.hpp
+index 2c19fac..e359c86 100644
+--- a/include/app/config.hpp
++++ b/include/app/config.hpp
+@@ -163,6 +163,15 @@ class Config : public QObject {
+         this->settings.setValue("Pages/OpenAuto/show_aa_connected", this->show_aa_connected);
+     }
+ 
++    // Android Auto > Open when connected: show its page when a phone connects
++    // (and go back to where it was when it disconnects)
++    inline bool get_switch_to_aa() { return this->switch_to_aa; }
++    inline void set_switch_to_aa(bool enabled)
++    {
++        this->switch_to_aa = enabled;
++        this->settings.setValue("Pages/OpenAuto/switch_to_aa", this->switch_to_aa);
++    }
++
+     inline const QStringList &get_launcher_plugins() { return this->launcher_plugins; }
+     inline void set_launcher_plugin(QString plugin, bool remove = false)
+     {
+@@ -199,6 +208,7 @@ class Config : public QObject {
+     int cam_overlay_width;
+     int cam_overlay_height;
+     bool show_aa_connected;
++    bool switch_to_aa;
+     QStringList launcher_plugins;
+ 
+    signals:
+diff --git a/include/app/pages/openauto.hpp b/include/app/pages/openauto.hpp
+index e87a254..b217c7e 100644
+--- a/include/app/pages/openauto.hpp
++++ b/include/app/pages/openauto.hpp
+@@ -77,10 +77,7 @@ class OpenAutoPage : public QStackedWidget, public Page {
+     OpenAutoPage(Arbiter &arbiter, QWidget *parent = nullptr);
+     void init() override;
+ 
+-   protected:
+-    void resizeEvent(QResizeEvent *event);
+-
+-   private:
++    // Android Auto's settings: Settings > Android Auto (settings.cpp)
+     class Settings : public QWidget {
+        public:
+         Settings(Arbiter &arbiter, QWidget *parent = nullptr);
+@@ -101,6 +98,7 @@ class OpenAutoPage : public QStackedWidget, public Page {
+         QLayout *autoconnect_row_widget();
+         QLayout *touchscreen_row_widget();
+         QLayout *connected_indicator_widget();
++        QLayout *switch_to_aa_widget();
+         QCheckBox *button_checkbox(QString name, QString key, aasdk::proto::enums::ButtonCode::Enum code);
+         QLayout *buttons_row_widget();
+ 
+@@ -108,10 +106,17 @@ class OpenAutoPage : public QStackedWidget, public Page {
+         Config *config;
+     };
+ 
++   protected:
++    void resizeEvent(QResizeEvent *event);
++
++   private:
+     QWidget *connect_msg();
+ 
+     Config *config;
+     OpenAutoFrame *frame;
+     OpenAutoWorker *worker;
+     const QString connected_icon_name;
++    // The page shown before Android Auto opened itself on connecting: back
++    // to it on disconnecting (if Android Auto is still the one shown)
++    Page *before_aa = nullptr;
+ };
+diff --git a/include/app/pages/settings.hpp b/include/app/pages/settings.hpp
+index 9ed09b9..19c4852 100644
+--- a/include/app/pages/settings.hpp
++++ b/include/app/pages/settings.hpp
+@@ -29,6 +29,7 @@ class SettingsPage : public QTabWidget, public Page {
+ 
+     void place_tab_strip();
+     void show_tab(int index);
++    QWidget *android_auto_tab();
+ };
+ 
+ class MainSettingsTab : public QWidget {
+diff --git a/src/app/config.cpp b/src/app/config.cpp
+index bb9f4a2..19b0530 100644
+--- a/src/app/config.cpp
++++ b/src/app/config.cpp
+@@ -30,6 +30,7 @@ Config::Config()
+     this->cam_overlay_width = this->settings.value("Pages/Camera/Overlay/width", 100).toInt();
+     this->cam_overlay_height = this->settings.value("Pages/Camera/Overlay/height", 100).toInt();
+     this->show_aa_connected = this->settings.value("Pages/OpenAuto/show_aa_connected", 100).toBool();
++    this->switch_to_aa = this->settings.value("Pages/OpenAuto/switch_to_aa", true).toBool();
+     this->settings.beginGroup("Pages/Launcher");
+     for (auto key : this->settings.childKeys())
+         this->launcher_plugins.append(this->settings.value(key, QString()).toString());
+diff --git a/src/app/pages/openauto.cpp b/src/app/pages/openauto.cpp
+index 2c7e3a0..987b7cb 100644
+--- a/src/app/pages/openauto.cpp
++++ b/src/app/pages/openauto.cpp
+@@ -100,6 +100,7 @@ QLayout *OpenAutoPage::Settings::settings_widget()
+     layout->addLayout(this->bluetooth_row_widget(), 1);
+     layout->addLayout(this->autoconnect_row_widget(), 1);
+     layout->addWidget(Session::Forge::br(), 1);
++    layout->addLayout(this->switch_to_aa_widget(), 1);
+     layout->addLayout(this->connected_indicator_widget(), 1);
+     layout->addWidget(Session::Forge::br(), 1);
+     layout->addLayout(this->touchscreen_row_widget(), 1);
+@@ -336,6 +337,24 @@ QLayout *OpenAutoPage::Settings::connected_indicator_widget()
+     return layout;
+ }
+ 
++QLayout *OpenAutoPage::Settings::switch_to_aa_widget()
++{
++    QHBoxLayout *layout = new QHBoxLayout();
++
++    QLabel *label = new QLabel("Open when connected");
++    layout->addWidget(label, 1);
++
++    Switch *toggle = new Switch();
++    toggle->scale(this->arbiter.layout().scale);
++    toggle->setChecked(this->config->get_switch_to_aa());
++    connect(toggle, &Switch::stateChanged, [config = this->config](bool state){
++        config->set_switch_to_aa(state);
++    });
++    layout->addWidget(toggle, 1, Qt::AlignHCenter);
++
++    return layout;
++}
++
+ QLayout *OpenAutoPage::Settings::touchscreen_row_widget()
+ {
+     QHBoxLayout *layout = new QHBoxLayout();
+@@ -425,6 +444,19 @@ void OpenAutoPage::init()
+     connect(this->frame, &OpenAutoFrame::toggle, [this](bool enable){
+         this->setCurrentIndex(enable ? 1 : 0);
+ 
++        // Open when connected: to Android Auto, then back on disconnecting
++        auto &layout = this->arbiter.layout();
++        if (enable) {
++            if (Config::get_instance()->get_switch_to_aa() && this->enabled() && layout.curr_page != this) {
++                this->before_aa = layout.curr_page;
++                this->arbiter.set_curr_page(this);
++            }
++        } else {
++            if (this->before_aa && layout.curr_page == this && this->before_aa->enabled())
++                this->arbiter.set_curr_page(this->before_aa);
++            this->before_aa = nullptr;
++        }
++
+         if (Config::get_instance()->get_show_aa_connected()) {
+             auto icon = this->button()->icon();
+             if (enable)
+@@ -463,10 +495,10 @@ QWidget *OpenAutoPage::connect_msg()
+     card->setProperty("md", "card");
+     auto card_layout = new QVBoxLayout(card);
+     const double scale = this->arbiter.layout().scale;
+-    card_layout->setContentsMargins(40 * scale, 32 * scale, 40 * scale, 32 * scale);
+-    card_layout->setSpacing(10 * scale);
++    card_layout->setContentsMargins(72 * scale, 96 * scale, 72 * scale, 96 * scale);
++    card_layout->setSpacing(16 * scale);
+     auto icon = new QLabel(card);
+-    const int side = 88 * scale;
++    const int side = 132 * scale;
+     icon->setPixmap(QIcon(QString(":/icons/%1.svg").arg(this->connected_icon_name)).pixmap(side, side));
+     icon->setAlignment(Qt::AlignCenter);
+     // Fixed size: when the card came out short the layout squeezed the icon
+@@ -474,45 +506,25 @@ QWidget *OpenAutoPage::connect_msg()
+     icon->setFixedSize(side, side);
+     card_layout->addWidget(icon, 0, Qt::AlignHCenter);
+     auto headline = new QLabel("Connect your phone", card);
+-    headline->setFont(this->arbiter.forge().font(22, true));
++    headline->setFont(this->arbiter.forge().font(30, true));
+     headline->setAlignment(Qt::AlignCenter);
+     card_layout->addWidget(headline);
+     QLabel *label = new QLabel("Android Auto will connect automatically", card);
+     label->setProperty("muted", true);
+     label->setWordWrap(true);
+     label->setAlignment(Qt::AlignCenter);
++    label->setFont(this->arbiter.forge().font(15));
+     // A wrapped label's size hint doesn't count its extra lines, which made the
+     // card too short: give it a fixed width and the height that width needs
+-    const int text_width = 460 * scale;
++    const int text_width = 580 * scale;
+     label->setFixedWidth(text_width);
+     label->setMinimumHeight(label->heightForWidth(text_width));
+     card_layout->addWidget(label, 0, Qt::AlignHCenter);
+ 
+-    QHBoxLayout *layout2 = new QHBoxLayout();
+-    layout2->setContentsMargins(0, 0, 0, 0);
+-    layout2->setSpacing(0);
+-
+-    Dialog *dialog = new Dialog(this->arbiter, true, this->window());
+-    dialog->set_body(new OpenAutoPage::Settings(this->arbiter, this));
+-    QPushButton *save_button = new QPushButton("save");
+-    connect(save_button, &QPushButton::clicked, [this]() {
+-        this->config->openauto_config->setButtonCodes(this->config->openauto_button_codes);
+-        this->config->openauto_config->save();
+-    });
+-    dialog->set_button(save_button);
+-
+-    QPushButton *settings_button = new QPushButton(widget);
+-    settings_button->setFlat(true);
+-    this->arbiter.forge().iconize("settings", settings_button, 24);
+-    connect(settings_button, &QPushButton::clicked, [dialog]() { dialog->open(); });
+-
+-    layout2->addStretch();
+-    layout2->addWidget(settings_button);
+-
+-    layout->addLayout(layout2);
+-    layout->addStretch();
++    // In the middle (its settings are under Settings > Android Auto)
++    layout->addStretch(1);
+     layout->addWidget(card, 0, Qt::AlignCenter);
+-    layout->addStretch(2);
++    layout->addStretch(1);
+ 
+     return widget;
+ }
+diff --git a/src/app/pages/settings.cpp b/src/app/pages/settings.cpp
+index bd4d2dd..7fdc312 100644
+--- a/src/app/pages/settings.cpp
++++ b/src/app/pages/settings.cpp
+@@ -20,6 +20,7 @@
+ #include "app/session.hpp"
+ #include "app/window.hpp"
+ #include "app/pages/settings.hpp"
++#include "app/pages/openauto.hpp"
+ #include "app/pages/lighting_settings.hpp"
+ #include "app/pages/vehicle_settings.hpp"
+ #include "app/services/server.hpp"
+@@ -43,6 +44,7 @@ void SettingsPage::init()
+ {
+     this->addTab(new MainSettingsTab(this->arbiter), "Main");
+     this->addTab(new LayoutSettingsTab(this->arbiter), "Layout");
++    this->addTab(this->android_auto_tab(), "Android Auto");
+     this->addTab(new PhoneSettingsTab(this->arbiter, this), "Bluetooth");
+     this->addTab(new NetworkSettingsTab(this->arbiter, this), "Network");
+     this->addTab(new LightingSettingsTab(this->arbiter, this), "Lighting");
+@@ -52,7 +54,7 @@ void SettingsPage::init()
+     this->addTab(new UpdateSettingsTab(this->arbiter, this), "Update");
+     this->addTab(new AboutSettingsTab(this->arbiter), "About");
+ 
+-    // Nine tabs don't fit across the screen. Qt's tab bar would add arrow
++    // Eleven tabs don't fit across the screen. Qt's tab bar would add arrow
+     // buttons; instead the tabs sit in a strip that scrolls with a swipe, like
+     // the settings themselves. Qt's own bar is hidden and the strip mirrors it.
+     this->setDocumentMode(true);
+@@ -147,6 +149,45 @@ bool SettingsPage::event(QEvent *event)
+     return result;
+ }
+ 
++// Android Auto's settings (they were a dialog behind a gear on its page). They
++// apply as they change, like the other tabs: saved to OpenAuto's config half
++// a second after the last change, and used from the next connection.
++QWidget *SettingsPage::android_auto_tab()
++{
++    auto settings = new OpenAutoPage::Settings(this->arbiter);
++
++    auto save = new QTimer(settings);
++    save->setSingleShot(true);
++    save->setInterval(500);
++    connect(save, &QTimer::timeout, [] {
++        auto config = Config::get_instance();
++        config->openauto_config->setButtonCodes(config->openauto_button_codes);
++        config->openauto_config->save();
++    });
++    // After each row's own handler (connected first), which sets the value
++    auto later = [save] { save->start(); };
++    for (auto w : settings->findChildren<Switch *>())
++        connect(w, &Switch::stateChanged, save, later);
++    for (auto w : settings->findChildren<QAbstractButton *>())
++        if (!qobject_cast<Switch *>(w))
++            connect(w, &QAbstractButton::toggled, save, later);
++    for (auto w : settings->findChildren<QSlider *>())
++        connect(w, &QSlider::valueChanged, save, later);
++
++    auto scroll = new QScrollArea();
++    scroll->setWidgetResizable(true);
++    scroll->setFrameShape(QFrame::NoFrame);
++    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
++    Session::Forge::to_touch_scroller(scroll);
++    auto body = new QWidget();
++    auto layout = new QVBoxLayout(body);
++    layout->setContentsMargins(15, 0, 6, 0);  // in line with the other tabs
++    layout->addWidget(settings);
++    layout->addStretch();
++    scroll->setWidget(body);
++    return scroll;
++}
++
+ MainSettingsTab::MainSettingsTab(Arbiter &arbiter, QWidget *parent)
+     : QWidget(parent)
+     , arbiter(arbiter)
+-- 
+2.43.0
+

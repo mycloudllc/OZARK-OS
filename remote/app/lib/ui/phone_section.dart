@@ -5,8 +5,8 @@ import '../radio_model.dart';
 import 'common.dart';
 import 'theme.dart';
 
-/// Settings > Phone (Android): the phone's notifications and calls on the
-/// radio, and staying connected with the app closed so they get there.
+/// Settings > Phone (Android): the phone's notifications, calls and heading
+/// on the radio, and staying connected with the app closed so they get there.
 class PhoneSection extends StatelessWidget {
   const PhoneSection({super.key});
 
@@ -60,7 +60,16 @@ class PhoneSection extends StatelessWidget {
           value: phone.calls,
           onChanged: radio.setPhoneCalls,
         ),
-        if (!phone.background && (phone.calls || apps.isNotEmpty))
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          secondary: Icon(Icons.explore_outlined, color: Ozark.muted),
+          title: const Text('Heading'),
+          subtitle: const Text('Which way you\'re driving, from the phone\'s GPS, for the compass on the radio\'s '
+              'Overview when Android Auto isn\'t navigating'),
+          value: phone.heading,
+          onChanged: radio.setPhoneHeading,
+        ),
+        if (!phone.background && (phone.calls || phone.heading || apps.isNotEmpty))
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Pill(

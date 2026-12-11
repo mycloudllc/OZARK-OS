@@ -288,7 +288,7 @@ class MockRadio {
     'radio.play', 'radio.stop', 'radio.tune', 'radio.step', 'radio.band', 'radio.preset', 'radio.save_preset',
     'lighting.get', 'lighting.set', 'vehicle.get', 'vehicle.dtcs.get', 'vehicle.dtcs.read', 'vehicle.dtcs.clear',
     'system.info', 'system.network', 'system.hotspot.set', 'system.update.status', 'system.update.check',
-    'system.reboot', 'system.time.set', 'clients.list', 'clients.revoke',
+    'system.reboot', 'system.time.set', 'phone.notify', 'phone.notify.remove', 'phone.call', 'phone.heading', 'clients.list', 'clients.revoke',
     'system.update.upload.begin', 'system.update.upload.chunk', 'system.update.upload.finish', 'system.update.upload.cancel',
   ];
 
@@ -466,6 +466,19 @@ class MockRadio {
           'time': DateTime.now().toIso8601String(),
           'timezone': timezone,
         };
+      case 'phone.notify':
+        // As Dash shows it on the radio
+        print('  Notification · ${p['app_name']}: ${p['title']} — ${p['text']}');
+        return {'ok': true};
+      case 'phone.notify.remove':
+        print('  Notification removed: ${p['all'] == true ? 'all' : p['id']}');
+        return {'ok': true};
+      case 'phone.call':
+        print('  Call ${p['state']}: ${p['name']} ${p['number']}');
+        return {'ok': true};
+      case 'phone.heading':
+        print('  Heading ${p['heading']}°');
+        return {'ok': true};
       case 'system.time.set':
         // As the radio answers when its clock was already right
         final zone = p['timezone'] as String?;

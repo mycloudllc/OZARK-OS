@@ -4,6 +4,7 @@ import '../radio_model.dart';
 import '../storage.dart';
 import 'common.dart';
 import 'connect_screen.dart';
+import 'phone_section.dart';
 import 'theme.dart';
 
 /// The app's settings: the connection (how, which radio), the saved radios,
@@ -213,6 +214,9 @@ class SettingsScreen extends StatelessWidget {
             ]),
           ]),
         ),
+
+        // The phone's notifications and calls on the radio (Android)
+        const PhoneSection(),
 
         // This app
         SectionCard(

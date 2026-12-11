@@ -176,6 +176,26 @@ A look: `color`, `color2`, `background` (`#rrggbb`), `pattern` (0–19, lighting
 Values are SI (`speed_kmh`, `coolant_c`, ...); convert in the app. Events: `vehicle.status`,
 `vehicle.values` (at most twice a second), `vehicle.tires`, `vehicle.dtcs`, `vehicle.dtcs_cleared`.
 
+### Phone: notifications and calls
+
+The app forwards the phone's notifications (from the apps chosen in its Settings) and calls, for Dash to
+show: a banner over any page, and the latest notifications on the Overview.
+
+| Method | Params | Result |
+|---|---|---|
+| `phone.notify` | `id` (the phone's key for it), `app` (package), `app_name`, `title`, `text`, optional `time_ms` | `ok` |
+| `phone.notify.remove` | `id`, or `all: true` | `ok` |
+| `phone.call` | `state` `ringing`, `dialing`, `active` or `ended`; `name`, `number` (may be empty) | `ok` |
+| `phone.heading` | `heading`: which way the truck is going, degrees from north (0 to 360) | `ok` |
+
+The same `id` replaces a notification: with new words (a chat's next message) it shows again, unchanged it doesn't. The radio keeps the 20
+latest. Answer, Decline and End tapped on the radio arrive as the `phone.action` event `{action}`: `answer`,
+`decline` or `end`; the app with a call acts on it, another ignores it.
+
+`phone.heading` feeds the compass on the Overview, shown while Android Auto isn't giving turn-by-turn
+directions (its next turn takes the place then). The app sends the phone's GPS course while moving (over
+about 5 km/h), when it turns 3° or more and at least every 20 s; the radio drops a heading 90 s old.
+
 ### System
 
 | Method | Params | Result |
@@ -222,4 +242,5 @@ can take a minute). It's then installed on the radio: Settings > Update offers i
 `ClientsChanged()`, `StatusChanged()`. Dash shows the code and lists the phones from these.
 
 `org.ozark.Dash1` at `/org/ozark/Dash1` (Dash): `GetState() → a{sv}`, `Control(s method, a{sv} params) → a{sv}`
-(the `dash.*`, `media.*` and `radio.*` methods above), signal `StateChanged(a{sv})`.
+(the `dash.*`, `media.*`, `radio.*` and `phone.*` methods above), signals `StateChanged(a{sv})` and
+`PhoneAction(a{sv})` (`{action}`, sent on as the `phone.action` event).

@@ -1,0 +1,956 @@
+From aea121bf0ed6b18f0a7e79ddc39ddb4bf8a34531 Mon Sep 17 00:00:00 2001
+From: Ozark OS <dev@ozark.local>
+Date: Thu, 10 Dec 2026 21:48:45 -0600
+Subject: [PATCH 1/2] Overview: the speed over the phone's notifications, and
+ the truck (each tire's pressure by its wheel), as their own cards; where to
+ (Android Auto's next turn, otherwise the compass) as a tile in place of fuel;
+ the control bar the whole width; a floating nav pill with larger icons
+
+---
+ assets/stylesheets/dark.qss           |  22 +-
+ assets/stylesheets/light.qss          |  22 +-
+ include/app/pages/overview.hpp        |  49 +++-
+ include/app/services/phone_alerts.hpp |   7 +
+ src/app/pages/overview.cpp            | 389 ++++++++++++++++++++++----
+ src/app/services/dash_remote.cpp      |   8 +
+ src/app/services/phone_alerts.cpp     |  19 ++
+ src/app/window.cpp                    |  40 ++-
+ 8 files changed, 464 insertions(+), 92 deletions(-)
+
+diff --git a/assets/stylesheets/dark.qss b/assets/stylesheets/dark.qss
+index b2d213d..3295eac 100644
+--- a/assets/stylesheets/dark.qss
++++ b/assets/stylesheets/dark.qss
+@@ -237,23 +237,23 @@ QPushButton#FullscreenBar {
+     margin: 2px;
+ }
+ 
+-/* Navigation: the app's floating rounded bar, standing on the screen's left
+-   edge. #NavRail is the margin around it, #NavBar the bar; the chosen page
+-   gets an accent-soft pill and its name under the icon (window.cpp) */
++/* Navigation: the app's floating bar, a rounded pill centred on the screen's
++   left edge (window.cpp). #NavRail is the room around it, #NavBar the pill;
++   the chosen page gets an accent-soft pill and its name under the icon */
+ #NavRail {
+     background-color: transparent;
+ }
+ 
+ #NavBar {
+     background-color: @md-surface-container-low;
+-    border-radius: 28px;
++    border-radius: 32px;
+ }
+ 
+ #NavRail QPushButton {
+     color: @md-on-surface-variant;
+-    border-radius: 20px;
++    border-radius: 22px;
+     margin: 3px 8px;
+-    padding: 8px 6px;
++    padding: 9px 8px;
+ }
+ 
+ #NavRail QPushButton:checked {
+@@ -528,12 +528,14 @@ QDialog > QFrame {
+     border: none;
+ }
+ 
+-/* The bottom bar (quick view, clock, status): a floating rounded card, as the
+-   app's bars */
++/* The bottom bar (quick view, clock, status): docked along the screen's
++   bottom edge, edge to edge, its top corners rounded */
+ #ControlBar {
+     background-color: @md-surface-container-low;
+-    border-radius: 22px;
+-    margin: 0px 8px 8px 0px;
++    border-top-left-radius: 22px;
++    border-top-right-radius: 22px;
++    margin: 0px;
++    padding: 0px 12px;
+ }
+ 
+ #StatusBar {
+diff --git a/assets/stylesheets/light.qss b/assets/stylesheets/light.qss
+index f893076..3de2797 100644
+--- a/assets/stylesheets/light.qss
++++ b/assets/stylesheets/light.qss
+@@ -237,23 +237,23 @@ QPushButton#FullscreenBar {
+     margin: 2px;
+ }
+ 
+-/* Navigation: the app's floating rounded bar, standing on the screen's left
+-   edge. #NavRail is the margin around it, #NavBar the bar; the chosen page
+-   gets an accent-soft pill and its name under the icon (window.cpp) */
++/* Navigation: the app's floating bar, a rounded pill centred on the screen's
++   left edge (window.cpp). #NavRail is the room around it, #NavBar the pill;
++   the chosen page gets an accent-soft pill and its name under the icon */
+ #NavRail {
+     background-color: transparent;
+ }
+ 
+ #NavBar {
+     background-color: @md-surface-container-low;
+-    border-radius: 28px;
++    border-radius: 32px;
+ }
+ 
+ #NavRail QPushButton {
+     color: @md-on-surface-variant;
+-    border-radius: 20px;
++    border-radius: 22px;
+     margin: 3px 8px;
+-    padding: 8px 6px;
++    padding: 9px 8px;
+ }
+ 
+ #NavRail QPushButton:checked {
+@@ -528,12 +528,14 @@ QDialog > QFrame {
+     border: none;
+ }
+ 
+-/* The bottom bar (quick view, clock, status): a floating rounded card, as the
+-   app's bars */
++/* The bottom bar (quick view, clock, status): docked along the screen's
++   bottom edge, edge to edge, its top corners rounded */
+ #ControlBar {
+     background-color: @md-surface-container-low;
+-    border-radius: 22px;
+-    margin: 0px 8px 8px 0px;
++    border-top-left-radius: 22px;
++    border-top-right-radius: 22px;
++    margin: 0px;
++    padding: 0px 12px;
+ }
+ 
+ #StatusBar {
+diff --git a/include/app/pages/overview.hpp b/include/app/pages/overview.hpp
+index 8194fb5..c827eed 100644
+--- a/include/app/pages/overview.hpp
++++ b/include/app/pages/overview.hpp
+@@ -6,8 +6,11 @@
+ #include "app/pages/page.hpp"
+ 
+ class Arbiter;
++class TruckView;
+ 
+-// The first page, as the Ozark Remote app's Overview: the truck (speed, fuel),
++// The first page, as the Ozark Remote app's Overview: the speed, the truck
++// with each tire's pressure, where to (a tile: Android Auto's next turn or
++// the compass),
+ // anything that needs attention (tires, trouble codes), coolant and battery,
+ // what's playing and the lights, at a glance. Each card opens its page.
+ class OverviewPage : public QWidget, public Page {
+@@ -31,12 +34,16 @@ class OverviewPage : public QWidget, public Page {
+ 
+     QWidget *header();
+     QFrame *hero();
++    QFrame *truck_card();
++    TruckView *truck;
+     QFrame *now_playing();
+     QFrame *lights();
+     Tile tile(const QString &icon, const QString &label);
+     QWidget *alerts();
+     QFrame *notifications();
+     void update_notifications();
++    QPushButton *notes_clear;
++    QLabel *notes_empty;
+     QPushButton *see_all();
+     QFrame *card(const char *kind = "card");
+     QLabel *caption(const QString &text, QWidget *parent);
+@@ -57,9 +64,18 @@ class OverviewPage : public QWidget, public Page {
+     QLabel *speed;
+     QLabel *speed_unit;
+     QLabel *drive_pill;
+-    QLabel *fuel_label;
+-    QProgressBar *fuel_bar;
+-    QWidget *fuel_row;
++    // Where to: Android Auto's next turn while it guides, otherwise the compass
++    QFrame *direction();
++    void update_direction();
++    QWidget *direction_row;
++    QLabel *turn_icon;
++    class CompassView *compass;
++    QLabel *direction_title;
++    QLabel *direction_caption;
++    QImage turn_image;
++    QString turn_street, turn_distance;
++    bool navigating = false;
++    QTimer *nav_timeout;
+ 
+     QFrame *tire_alert;
+     QLabel *tire_alert_text;
+@@ -94,11 +110,36 @@ class TruckView : public QWidget {
+     TruckView(Arbiter &arbiter, QWidget *parent = nullptr);
+     QSize sizeHint() const override;
+ 
++    // A tire's pressure, drawn by its wheel (front_left, front_right, ...)
++    struct Tire {
++        QString value, unit;
++        bool low = false;
++    };
++    void set_tires(const QMap<QString, Tire> &tires);
++
++   protected:
++    void paintEvent(QPaintEvent *event) override;
++
++   private:
++    Arbiter &arbiter;
++    QMap<QString, Tire> tires;
++};
++
++// A compass dial: N at the top, the arrow at the heading (the accent), or a
++// dash with none
++class CompassView : public QWidget {
++    Q_OBJECT
++
++   public:
++    CompassView(Arbiter &arbiter, QWidget *parent = nullptr);
++    void set_heading(double degrees);  // -1: none
++
+    protected:
+     void paintEvent(QPaintEvent *event) override;
+ 
+    private:
+     Arbiter &arbiter;
++    double heading = -1;
+ };
+ 
+ // A card that opens something when tapped
+diff --git a/include/app/services/phone_alerts.hpp b/include/app/services/phone_alerts.hpp
+index d342d5c..7388bbb 100644
+--- a/include/app/services/phone_alerts.hpp
++++ b/include/app/services/phone_alerts.hpp
+@@ -26,6 +26,10 @@ class PhoneAlerts : public QObject {
+     void set_call(const QVariantMap &call);
+     // answer, decline or end: for the phone
+     void act(const QString &action);
++    // Which way the truck is going, degrees from north (the phone's GPS course)
++    void set_heading(double degrees);
++    // -1 when there's none, or the last is over a minute and a half old
++    double heading() const;
+ 
+     QVariantList notifications() const { return this->list; }  // newest first
+     QVariantMap call() const { return this->current; }
+@@ -36,9 +40,12 @@ class PhoneAlerts : public QObject {
+     void notifications_changed();
+     void call_changed(const QVariantMap &call);
+     void action_requested(const QString &action);
++    void heading_changed(double degrees);
+ 
+    private:
+     PhoneAlerts() = default;
+     QVariantList list;
+     QVariantMap current;
++    double heading_ = -1;
++    qint64 heading_at = 0;
+ };
+diff --git a/src/app/pages/overview.cpp b/src/app/pages/overview.cpp
+index 30591ca..448b928 100644
+--- a/src/app/pages/overview.cpp
++++ b/src/app/pages/overview.cpp
+@@ -12,6 +12,29 @@
+ #include "app/pages/overview.hpp"
+ 
+ namespace {
++// A line cut short with "…" to fit whatever width the tile gives it
++class ElidedLabel : public QLabel {
++   public:
++    using QLabel::QLabel;
++    void set_full(const QString &text)
++    {
++        this->full = text;
++        this->setToolTip(text);
++        this->elide();
++    }
++
++   protected:
++    void resizeEvent(QResizeEvent *event) override
++    {
++        QLabel::resizeEvent(event);
++        this->elide();
++    }
++
++   private:
++    void elide() { this->setText(this->fontMetrics().elidedText(this->full, Qt::ElideRight, qMax(this->width(), 20))); }
++    QString full;
++};
++
+ const char *kLightService = "org.ozark.Lighting1";
+ const char *kLightPath = "/org/ozark/Lighting1";
+ const char *kZoneInterface = "org.ozark.Lighting1.Zone";
+@@ -63,7 +86,7 @@ TruckView::TruckView(Arbiter &arbiter, QWidget *parent)
+ QSize TruckView::sizeHint() const
+ {
+     const double s = this->arbiter.layout().scale;
+-    return QSize(int(260 * s), int(250 * s));
++    return QSize(int(220 * s), int(200 * s));
+ }
+ 
+ void TruckView::paintEvent(QPaintEvent *)
+@@ -74,7 +97,7 @@ void TruckView::paintEvent(QPaintEvent *)
+     const Md3 m = this->arbiter.theme().scheme();
+ 
+     // The accent's glow behind the truck
+-    QRadialGradient glow(this->rect().center(), qMin(this->width(), this->height()) * 0.5);
++    QRadialGradient glow(this->rect().center(), qMin(this->width(), this->height()) * 0.42);
+     QColor g = m.primary;
+     g.setAlphaF(0.16);
+     glow.setColorAt(0, g);
+@@ -82,11 +105,11 @@ void TruckView::paintEvent(QPaintEvent *)
+     glow.setColorAt(1, g);
+     p.fillRect(this->rect(), glow);
+ 
+-    // The truck, 1 : 2.15, as large as fits
+-    double w = this->width() * 0.62;
++    // The truck, 1 : 2.15, with room beside it for the pressures
++    double w = this->width() * 0.3;
+     double h = w * 2.15;
+-    if (h > this->height() * 0.88) {
+-        h = this->height() * 0.88;
++    if (h > this->height() * 0.72) {
++        h = this->height() * 0.72;
+         w = h / 2.15;
+     }
+     const QPointF o((this->width() - w) / 2, (this->height() - h) / 2);
+@@ -156,6 +179,44 @@ void TruckView::paintEvent(QPaintEvent *)
+     rrect(0.7, 0.025, 0.86, 0.04, 0.02, Qt::white);
+     rrect(0.13, 0.955, 0.3, 0.97, 0.02, QColor("#e53935"));
+     rrect(0.7, 0.955, 0.87, 0.97, 0.02, QColor("#e53935"));
++
++    // Each tire's pressure by its wheel: amber when it's low, hot or alarmed
++    const double s = this->arbiter.layout().scale;
++    QFont value_font = this->arbiter.forge().font(18);
++    value_font.setWeight(QFont::Bold);
++    const QFont unit_font = this->arbiter.forge().font(11);
++    const QFontMetricsF vm(value_font), um(unit_font);
++    const double gap = 14 * s;
++    const struct {
++        const char *key;
++        bool left;
++        double top;
++    } wheels[] = {{"front_left", true, 0.22}, {"front_right", false, 0.22},
++                  {"rear_left", true, 0.78}, {"rear_right", false, 0.78}};
++    for (const auto &wheel : wheels) {
++        if (!this->tires.contains(wheel.key))
++            continue;
++        const Tire &t = this->tires[wheel.key];
++        const QColor warn("#f2a51a");
++        const double cy = o.y() + wheel.top * h;
++        const double block = vm.height() + um.height() * 0.9;
++        const double y = cy - block / 2;
++        const double text_w = qMax(vm.horizontalAdvance(t.value), um.horizontalAdvance(t.unit));
++        const double x = wheel.left ? o.x() - gap - text_w : o.x() + w + gap;
++        const Qt::Alignment align = (wheel.left ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignTop;
++        p.setPen(t.low ? warn : m.on_surface);
++        p.setFont(value_font);
++        p.drawText(QRectF(x, y, text_w, vm.height()), align, t.value);
++        p.setPen(t.low ? warn : m.on_surface_variant);
++        p.setFont(unit_font);
++        p.drawText(QRectF(x, y + vm.height() * 0.95, text_w, um.height()), align, t.low ? QString("Low") : t.unit);
++    }
++}
++
++void TruckView::set_tires(const QMap<QString, Tire> &tires)
++{
++    this->tires = tires;
++    this->update();
+ }
+ 
+ // ---- OverviewPage
+@@ -188,17 +249,26 @@ void OverviewPage::init()
+     grid->setColumnStretch(0, 3);
+     grid->setColumnStretch(1, 2);
+ 
+-    grid->addWidget(this->hero(), 0, 0, 2, 1);
++    // Speed over the phone's notifications, half each; the truck beside them
++    auto left = new QHBoxLayout();
++    left->setSpacing(gap);
++    auto stack = new QVBoxLayout();
++    stack->setSpacing(gap);
++    stack->addWidget(this->hero(), 1);
++    stack->addWidget(this->notifications(), 1);
++    left->addLayout(stack, 1);
++    left->addWidget(this->truck_card(), 1);
++    grid->addLayout(left, 0, 0, 2, 1);
+     grid->addWidget(this->now_playing(), 0, 1);
+     grid->addWidget(this->lights(), 1, 1);
+     grid->addWidget(this->alerts(), 2, 0, 1, 2);
+-    grid->addWidget(this->notifications(), 3, 0, 1, 2);
+ 
+     auto tiles = new QHBoxLayout();
+     tiles->setSpacing(gap);
+     this->coolant = this->tile("thermostat", "Coolant");
+     this->battery = this->tile("battery_charging_full", "Battery");
+     this->tires = this->tile("tire_repair", "Tires");
++    tiles->addWidget(this->direction());
+     tiles->addWidget(this->coolant.card);
+     tiles->addWidget(this->battery.card);
+     tiles->addWidget(this->tires.card);
+@@ -225,6 +295,7 @@ void OverviewPage::init()
+ 
+     // Light/dark and the accent are painted by hand in places
+     connect(&this->arbiter, &Arbiter::mode_changed, this, [this] {
++        this->update_direction();
+         this->update_notifications();
+         this->update_lights();
+         this->update_media();
+@@ -242,6 +313,7 @@ void OverviewPage::init()
+                                             : "Good evening");
+         this->date->setText(QLocale(QLocale::English, QLocale::UnitedStates).toString(now.date(), "dddd, MMMM d"));
+         this->update_notifications();  // "5 min" ago
++        this->update_direction();      // a heading gone stale
+     });
+     this->clock->start();
+     QMetaObject::invokeMethod(this->clock, "timeout");
+@@ -249,6 +321,7 @@ void OverviewPage::init()
+     this->update_vehicle();
+     this->update_media();
+     this->update_notifications();
++    this->update_direction();
+     this->load_lights();
+ }
+ 
+@@ -322,31 +395,30 @@ QWidget *OverviewPage::header()
+     return widget;
+ }
+ 
+-// The big card: speed, driving or parked, fuel, and the truck
++// The speed card, from the top: speed, driving or parked
+ QFrame *OverviewPage::hero()
+ {
+     const double s = this->arbiter.layout().scale;
+     auto card = this->card();
+     connect(static_cast<TapCard *>(card), &TapCard::tapped, this, [this] { this->open("Vehicle"); });
+     auto layout = new QHBoxLayout(card);
+-    layout->setContentsMargins(int(22 * s), int(20 * s), int(8 * s), int(20 * s));
++    layout->setContentsMargins(int(22 * s), int(20 * s), int(16 * s), int(20 * s));
+ 
+     auto left = new QVBoxLayout();
+     left->setSpacing(int(4 * s));
+-    left->addStretch(2);
+     left->addWidget(this->caption("Speed", card));
+ 
+     auto speed_row = new QHBoxLayout();
+     speed_row->setSpacing(int(8 * s));
+     this->speed = new QLabel("–", card);
+     this->speed->setProperty("ov", "value");
+-    QFont huge = this->arbiter.forge().font(56);
++    QFont huge = this->arbiter.forge().font(96);
+     huge.setWeight(QFont::Bold);
+-    huge.setLetterSpacing(QFont::AbsoluteSpacing, -1.5);
++    huge.setLetterSpacing(QFont::AbsoluteSpacing, -2.5);
+     this->speed->setFont(huge);
+     speed_row->addWidget(this->speed, 0, Qt::AlignBottom);
+     this->speed_unit = this->caption(QString(), card);
+-    this->speed_unit->setFont(this->arbiter.forge().font(14));
++    this->speed_unit->setFont(this->arbiter.forge().font(20));
+     speed_row->addWidget(this->speed_unit, 0, Qt::AlignBottom);
+     speed_row->addStretch();
+     left->addLayout(speed_row);
+@@ -354,24 +426,23 @@ QFrame *OverviewPage::hero()
+     this->drive_pill = new QLabel(card);
+     this->drive_pill->setFont(this->arbiter.forge().font(11));
+     left->addWidget(this->drive_pill, 0, Qt::AlignLeft);
+-    left->addStretch(3);
+-
+-    this->fuel_row = new QWidget(card);
+-    auto fuel = new QVBoxLayout(this->fuel_row);
+-    fuel->setContentsMargins(0, 0, 0, 0);
+-    fuel->setSpacing(int(6 * s));
+-    this->fuel_label = this->caption(QString(), this->fuel_row);
+-    fuel->addWidget(this->fuel_label);
+-    this->fuel_bar = new QProgressBar(this->fuel_row);
+-    this->fuel_bar->setProperty("ov", "bar");
+-    this->fuel_bar->setTextVisible(false);
+-    this->fuel_bar->setRange(0, 100);
+-    this->fuel_bar->setFixedHeight(int(6 * s));
+-    fuel->addWidget(this->fuel_bar);
+-    left->addWidget(this->fuel_row);
++    left->addStretch(1);
+ 
+     layout->addLayout(left, 1);
+-    layout->addWidget(new TruckView(this->arbiter, card));
++    return card;
++}
++
++// The truck card: the truck from above, each tire's pressure by its wheel
++QFrame *OverviewPage::truck_card()
++{
++    const double s = this->arbiter.layout().scale;
++    auto card = this->card();
++    connect(static_cast<TapCard *>(card), &TapCard::tapped, this, [this] { this->open("Vehicle"); });
++    auto layout = new QVBoxLayout(card);
++    layout->setContentsMargins(int(8 * s), int(8 * s), int(8 * s), int(8 * s));
++    this->truck = new TruckView(this->arbiter, card);
++    this->truck->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
++    layout->addWidget(this->truck);
+     return card;
+ }
+ 
+@@ -574,16 +645,22 @@ QFrame *OverviewPage::notifications()
+     f.setWeight(QFont::DemiBold);
+     title->setFont(f);
+     head->addWidget(title, 1);
+-    auto clear = this->see_all();
+-    clear->setText("Clear");
+-    connect(clear, &QPushButton::clicked, this, [] { PhoneAlerts::instance().clear(); });
+-    head->addWidget(clear);
++    this->notes_clear = this->see_all();
++    this->notes_clear->setText("Clear");
++    connect(this->notes_clear, &QPushButton::clicked, this, [] { PhoneAlerts::instance().clear(); });
++    QSizePolicy keep = this->notes_clear->sizePolicy();
++    keep.setRetainSizeWhenHidden(true);  // the title stays put with none to clear
++    this->notes_clear->setSizePolicy(keep);
++    head->addWidget(this->notes_clear);
+     layout->addLayout(head);
+ 
+     this->notes_list = new QVBoxLayout();
+-    this->notes_list->setSpacing(int(8 * s));
++    this->notes_list->setSpacing(int(10 * s));
+     layout->addLayout(this->notes_list);
+-    this->notes_card->hide();
++    this->notes_empty = this->caption("No notifications", this->notes_card);
++    this->notes_empty->setAlignment(Qt::AlignCenter);
++    layout->addWidget(this->notes_empty, 1);
++    layout->addStretch();
+     return this->notes_card;
+ }
+ 
+@@ -630,26 +707,229 @@ void OverviewPage::update_notifications()
+ 
+         auto words = new QVBoxLayout();
+         words->setSpacing(0);
+-        auto top = new QLabel(row);
++        // Half a card wide: each line is cut short to fit
++        auto top = new ElidedLabel(row);
+         QFont tf = this->arbiter.forge().font(13);
+         tf.setWeight(QFont::DemiBold);
+         top->setFont(tf);
+-        top->setText(top->fontMetrics().elidedText(title.isEmpty() ? app : title, Qt::ElideRight, int(700 * s)));
++        top->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
++        top->set_full(title.isEmpty() ? app : title);
+         words->addWidget(top);
+-        auto bottom = this->caption(QString(), row);
+-        bottom->setText(bottom->fontMetrics().elidedText(text, Qt::ElideRight, int(700 * s)));
+-        bottom->setVisible(!text.isEmpty());
++        auto bottom = new ElidedLabel(row);
++        bottom->setProperty("ov", "caption");
++        bottom->setFont(this->arbiter.forge().font(11));
++        bottom->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
++        bottom->set_full(text.isEmpty() ? app : text);
+         words->addWidget(bottom);
+         line->addLayout(words, 1);
+ 
+-        // How long ago, and from which app
++        // How long ago (the badge's letter says which app)
+         const qint64 mins = (QDateTime::currentMSecsSinceEpoch() - n.value("time_ms").toLongLong()) / 60000;
+         const QString ago = mins < 1 ? "now" : mins < 60 ? QString("%1 min").arg(mins) : QString("%1 h").arg(mins / 60);
+-        auto when = this->caption(app.isEmpty() ? ago : QString("%1 · %2").arg(app, ago), row);
++        auto when = this->caption(ago, row);
+         line->addWidget(when, 0, Qt::AlignTop);
+         this->notes_list->addWidget(row);
+     }
+-    this->notes_card->setVisible(!all.isEmpty());
++    this->notes_empty->setVisible(all.isEmpty());
++    this->notes_clear->setVisible(!all.isEmpty());
++}
++
++// ---- where to
++
++namespace {
++const char *kPoints[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
++
++
++QString nav_distance(const aasdk::proto::messages::NavigationDistanceEvent &event)
++{
++    using Unit = aasdk::proto::enums::DistanceUnit;
++    const double value = event.distancetostepmillis() / 1000.0;
++    switch (event.distanceunit()) {
++        case Unit::METERS: return QString("%1 m").arg(qRound(value));
++        case Unit::KILOMETERS: return QString("%1 km").arg(qRound(value));
++        case Unit::KILOMETERS_PARTIAL: return QString("%1 km").arg(value, 0, 'f', 1);
++        case Unit::MILES: return QString("%1 mi").arg(qRound(value));
++        case Unit::MILES_PARTIAL: return QString("%1 mi").arg(value, 0, 'f', 1);
++        case Unit::FEET: return QString("%1 ft").arg(qRound(value));
++        case Unit::YARDS: return QString("%1 yd").arg(qRound(value));
++        default: return QString("%1 m").arg(event.meters());
++    }
++}
++}  // namespace
++
++CompassView::CompassView(Arbiter &arbiter, QWidget *parent)
++    : QWidget(parent)
++    , arbiter(arbiter)
++{
++}
++
++void CompassView::set_heading(double degrees)
++{
++    this->heading = degrees;
++    this->update();
++}
++
++void CompassView::paintEvent(QPaintEvent *)
++{
++    const Md3 m = this->arbiter.theme().scheme();
++    QPainter p(this);
++    p.setRenderHint(QPainter::Antialiasing);
++    const QRectF r = QRectF(this->rect()).adjusted(1, 1, -1, -1);
++    const QPointF c = r.center();
++    const double radius = r.width() / 2;
++
++    p.setPen(Qt::NoPen);
++    p.setBrush(m.surface_container_high);
++    p.drawEllipse(r);
++    // Ticks every 45 degrees, N in the accent
++    for (int i = 0; i < 8; i++) {
++        p.save();
++        p.translate(c);
++        p.rotate(i * 45);
++        p.setPen(QPen(i == 0 ? m.primary : m.on_surface_variant, i % 2 ? 1.0 : 2.0, Qt::SolidLine, Qt::RoundCap));
++        p.drawLine(QPointF(0, -radius + 3), QPointF(0, -radius + (i % 2 ? 6 : 8)));
++        p.restore();
++    }
++    if (this->heading < 0) {
++        p.setPen(QPen(m.on_surface_variant, 2, Qt::SolidLine, Qt::RoundCap));
++        p.drawLine(QPointF(c.x() - radius * 0.25, c.y()), QPointF(c.x() + radius * 0.25, c.y()));
++        return;
++    }
++    // The arrow: which way the truck is going
++    p.translate(c);
++    p.rotate(this->heading);
++    QPainterPath arrow;
++    arrow.moveTo(0, -radius * 0.62);
++    arrow.lineTo(radius * 0.34, radius * 0.42);
++    arrow.lineTo(0, radius * 0.22);
++    arrow.lineTo(-radius * 0.34, radius * 0.42);
++    arrow.closeSubpath();
++    p.setBrush(m.primary);
++    p.drawPath(arrow);
++}
++
++// A tile like the others: Android Auto's next turn while it guides (tap:
++// Android Auto), otherwise the compass from the phone's heading
++QFrame *OverviewPage::direction()
++{
++    const double s = this->arbiter.layout().scale;
++    auto card = this->card();
++    connect(static_cast<TapCard *>(card), &TapCard::tapped, this, [this] {
++        if (this->navigating)
++            this->open("Android Auto");
++    });
++    this->direction_row = card;
++    auto row = new QHBoxLayout(card);
++    row->setContentsMargins(int(16 * s), int(16 * s), int(16 * s), int(16 * s));
++    row->setSpacing(int(14 * s));
++
++    const int box = int(46 * s);
++    this->turn_icon = new QLabel(this->direction_row);
++    this->turn_icon->setFixedSize(box, box);
++    this->turn_icon->setAlignment(Qt::AlignCenter);
++    row->addWidget(this->turn_icon);
++    this->compass = new CompassView(this->arbiter, this->direction_row);
++    this->compass->setFixedSize(box, box);
++    row->addWidget(this->compass);
++
++    auto text = new QVBoxLayout();
++    text->setSpacing(0);
++    this->direction_title = new QLabel(this->direction_row);
++    this->direction_title->setProperty("ov", "value");
++    QFont f = this->arbiter.forge().font(18);
++    f.setWeight(QFont::Bold);
++    this->direction_title->setFont(f);
++    text->addWidget(this->direction_title);
++    this->direction_caption = new ElidedLabel(this->direction_row);
++    this->direction_caption->setProperty("ov", "caption");
++    this->direction_caption->setFont(this->arbiter.forge().font(11));
++    // A long street is cut short (update_direction) rather than widening the tile
++    this->direction_caption->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
++    this->direction_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
++    text->addWidget(this->direction_caption);
++    row->addLayout(text, 1);
++
++    this->nav_timeout = new QTimer(this);
++    this->nav_timeout->setSingleShot(true);
++    this->nav_timeout->setInterval(30000);  // Android Auto stopped saying: guidance is over
++    connect(this->nav_timeout, &QTimer::timeout, this, [this] {
++        this->navigating = false;
++        this->update_direction();
++    });
++
++    // Android Auto calls these from OpenAuto's threads: copy, then the GUI thread
++    AAHandler *aa = this->arbiter.android_auto().handler;
++    connect(aa, &AAHandler::aa_navigation_status_update, this, [this](const aasdk::proto::messages::NavigationStatus &st) {
++        const bool active = st.status() == aasdk::proto::messages::NavigationStatus::ACTIVE ||
++                            st.status() == aasdk::proto::messages::NavigationStatus::REROUTING;
++        QMetaObject::invokeMethod(this, [this, active] {
++            this->navigating = active;
++            if (active)
++                this->nav_timeout->start();
++            this->update_direction();
++        }, Qt::QueuedConnection);
++    });
++    connect(aa, &AAHandler::aa_navigation_turn_event, this, [this](const aasdk::proto::messages::NavigationTurnEvent &e) {
++        const QString street = QString::fromStdString(e.street_name());
++        QImage icon;
++        icon.loadFromData(reinterpret_cast<const uchar *>(e.turnimage().data()), int(e.turnimage().size()));
++        QMetaObject::invokeMethod(this, [this, street, icon] {
++            this->turn_street = street;
++            this->turn_image = icon;
++            this->navigating = true;
++            this->nav_timeout->start();
++            this->update_direction();
++        }, Qt::QueuedConnection);
++    });
++    connect(aa, &AAHandler::aa_navigation_distance_event, this, [this](const aasdk::proto::messages::NavigationDistanceEvent &e) {
++        const QString distance = nav_distance(e);
++        QMetaObject::invokeMethod(this, [this, distance] {
++            this->turn_distance = distance;
++            this->navigating = true;
++            this->nav_timeout->start();
++            this->update_direction();
++        }, Qt::QueuedConnection);
++    });
++    connect(&PhoneAlerts::instance(), &PhoneAlerts::heading_changed, this, [this] { this->update_direction(); });
++    return card;
++}
++
++void OverviewPage::update_direction()
++{
++    const Md3 m = this->arbiter.theme().scheme();
++    const double s = this->arbiter.layout().scale;
++    this->turn_icon->setVisible(this->navigating);
++    this->compass->setVisible(!this->navigating);
++
++    if (this->navigating) {
++        // Android Auto's arrow is one colour: the accent, on its soft fill
++        const int box = this->turn_icon->width();
++        this->turn_icon->setStyleSheet(QString("background-color: %1; border-radius: %2px;")
++                                           .arg(m.primary_container.name()).arg(int(14 * s)));
++        if (!this->turn_image.isNull()) {
++            QImage tinted = this->turn_image.convertToFormat(QImage::Format_ARGB32)
++                                .scaled(box * 3 / 4, box * 3 / 4, Qt::KeepAspectRatio, Qt::SmoothTransformation);
++            QPainter p(&tinted);
++            p.setCompositionMode(QPainter::CompositionMode_SourceIn);
++            p.fillRect(tinted.rect(), m.on_primary_container);
++            p.end();
++            this->turn_icon->setPixmap(QPixmap::fromImage(tinted));
++        }
++        this->direction_title->setText(this->turn_distance.isEmpty() ? QString("Next turn") : this->turn_distance);
++        static_cast<ElidedLabel *>(this->direction_caption)
++            ->set_full(this->turn_street.isEmpty() ? QString("Android Auto") : this->turn_street);
++        return;
++    }
++
++    const double heading = PhoneAlerts::instance().heading();
++    this->compass->set_heading(heading);
++    if (heading < 0) {
++        this->direction_title->setText("–");
++        static_cast<ElidedLabel *>(this->direction_caption)->set_full("Heading");
++    } else {
++        this->direction_title->setText(kPoints[int((heading + 22.5) / 45) % 8]);
++        static_cast<ElidedLabel *>(this->direction_caption)->set_full(QString("Heading %1°").arg(qRound(heading) % 360));
++    }
+ }
+ 
+ void OverviewPage::update_vehicle()
+@@ -680,16 +960,6 @@ void OverviewPage::update_vehicle()
+         this->drive_pill->hide();
+     }
+ 
+-    if (v.contains("fuel_pct")) {
+-        const int fuel = qBound(0, qRound(v.value("fuel_pct").toDouble()), 100);
+-        this->fuel_label->setText(QString("Fuel %1 %").arg(fuel));
+-        this->fuel_bar->setValue(fuel);
+-        this->fuel_bar->setStyleSheet(fuel < 15 ? "QProgressBar::chunk { background-color: #f2a51a; }" : QString());
+-        this->fuel_row->show();
+-    } else {
+-        this->fuel_row->hide();
+-    }
+-
+     // Tiles
+     this->coolant.value->setText(v.contains("coolant_c") ? vehicle_units::temp(v.value("coolant_c").toDouble(), si)
+                                                          : QString("–"));
+@@ -708,6 +978,17 @@ void OverviewPage::update_vehicle()
+                 lowest = kpa;
+         }
+     }
++    QMap<QString, TruckView::Tire> wheels;
++    for (auto it = vehicle.tires.begin(); it != vehicle.tires.end(); ++it) {
++        const QVariantMap t = it.value().toMap();
++        TruckView::Tire w;
++        w.value = t.contains("pressure_kpa") ? vehicle_units::pressure(t.value("pressure_kpa").toDouble(), si)
++                                             : QString("–");
++        w.unit = vehicle_units::pressure_unit(si);
++        w.low = t.value("low").toBool() || t.value("hot").toBool() || t.value("alarm").toBool();
++        wheels[it.key()] = w;
++    }
++    this->truck->set_tires(wheels);
+     if (vehicle.tires.isEmpty())
+         this->tires.value->setText("–");
+     else if (!low.isEmpty())
+diff --git a/src/app/services/dash_remote.cpp b/src/app/services/dash_remote.cpp
+index 8b13ca6..559c5c4 100644
+--- a/src/app/services/dash_remote.cpp
++++ b/src/app/services/dash_remote.cpp
+@@ -212,6 +212,14 @@ QVariantMap DashRemote::Control(const QString &method, const QVariantMap &params
+             PhoneAlerts::instance().remove(params.value("id").toString());
+         return ok;
+     }
++    if (method == "phone.heading") {
++        bool ok = false;
++        const double degrees = params.value("heading").toDouble(&ok);
++        if (!ok || degrees < 0 || degrees > 360)
++            return this->fail("heading: 0 to 360 degrees");
++        PhoneAlerts::instance().set_heading(degrees);
++        return QVariantMap{{"ok", true}};
++    }
+     if (method == "phone.call") {
+         static const QStringList states = {"ringing", "dialing", "active", "ended"};
+         const QString state = params.value("state").toString();
+diff --git a/src/app/services/phone_alerts.cpp b/src/app/services/phone_alerts.cpp
+index ed95d50..6c95efc 100644
+--- a/src/app/services/phone_alerts.cpp
++++ b/src/app/services/phone_alerts.cpp
+@@ -2,6 +2,8 @@
+ 
+ #include <QDateTime>
+ 
++#include <cmath>
++
+ PhoneAlerts &PhoneAlerts::instance()
+ {
+     static PhoneAlerts alerts;
+@@ -76,6 +78,23 @@ void PhoneAlerts::act(const QString &action)
+     emit action_requested(action);
+ }
+ 
++void PhoneAlerts::set_heading(double degrees)
++{
++    double d = std::fmod(degrees, 360.0);
++    if (d < 0)
++        d += 360.0;
++    this->heading_ = d;
++    this->heading_at = QDateTime::currentMSecsSinceEpoch();
++    emit heading_changed(d);
++}
++
++double PhoneAlerts::heading() const
++{
++    if (this->heading_ < 0 || QDateTime::currentMSecsSinceEpoch() - this->heading_at > 90000)
++        return -1;
++    return this->heading_;
++}
++
+ bool PhoneAlerts::in_call() const
+ {
+     return !this->current.isEmpty();
+diff --git a/src/app/window.cpp b/src/app/window.cpp
+index b5e578a..8820603 100644
+--- a/src/app/window.cpp
++++ b/src/app/window.cpp
+@@ -1,3 +1,4 @@
++#include <QGraphicsDropShadowEffect>
+ #include <QHBoxLayout>
+ #include <QLabel>
+ #include <QLocale>
+@@ -13,9 +14,10 @@
+ #include "app/window.hpp"
+ #include "app/services/dash_remote.hpp"
+ 
+-// The app's floating rounded bar, standing on the left edge: #NavRail is the
+-// margin around it, #NavBar the bar. Each page is its icon, with its name
+-// under it while it's the one shown.
++// The app's floating bar: a rounded pill just tall enough for its pages,
++// centred on the left edge, with a soft shadow. #NavRail is the room around
++// it, #NavBar the pill. Each page is its icon, with its name under it while
++// it's the one shown.
+ Dash::NavRail::NavRail()
+     : group()
+     , timer()
+@@ -24,15 +26,21 @@ Dash::NavRail::NavRail()
+ {
+     this->widget->setObjectName("NavRail");
+     auto outer = new QVBoxLayout(this->widget);
+-    outer->setContentsMargins(8, 8, 0, 8);
++    outer->setContentsMargins(12, 12, 4, 12);
+     outer->setSpacing(0);
++    outer->addStretch();
+     auto bar = new QFrame();
+     bar->setObjectName("NavBar");
++    auto shadow = new QGraphicsDropShadowEffect(bar);
++    shadow->setBlurRadius(28);
++    shadow->setOffset(0, 6);
++    shadow->setColor(QColor(0, 0, 0, 90));
++    bar->setGraphicsEffect(shadow);
+     outer->addWidget(bar);
++    outer->addStretch();
+     this->layout = new QVBoxLayout(bar);
+     this->layout->setContentsMargins(0, 10, 0, 10);
+-    this->layout->setSpacing(2);
+-    this->layout->addStretch();
++    this->layout->setSpacing(4);
+ }
+ 
+ Dash::Body::Body()
+@@ -50,8 +58,8 @@ Dash::Body::Body()
+     msg_ref->setObjectName("MsgRef");
+     this->layout->addWidget(msg_ref);
+ 
++    // The control bar goes under the rail and the page, the whole width (Dash::Dash)
+     this->control_bar->setContentsMargins(0, 0, 0, 0);
+-    this->layout->addLayout(this->control_bar);
+ }
+ 
+ Dash::Dash(Arbiter &arbiter)
+@@ -60,12 +68,17 @@ Dash::Dash(Arbiter &arbiter)
+     , rail()
+     , body()
+ {
+-    auto layout = new QHBoxLayout(this);
++    // The rail and the page side by side, the control bar across the bottom
++    auto layout = new QVBoxLayout(this);
+     layout->setContentsMargins(0, 0, 0, 0);
+     layout->setSpacing(0);
+-
+-    layout->addWidget(this->rail.widget);
+-    layout->addLayout(this->body.layout);
++    auto row = new QHBoxLayout();
++    row->setContentsMargins(0, 0, 0, 0);
++    row->setSpacing(0);
++    row->addWidget(this->rail.widget);
++    row->addLayout(this->body.layout, 1);
++    layout->addLayout(row, 1);
++    layout->addLayout(this->body.control_bar);
+ 
+     connect(&this->rail.group, QOverload<int>::of(&QButtonGroup::buttonPressed), [this](int id){
+         this->arbiter.set_curr_page(id);
+@@ -99,7 +112,7 @@ void Dash::init()
+         QIcon icon(new StylizedIconEngine(this->arbiter, QString(":/icons/%1.svg").arg(page->icon_name()), true));
+         {
+             Session::Forge::BarScope bar(this->arbiter.forge());
+-            this->arbiter.forge().iconize(icon, button, 32);
++            this->arbiter.forge().iconize(icon, button, 40);
+         }
+ 
+         this->rail.group.addButton(button, this->arbiter.layout().page_id(page));
+@@ -111,7 +124,7 @@ void Dash::init()
+         column->addWidget(button);
+         auto name = new QLabel(page->name() == "Android Auto" ? "Auto" : page->name());
+         name->setAlignment(Qt::AlignHCenter);
+-        name->setFont(this->arbiter.forge().font(9));
++        name->setFont(this->arbiter.forge().font(10));
+         name->setVisible(false);
+         column->addWidget(name);
+         connect(button, &QPushButton::toggled, name, &QLabel::setVisible);
+@@ -121,7 +134,6 @@ void Dash::init()
+         page->init();
+         item->setVisible(page->enabled());
+     }
+-    this->rail.layout->addStretch();
+     this->set_page(this->arbiter.layout().curr_page);
+ 
+     this->body.control_bar->addWidget(this->control_bar());
+-- 
+2.43.0
+

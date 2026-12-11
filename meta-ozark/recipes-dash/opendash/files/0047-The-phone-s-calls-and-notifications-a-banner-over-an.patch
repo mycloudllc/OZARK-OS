@@ -1,0 +1,876 @@
+From c834acde58d605efdc9dcbde6c1ba2e4bc1928d2 Mon Sep 17 00:00:00 2001
+From: Ozark <ozark@localhost>
+Date: Thu, 10 Dec 2026 21:26:05 -0600
+Subject: [PATCH] The phone's calls and notifications: a banner over any page
+ and the Overview
+
+From the Ozark Remote app, through ozark-remoted: org.ozark.Dash1's Control
+takes phone.notify, phone.notify.remove and phone.call; PhoneAlerts keeps
+the 20 latest notifications and the call in progress.
+
+PhoneBanner, at the top over any page: an incoming call with the caller
+and Answer / Decline, then On call with a timer and End; a notification
+for six seconds (or until tapped). Answer, Decline and End go back to the
+phone as org.ozark.Dash1's PhoneAction signal.
+
+The Overview gets a Notifications card: the three latest, with the app and
+how long ago, and Clear.
+---
+ assets/icons/call.svg                 |   1 +
+ assets/icons/call_end.svg             |   1 +
+ assets/icons/notifications.svg        |   1 +
+ assets/resources.qrc                  |   3 +
+ include/app/pages/overview.hpp        |   5 +
+ include/app/services/dash_remote.hpp  |   5 +-
+ include/app/services/phone_alerts.hpp |  44 ++++
+ include/app/widgets/phone_banner.hpp  |  48 ++++
+ src/app/pages/overview.cpp            | 102 ++++++++-
+ src/app/services/dash_remote.cpp      |  41 ++++
+ src/app/services/phone_alerts.cpp     |  82 +++++++
+ src/app/widgets/phone_banner.cpp      | 303 ++++++++++++++++++++++++++
+ src/app/window.cpp                    |   3 +
+ 13 files changed, 637 insertions(+), 2 deletions(-)
+ create mode 100644 assets/icons/call.svg
+ create mode 100644 assets/icons/call_end.svg
+ create mode 100644 assets/icons/notifications.svg
+ create mode 100644 include/app/services/phone_alerts.hpp
+ create mode 100644 include/app/widgets/phone_banner.hpp
+ create mode 100644 src/app/services/phone_alerts.cpp
+ create mode 100644 src/app/widgets/phone_banner.cpp
+
+diff --git a/assets/icons/call.svg b/assets/icons/call.svg
+new file mode 100644
+index 0000000..18b1331
+--- /dev/null
++++ b/assets/icons/call.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 0 24 24" width="24"><path d="M0 0h24v24H0z" fill="none"/><path d="M20.01 15.38c-1.23 0-2.42-.2-3.53-.56-.35-.12-.74-.03-1.01.24l-1.57 1.97c-2.83-1.35-5.48-3.9-6.89-6.83l1.95-1.66c.27-.28.35-.67.24-1.02-.37-1.11-.56-2.3-.56-3.53 0-.54-.45-.99-.99-.99H4.19C3.65 3 3 3.24 3 3.99 3 13.28 10.73 21 20.01 21c.71 0 .99-.63.99-1.18v-3.45c0-.54-.45-.99-.99-.99z"/></svg>
+\ No newline at end of file
+diff --git a/assets/icons/call_end.svg b/assets/icons/call_end.svg
+new file mode 100644
+index 0000000..c4b812c
+--- /dev/null
++++ b/assets/icons/call_end.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 0 24 24" width="24"><path d="M0 0h24v24H0z" fill="none"/><path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28-.79-.74-1.69-1.36-2.67-1.85-.33-.16-.56-.5-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/></svg>
+\ No newline at end of file
+diff --git a/assets/icons/notifications.svg b/assets/icons/notifications.svg
+new file mode 100644
+index 0000000..6d5dfe6
+--- /dev/null
++++ b/assets/icons/notifications.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 0 24 24" width="24"><path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/></svg>
+\ No newline at end of file
+diff --git a/assets/resources.qrc b/assets/resources.qrc
+index 9d96e6c..fa294ff 100644
+--- a/assets/resources.qrc
++++ b/assets/resources.qrc
+@@ -6,6 +6,9 @@
+         <file>camera_overlay.svg</file>
+         <file>splash.png</file>
+         <file>icons/play.svg</file>
++        <file>icons/call.svg</file>
++        <file>icons/call_end.svg</file>
++        <file>icons/notifications.svg</file>
+         <file>icons/space_dashboard.svg</file>
+         <file>icons/lightbulb.svg</file>
+         <file>icons/lightbulb_outline.svg</file>
+diff --git a/include/app/pages/overview.hpp b/include/app/pages/overview.hpp
+index f8ecd5f..8194fb5 100644
+--- a/include/app/pages/overview.hpp
++++ b/include/app/pages/overview.hpp
+@@ -35,6 +35,8 @@ class OverviewPage : public QWidget, public Page {
+     QFrame *lights();
+     Tile tile(const QString &icon, const QString &label);
+     QWidget *alerts();
++    QFrame *notifications();
++    void update_notifications();
+     QPushButton *see_all();
+     QFrame *card(const char *kind = "card");
+     QLabel *caption(const QString &text, QWidget *parent);
+@@ -75,6 +77,9 @@ class OverviewPage : public QWidget, public Page {
+     QPushButton *media_play;
+     QPushButton *media_next;
+ 
++    QFrame *notes_card;
++    QVBoxLayout *notes_list;
++
+     QFrame *lights_card;
+     QMap<QString, QPushButton *> zone_buttons;
+     QMap<QString, QVariantMap> looks;
+diff --git a/include/app/services/dash_remote.hpp b/include/app/services/dash_remote.hpp
+index a5e6e0b..da62dc8 100644
+--- a/include/app/services/dash_remote.hpp
++++ b/include/app/services/dash_remote.hpp
+@@ -13,7 +13,8 @@ class QLabel;
+ // org.ozark.Dash1 on the system bus: what ozark-remoted (the phone app)
+ // controls in Dash. GetState() and StateChanged give volume, brightness,
+ // theme, page and media; Control(method, params) runs one of the remote
+-// protocol's dash.*, media.* and radio.* methods (remote/PROTOCOL.md).
++// protocol's dash.*, media.*, radio.* and phone.* methods (remote/PROTOCOL.md).
++// PhoneAction asks the phone to answer, decline or end its call.
+ // Also puts ozark-remoted's pairing code on the screen.
+ class DashRemote : public QObject, protected QDBusContext {
+     Q_OBJECT
+@@ -28,6 +29,8 @@ class DashRemote : public QObject, protected QDBusContext {
+ 
+    signals:
+     Q_SCRIPTABLE void StateChanged(const QVariantMap &state);
++    // {action: answer | decline | end}, for the phone (ozark-remoted's phone.action event)
++    Q_SCRIPTABLE void PhoneAction(const QVariantMap &action);
+ 
+    private slots:
+     void on_pairing_started(const QString &code, const QString &name, int seconds);
+diff --git a/include/app/services/phone_alerts.hpp b/include/app/services/phone_alerts.hpp
+new file mode 100644
+index 0000000..d342d5c
+--- /dev/null
++++ b/include/app/services/phone_alerts.hpp
+@@ -0,0 +1,44 @@
++#pragma once
++
++#include <QObject>
++#include <QVariantList>
++#include <QVariantMap>
++
++// The phone's notifications and calls, as the Ozark Remote app forwards them
++// (remote protocol phone.notify, phone.notify.remove and phone.call, through
++// ozark-remoted and org.ozark.Dash1). Keeps the latest notifications and the
++// call in progress; the banner and the Overview show them. Answer, decline and
++// hang up go back to the phone as a request (org.ozark.Dash1 PhoneAction).
++class PhoneAlerts : public QObject {
++    Q_OBJECT
++
++   public:
++    static PhoneAlerts &instance();
++
++    static constexpr int kKept = 20;
++
++    // {id, app, app_name, title, text, time_ms}; the same id replaces (a banner
++    // only if its words changed)
++    void notify(const QVariantMap &notification);
++    void remove(const QString &id);
++    void clear();
++    // {state: ringing | dialing | active | ended, name, number, since_ms}
++    void set_call(const QVariantMap &call);
++    // answer, decline or end: for the phone
++    void act(const QString &action);
++
++    QVariantList notifications() const { return this->list; }  // newest first
++    QVariantMap call() const { return this->current; }
++    bool in_call() const;
++
++   signals:
++    void notified(const QVariantMap &notification);  // a new one (not an update)
++    void notifications_changed();
++    void call_changed(const QVariantMap &call);
++    void action_requested(const QString &action);
++
++   private:
++    PhoneAlerts() = default;
++    QVariantList list;
++    QVariantMap current;
++};
+diff --git a/include/app/widgets/phone_banner.hpp b/include/app/widgets/phone_banner.hpp
+new file mode 100644
+index 0000000..d925b01
+--- /dev/null
++++ b/include/app/widgets/phone_banner.hpp
+@@ -0,0 +1,48 @@
++#pragma once
++
++#include <QDialog>
++#include <QVariantMap>
++
++class Arbiter;
++class QFrame;
++class QLabel;
++class QPushButton;
++class QTimer;
++
++// The phone's calls and notifications over whatever page is showing, at the
++// top of the screen (as the phone shows them): a call stays until it ends,
++// with Answer and Decline while it rings and End while it's on; a
++// notification shows for a few seconds, or until tapped. Built like the OSD:
++// a frameless dialog, which composites reliably over the main window on EGLFS.
++class PhoneBanner : public QDialog {
++    Q_OBJECT
++
++   public:
++    PhoneBanner(Arbiter &arbiter, QWidget *parent);
++
++   protected:
++    bool eventFilter(QObject *watched, QEvent *event) override;
++    void mouseReleaseEvent(QMouseEvent *event) override;
++
++   private:
++    void show_call(const QVariantMap &call);
++    void show_notification(const QVariantMap &notification);
++    void present();
++    void place();
++    void apply_theme();
++    void tick();
++    QPushButton *round_button(const QString &icon, const QColor &fill, const QColor &glyph);
++
++    Arbiter &arbiter;
++    QFrame *panel;
++    QLabel *avatar;
++    QLabel *title;
++    QLabel *subtitle;
++    QLabel *body;
++    QPushButton *decline;
++    QPushButton *answer;
++    QPushButton *end;
++    QTimer *hide_timer;
++    QTimer *clock;
++    QVariantMap call;
++};
+diff --git a/src/app/pages/overview.cpp b/src/app/pages/overview.cpp
+index 6b769b7..30591ca 100644
+--- a/src/app/pages/overview.cpp
++++ b/src/app/pages/overview.cpp
+@@ -5,6 +5,7 @@
+ #include "app/md3.hpp"
+ #include "app/session.hpp"
+ #include "app/services/media_remote.hpp"
++#include "app/services/phone_alerts.hpp"
+ #include "app/services/vehicle_client.hpp"
+ #include "app/pages/vehicle.hpp"
+ 
+@@ -191,6 +192,7 @@ void OverviewPage::init()
+     grid->addWidget(this->now_playing(), 0, 1);
+     grid->addWidget(this->lights(), 1, 1);
+     grid->addWidget(this->alerts(), 2, 0, 1, 2);
++    grid->addWidget(this->notifications(), 3, 0, 1, 2);
+ 
+     auto tiles = new QHBoxLayout();
+     tiles->setSpacing(gap);
+@@ -200,7 +202,7 @@ void OverviewPage::init()
+     tiles->addWidget(this->coolant.card);
+     tiles->addWidget(this->battery.card);
+     tiles->addWidget(this->tires.card);
+-    grid->addLayout(tiles, 3, 0, 1, 2);
++    grid->addLayout(tiles, 4, 0, 1, 2);
+     // The cards share the screen's height; the tiles keep theirs
+     grid->setRowStretch(0, 1);
+     grid->setRowStretch(1, 1);
+@@ -214,6 +216,7 @@ void OverviewPage::init()
+     connect(&vehicle, &VehicleClient::dtcs_read, this, &OverviewPage::update_vehicle);
+     connect(&vehicle, &VehicleClient::status_changed, this, &OverviewPage::update_vehicle);
+     connect(&MediaRemote::instance(), &MediaRemote::changed, this, &OverviewPage::update_media);
++    connect(&PhoneAlerts::instance(), &PhoneAlerts::notifications_changed, this, &OverviewPage::update_notifications);
+ 
+     auto bus = QDBusConnection::systemBus();
+     bus.connect(kLightService, QString(), kZoneInterface, "LookChanged", this, SLOT(on_look_changed(QDBusMessage)));
+@@ -222,6 +225,7 @@ void OverviewPage::init()
+ 
+     // Light/dark and the accent are painted by hand in places
+     connect(&this->arbiter, &Arbiter::mode_changed, this, [this] {
++        this->update_notifications();
+         this->update_lights();
+         this->update_media();
+         this->update_vehicle();
+@@ -237,12 +241,14 @@ void OverviewPage::init()
+                                 : hour < 17 ? "Good afternoon"
+                                             : "Good evening");
+         this->date->setText(QLocale(QLocale::English, QLocale::UnitedStates).toString(now.date(), "dddd, MMMM d"));
++        this->update_notifications();  // "5 min" ago
+     });
+     this->clock->start();
+     QMetaObject::invokeMethod(this->clock, "timeout");
+ 
+     this->update_vehicle();
+     this->update_media();
++    this->update_notifications();
+     this->load_lights();
+ }
+ 
+@@ -552,6 +558,100 @@ QWidget *OverviewPage::alerts()
+     return this->alert_row;
+ }
+ 
++// The phone's latest notifications (the Ozark Remote app forwards them)
++QFrame *OverviewPage::notifications()
++{
++    const double s = this->arbiter.layout().scale;
++    this->notes_card = new QFrame();
++    this->notes_card->setProperty("md", "card");
++    auto layout = new QVBoxLayout(this->notes_card);
++    layout->setContentsMargins(int(18 * s), int(8 * s), int(10 * s), int(12 * s));
++    layout->setSpacing(int(4 * s));
++
++    auto head = new QHBoxLayout();
++    auto title = new QLabel("Notifications", this->notes_card);
++    QFont f = this->arbiter.forge().font(14);
++    f.setWeight(QFont::DemiBold);
++    title->setFont(f);
++    head->addWidget(title, 1);
++    auto clear = this->see_all();
++    clear->setText("Clear");
++    connect(clear, &QPushButton::clicked, this, [] { PhoneAlerts::instance().clear(); });
++    head->addWidget(clear);
++    layout->addLayout(head);
++
++    this->notes_list = new QVBoxLayout();
++    this->notes_list->setSpacing(int(8 * s));
++    layout->addLayout(this->notes_list);
++    this->notes_card->hide();
++    return this->notes_card;
++}
++
++void OverviewPage::update_notifications()
++{
++    const double s = this->arbiter.layout().scale;
++    const Md3 m = this->arbiter.theme().scheme();
++    const QVariantList all = PhoneAlerts::instance().notifications();
++
++    while (auto item = this->notes_list->takeAt(0)) {
++        if (item->widget())
++            item->widget()->deleteLater();
++        delete item;
++    }
++    for (int i = 0; i < qMin(3, all.size()); i++) {
++        const QVariantMap n = all[i].toMap();
++        const QString app = n.value("app_name").toString();
++        const QString title = n.value("title").toString();
++        const QString text = n.value("text").toString().simplified();
++
++        auto row = new QWidget(this->notes_card);
++        auto line = new QHBoxLayout(row);
++        line->setContentsMargins(0, 0, 0, 0);
++        line->setSpacing(int(12 * s));
++
++        auto badge = new QLabel(row);
++        const int d = int(40 * s);
++        badge->setFixedSize(d, d);
++        badge->setAlignment(Qt::AlignCenter);
++        QString letter;
++        for (const QChar c : (app.isEmpty() ? title : app))
++            if (c.isLetter()) {
++                letter = QString(c).toUpper();
++                break;
++            }
++        badge->setText(letter);
++        QFont bf = this->arbiter.forge().font(14);
++        bf.setWeight(QFont::Bold);
++        badge->setFont(bf);
++        badge->setStyleSheet(QString("background-color: %1; color: %2; border-radius: %3px;")
++                                 .arg(m.primary_container.name(), m.on_primary_container.name())
++                                 .arg(int(12 * s)));
++        line->addWidget(badge);
++
++        auto words = new QVBoxLayout();
++        words->setSpacing(0);
++        auto top = new QLabel(row);
++        QFont tf = this->arbiter.forge().font(13);
++        tf.setWeight(QFont::DemiBold);
++        top->setFont(tf);
++        top->setText(top->fontMetrics().elidedText(title.isEmpty() ? app : title, Qt::ElideRight, int(700 * s)));
++        words->addWidget(top);
++        auto bottom = this->caption(QString(), row);
++        bottom->setText(bottom->fontMetrics().elidedText(text, Qt::ElideRight, int(700 * s)));
++        bottom->setVisible(!text.isEmpty());
++        words->addWidget(bottom);
++        line->addLayout(words, 1);
++
++        // How long ago, and from which app
++        const qint64 mins = (QDateTime::currentMSecsSinceEpoch() - n.value("time_ms").toLongLong()) / 60000;
++        const QString ago = mins < 1 ? "now" : mins < 60 ? QString("%1 min").arg(mins) : QString("%1 h").arg(mins / 60);
++        auto when = this->caption(app.isEmpty() ? ago : QString("%1 · %2").arg(app, ago), row);
++        line->addWidget(when, 0, Qt::AlignTop);
++        this->notes_list->addWidget(row);
++    }
++    this->notes_card->setVisible(!all.isEmpty());
++}
++
+ void OverviewPage::update_vehicle()
+ {
+     const auto &vehicle = VehicleClient::instance();
+diff --git a/src/app/services/dash_remote.cpp b/src/app/services/dash_remote.cpp
+index 8182ecd..8b13ca6 100644
+--- a/src/app/services/dash_remote.cpp
++++ b/src/app/services/dash_remote.cpp
+@@ -9,6 +9,7 @@
+ #include "DashLog.hpp"
+ #include "app/arbiter.hpp"
+ #include "app/services/media_remote.hpp"
++#include "app/services/phone_alerts.hpp"
+ #include "app/widgets/dialog.hpp"
+ 
+ namespace {
+@@ -35,6 +36,11 @@ DashRemote::DashRemote(Arbiter &arbiter, QObject *parent)
+     connect(&arbiter, &Arbiter::page_changed, this, changed);
+     connect(&MediaRemote::instance(), &MediaRemote::changed, this, changed);
+ 
++    // The banner's Answer, Decline and End: to the phone
++    connect(&PhoneAlerts::instance(), &PhoneAlerts::action_requested, this, [this](const QString &action) {
++        emit PhoneAction(QVariantMap{{"action", action}});
++    });
++
+     QDBusConnection bus = QDBusConnection::systemBus();
+     if (!bus.registerObject("/org/ozark/Dash1", this, QDBusConnection::ExportScriptableContents) ||
+         !bus.registerService("org.ozark.Dash1"))
+@@ -184,6 +190,41 @@ QVariantMap DashRemote::Control(const QString &method, const QVariantMap &params
+         return ok;
+     }
+ 
++    // ---- phone.*: notifications and calls from the phone app
++    if (method == "phone.notify") {
++        const QString id = params.value("id").toString();
++        const QString title = params.value("title").toString();
++        const QString text = params.value("text").toString();
++        if (id.isEmpty() || (title.isEmpty() && text.isEmpty()))
++            return this->fail("id, and title or text");
++        QVariantMap n;
++        for (const char *key : {"id", "app", "app_name", "title", "text"})
++            n[key] = params.value(key).toString().left(key == QString("text") ? 400 : 120);
++        if (params.contains("time_ms"))
++            n["time_ms"] = params.value("time_ms").toLongLong();
++        PhoneAlerts::instance().notify(n);
++        return ok;
++    }
++    if (method == "phone.notify.remove") {
++        if (params.value("all").toBool())
++            PhoneAlerts::instance().clear();
++        else
++            PhoneAlerts::instance().remove(params.value("id").toString());
++        return ok;
++    }
++    if (method == "phone.call") {
++        static const QStringList states = {"ringing", "dialing", "active", "ended"};
++        const QString state = params.value("state").toString();
++        if (!states.contains(state))
++            return this->fail("state: ringing, dialing, active or ended");
++        PhoneAlerts::instance().set_call({
++            {"state", state},
++            {"name", params.value("name").toString().left(80)},
++            {"number", params.value("number").toString().left(40)},
++        });
++        return ok;
++    }
++
+     return this->fail(QString("Dash has no method %1").arg(method));
+ }
+ 
+diff --git a/src/app/services/phone_alerts.cpp b/src/app/services/phone_alerts.cpp
+new file mode 100644
+index 0000000..ed95d50
+--- /dev/null
++++ b/src/app/services/phone_alerts.cpp
+@@ -0,0 +1,82 @@
++#include "app/services/phone_alerts.hpp"
++
++#include <QDateTime>
++
++PhoneAlerts &PhoneAlerts::instance()
++{
++    static PhoneAlerts alerts;
++    return alerts;
++}
++
++void PhoneAlerts::notify(const QVariantMap &notification)
++{
++    QVariantMap n = notification;
++    if (!n.contains("time_ms"))
++        n["time_ms"] = QDateTime::currentMSecsSinceEpoch();
++    const QString id = n.value("id").toString();
++
++    // The same one again, unchanged, moves up without a banner; a chat's new
++    // message keeps its id but changes the text, and is news
++    bool repeat = false;
++    for (int i = 0; i < this->list.size(); i++) {
++        const QVariantMap old = this->list[i].toMap();
++        if (!id.isEmpty() && old.value("id").toString() == id) {
++            repeat = old.value("title") == n.value("title") && old.value("text") == n.value("text");
++            this->list.removeAt(i);
++            break;
++        }
++    }
++    this->list.prepend(n);
++    while (this->list.size() > kKept)
++        this->list.removeLast();
++
++    emit notifications_changed();
++    if (!repeat)
++        emit notified(n);
++}
++
++void PhoneAlerts::remove(const QString &id)
++{
++    for (int i = 0; i < this->list.size(); i++) {
++        if (this->list[i].toMap().value("id").toString() == id) {
++            this->list.removeAt(i);
++            emit notifications_changed();
++            return;
++        }
++    }
++}
++
++void PhoneAlerts::clear()
++{
++    if (this->list.isEmpty())
++        return;
++    this->list.clear();
++    emit notifications_changed();
++}
++
++void PhoneAlerts::set_call(const QVariantMap &call)
++{
++    QVariantMap c = call;
++    const QString state = c.value("state").toString();
++    // When it started, for the call timer: kept from the first "active"
++    if (state == "active")
++        c["since_ms"] = this->current.value("state") == "active" ? this->current.value("since_ms")
++                                                                  : QVariant(QDateTime::currentMSecsSinceEpoch());
++    // The same caller through the call's states
++    if (c.value("name").toString().isEmpty())
++        c["name"] = this->current.value("name");
++    if (c.value("number").toString().isEmpty())
++        c["number"] = this->current.value("number");
++    this->current = state == "ended" ? QVariantMap() : c;
++    emit call_changed(c);
++}
++
++void PhoneAlerts::act(const QString &action)
++{
++    emit action_requested(action);
++}
++
++bool PhoneAlerts::in_call() const
++{
++    return !this->current.isEmpty();
++}
+diff --git a/src/app/widgets/phone_banner.cpp b/src/app/widgets/phone_banner.cpp
+new file mode 100644
+index 0000000..f81db3f
+--- /dev/null
++++ b/src/app/widgets/phone_banner.cpp
+@@ -0,0 +1,303 @@
++#include <QDateTime>
++#include <QFrame>
++#include <QHBoxLayout>
++#include <QLabel>
++#include <QMouseEvent>
++#include <QPainter>
++#include <QPushButton>
++#include <QSvgRenderer>
++#include <QTimer>
++#include <QVBoxLayout>
++
++#include "app/arbiter.hpp"
++#include "app/md3.hpp"
++#include "app/services/phone_alerts.hpp"
++
++#include "app/widgets/phone_banner.hpp"
++
++namespace {
++constexpr int kNotificationMs = 6000;
++const QColor kDanger("#f04848");
++
++QPixmap tinted(const QString &name, const QColor &color, int px)
++{
++    QPixmap pixmap(px, px);
++    pixmap.fill(Qt::transparent);
++    QPainter p(&pixmap);
++    QSvgRenderer(QString(":/icons/%1.svg").arg(name)).render(&p);
++    p.setCompositionMode(QPainter::CompositionMode_SourceIn);
++    p.fillRect(pixmap.rect(), color);
++    return pixmap;
++}
++
++// "Mom" -> "M", "+1 555..." -> phone icon (empty)
++QString initial(const QString &name)
++{
++    for (const QChar c : name)
++        if (c.isLetter())
++            return QString(c).toUpper();
++    return QString();
++}
++}  // namespace
++
++PhoneBanner::PhoneBanner(Arbiter &arbiter, QWidget *parent)
++    : QDialog(parent, Qt::FramelessWindowHint)
++    , arbiter(arbiter)
++    , hide_timer(new QTimer(this))
++    , clock(new QTimer(this))
++{
++    this->setAttribute(Qt::WA_TranslucentBackground, true);
++    const double s = this->arbiter.layout().scale;
++
++    auto outer = new QHBoxLayout(this);
++    outer->setContentsMargins(0, 0, 0, 0);
++    this->panel = new QFrame(this);
++    this->panel->setObjectName("PhonePanel");
++    outer->addWidget(this->panel);
++
++    auto layout = new QHBoxLayout(this->panel);
++    layout->setContentsMargins(int(16 * s), int(14 * s), int(16 * s), int(14 * s));
++    layout->setSpacing(int(14 * s));
++
++    this->avatar = new QLabel(this->panel);
++    this->avatar->setFixedSize(int(52 * s), int(52 * s));
++    this->avatar->setAlignment(Qt::AlignCenter);
++    layout->addWidget(this->avatar);
++
++    auto text = new QVBoxLayout();
++    text->setSpacing(int(2 * s));
++    this->subtitle = new QLabel(this->panel);
++    this->subtitle->setFont(this->arbiter.forge().font(11));
++    text->addWidget(this->subtitle);
++    this->title = new QLabel(this->panel);
++    QFont tf = this->arbiter.forge().font(16);
++    tf.setWeight(QFont::Bold);
++    this->title->setFont(tf);
++    text->addWidget(this->title);
++    this->body = new QLabel(this->panel);
++    this->body->setFont(this->arbiter.forge().font(12));
++    this->body->setWordWrap(true);
++    text->addWidget(this->body);
++    layout->addLayout(text, 1);
++
++    const Md3 m = this->arbiter.theme().scheme();
++    this->decline = this->round_button("call_end", kDanger, Qt::white);
++    this->answer = this->round_button("call", m.primary, m.on_primary);
++    this->end = this->round_button("call_end", kDanger, Qt::white);
++    layout->addWidget(this->decline);
++    layout->addWidget(this->answer);
++    layout->addWidget(this->end);
++    connect(this->decline, &QPushButton::clicked, this, [] { PhoneAlerts::instance().act("decline"); });
++    connect(this->answer, &QPushButton::clicked, this, [] { PhoneAlerts::instance().act("answer"); });
++    connect(this->end, &QPushButton::clicked, this, [] { PhoneAlerts::instance().act("end"); });
++
++    this->apply_theme();
++    connect(&this->arbiter, &Arbiter::mode_changed, this, [this] { this->apply_theme(); });
++    connect(&this->arbiter, &Arbiter::color_changed, this, [this] { this->apply_theme(); });
++
++    this->hide_timer->setSingleShot(true);
++    this->hide_timer->setInterval(kNotificationMs);
++    connect(this->hide_timer, &QTimer::timeout, this, [this] {
++        // A call came back into view behind a notification
++        if (!this->call.isEmpty()) {
++            this->show_call(this->call);
++            return;
++        }
++        this->hide();
++        this->arbiter.window()->activateWindow();
++    });
++    this->clock->setInterval(1000);
++    connect(this->clock, &QTimer::timeout, this, &PhoneBanner::tick);
++
++    auto &alerts = PhoneAlerts::instance();
++    connect(&alerts, &PhoneAlerts::call_changed, this, [this](const QVariantMap &call) {
++        if (call.value("state") == "ended") {
++            this->call.clear();
++            this->clock->stop();
++            this->hide();
++            this->arbiter.window()->activateWindow();
++            return;
++        }
++        this->call = PhoneAlerts::instance().call();
++        this->show_call(this->call);
++    });
++    connect(&alerts, &PhoneAlerts::notified, this, [this](const QVariantMap &n) {
++        // A ringing call keeps the screen; during a call, the call waits a few seconds
++        if (this->call.value("state") == "ringing")
++            return;
++        this->show_notification(n);
++    });
++
++    this->hide();
++    parent->installEventFilter(this);
++}
++
++QPushButton *PhoneBanner::round_button(const QString &icon, const QColor &fill, const QColor &glyph)
++{
++    const double s = this->arbiter.layout().scale;
++    auto button = new QPushButton(this->panel);
++    const int d = int(60 * s);
++    button->setFixedSize(d, d);
++    button->setFocusPolicy(Qt::NoFocus);
++    button->setIcon(QIcon(tinted(icon, glyph, int(28 * s))));
++    button->setIconSize(QSize(int(28 * s), int(28 * s)));
++    button->setStyleSheet(QString("QPushButton { background-color: %1; border-radius: %2px; padding: 0px; }"
++                                  "QPushButton:pressed { background-color: %3; }")
++                              .arg(fill.name()).arg(d / 2).arg(fill.darker(120).name()));
++    button->setProperty("icon_name", icon);
++    return button;
++}
++
++void PhoneBanner::apply_theme()
++{
++    const Md3 m = this->arbiter.theme().scheme();
++    const double s = this->arbiter.layout().scale;
++    this->panel->setStyleSheet(QString("QFrame#PhonePanel { background-color: %1; border: 1px solid %2; border-radius: %3px; }"
++                                       "QLabel { color: %4; background: transparent; }")
++                                   .arg(m.surface_container_high.name(), m.outline.name())
++                                   .arg(int(22 * s))
++                                   .arg(m.on_surface.name()));
++    this->subtitle->setStyleSheet(QString("color: %1;").arg(m.on_surface_variant.name()));
++    // The answer button follows the accent
++    const int d = this->answer->width();
++    this->answer->setIcon(QIcon(tinted("call", m.on_primary, int(28 * s))));
++    this->answer->setStyleSheet(QString("QPushButton { background-color: %1; border-radius: %2px; padding: 0px; }"
++                                        "QPushButton:pressed { background-color: %3; }")
++                                    .arg(m.primary.name()).arg(d / 2).arg(m.primary.darker(120).name()));
++}
++
++void PhoneBanner::show_call(const QVariantMap &call)
++{
++    const Md3 m = this->arbiter.theme().scheme();
++    const double s = this->arbiter.layout().scale;
++    const QString state = call.value("state").toString();
++    const QString name = call.value("name").toString();
++    const QString number = call.value("number").toString();
++
++    // A call out arrives without a number (Android doesn't say who)
++    this->title->setText(!name.isEmpty()     ? name
++                         : !number.isEmpty() ? number
++                         : state == "ringing" ? QString("Unknown caller")
++                                              : QString("Phone call"));
++    this->body->hide();
++    const int d = this->avatar->width();
++    const QString letter = initial(name);
++    this->avatar->setStyleSheet(QString("background-color: %1; color: %2; border-radius: %3px; font-weight: 700;")
++                                    .arg(m.primary_container.name(), m.on_primary_container.name())
++                                    .arg(d / 2));
++    if (letter.isEmpty()) {
++        this->avatar->setText(QString());
++        this->avatar->setPixmap(tinted("call", m.on_primary_container, int(26 * s)));
++    } else {
++        this->avatar->setPixmap(QPixmap());
++        QFont f = this->arbiter.forge().font(18);
++        f.setWeight(QFont::Bold);
++        this->avatar->setFont(f);
++        this->avatar->setText(letter);
++    }
++
++    const bool ringing = state == "ringing";
++    this->decline->setVisible(ringing);
++    this->answer->setVisible(ringing);
++    this->end->setVisible(!ringing);
++    if (ringing) {
++        this->subtitle->setText(!name.isEmpty() && !number.isEmpty() ? QString("Incoming call · %1").arg(number)
++                                                                      : QString("Incoming call"));
++        this->clock->stop();
++    } else if (state == "dialing") {
++        this->subtitle->setText("Calling…");
++        this->clock->stop();
++    } else {
++        this->tick();
++        this->clock->start();
++    }
++    this->hide_timer->stop();
++    this->present();
++}
++
++// On a call: how long
++void PhoneBanner::tick()
++{
++    const qint64 since = this->call.value("since_ms").toLongLong();
++    const qint64 secs = since > 0 ? (QDateTime::currentMSecsSinceEpoch() - since) / 1000 : 0;
++    this->subtitle->setText(QString("On call · %1:%2").arg(secs / 60).arg(secs % 60, 2, 10, QChar('0')));
++}
++
++void PhoneBanner::show_notification(const QVariantMap &n)
++{
++    const Md3 m = this->arbiter.theme().scheme();
++    const double s = this->arbiter.layout().scale;
++    const QString app = n.value("app_name").toString();
++    const QString title = n.value("title").toString();
++    const QString text = n.value("text").toString();
++
++    this->subtitle->setText(app.isEmpty() ? QString("Notification") : app);
++    this->title->setText(title.isEmpty() ? app : title);
++    this->body->setText(this->body->fontMetrics().elidedText(text.simplified(), Qt::ElideRight, int(560 * s) * 2));
++    this->body->setVisible(!text.isEmpty());
++
++    const int d = this->avatar->width();
++    this->avatar->setStyleSheet(QString("background-color: %1; color: %2; border-radius: %3px; font-weight: 700;")
++                                    .arg(m.primary_container.name(), m.on_primary_container.name())
++                                    .arg(int(16 * s)));
++    const QString letter = initial(app.isEmpty() ? title : app);
++    if (letter.isEmpty()) {
++        this->avatar->setText(QString());
++        this->avatar->setPixmap(tinted("notifications", m.on_primary_container, int(26 * s)));
++    } else {
++        this->avatar->setPixmap(QPixmap());
++        QFont f = this->arbiter.forge().font(18);
++        f.setWeight(QFont::Bold);
++        this->avatar->setFont(f);
++        this->avatar->setText(letter);
++    }
++    Q_UNUSED(d);
++
++    this->decline->hide();
++    this->answer->hide();
++    this->end->hide();
++    this->clock->stop();
++    this->present();
++    this->hide_timer->start();
++}
++
++void PhoneBanner::present()
++{
++    const double s = this->arbiter.layout().scale;
++    const int width = qMin(int(720 * s), this->parentWidget()->width() - int(48 * s));
++    this->setFixedWidth(width);
++    this->adjustSize();
++    this->place();
++    this->show();
++    this->raise();
++}
++
++// Centred at the top of the main window
++void PhoneBanner::place()
++{
++    const QRect area = this->parentWidget()->rect();
++    this->move(this->parentWidget()->mapToGlobal(
++        QPoint(area.center().x() - this->width() / 2, int(12 * this->arbiter.layout().scale))));
++}
++
++bool PhoneBanner::eventFilter(QObject *watched, QEvent *event)
++{
++    if (watched == this->parentWidget() && event->type() == QEvent::Resize && this->isVisible())
++        this->place();
++    return QDialog::eventFilter(watched, event);
++}
++
++// A tap puts a notification away (a call stays until it ends)
++void PhoneBanner::mouseReleaseEvent(QMouseEvent *event)
++{
++    QDialog::mouseReleaseEvent(event);
++    if (this->decline->isVisible() || this->end->isVisible())
++        return;
++    this->hide_timer->stop();
++    if (!this->call.isEmpty()) {
++        this->show_call(this->call);
++        return;
++    }
++    this->hide();
++    this->arbiter.window()->activateWindow();
++}
+diff --git a/src/app/window.cpp b/src/app/window.cpp
+index 730ec98..b5e578a 100644
+--- a/src/app/window.cpp
++++ b/src/app/window.cpp
+@@ -8,6 +8,7 @@
+ #include "app/widgets/dialog.hpp"
+ 
+ #include "app/widgets/osd.hpp"
++#include "app/widgets/phone_banner.hpp"
+ #include "app/widgets/touch_input.hpp"
+ #include "app/window.hpp"
+ #include "app/services/dash_remote.hpp"
+@@ -207,6 +208,8 @@ MainWindow::MainWindow(QRect geometry)
+     this->arbiter.system().brightness.set();
+ 
+     new Osd(this->arbiter, this);
++    // The phone's calls and notifications, over any page
++    new PhoneBanner(this->arbiter, this);
+ 
+     // On-screen keyboard and dialog sizing for plain Qt widgets (plugins)
+     qApp->installEventFilter(new TouchInput(this->arbiter, this));
+-- 
+2.43.0
+

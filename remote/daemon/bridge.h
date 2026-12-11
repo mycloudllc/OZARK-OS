@@ -9,7 +9,8 @@
 class QDBusServiceWatcher;
 
 // The radio's other services, as the remote protocol's methods and events:
-//   Dash (org.ozark.Dash1)            media, radio, volume, brightness, theme
+//   Dash (org.ozark.Dash1)            media, radio, volume, brightness, theme, the phone's
+//                                     notifications and calls
 //   ozark-lightd (org.ozark.Lighting1) the light strips
 //   ozark-vehicled (org.ozark.Vehicle1) OBD-II values, trouble codes, tires
 //   ozark-net, ozark-update, systemctl  network, updates, reboot
@@ -37,6 +38,7 @@ class Bridge : public QObject {
 
    private slots:
     void on_dash_state(const QDBusMessage &message);
+    void on_phone_action(const QDBusMessage &message);
     void on_light_status(const QDBusMessage &message);
     void on_light_look(const QDBusMessage &message);
     void on_vehicle_status(const QDBusMessage &message);

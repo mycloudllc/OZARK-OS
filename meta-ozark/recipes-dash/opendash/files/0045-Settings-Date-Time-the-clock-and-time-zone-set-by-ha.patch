@@ -1,0 +1,444 @@
+From 77395360b325c068fc598c4743a3142a4f022c6c Mon Sep 17 00:00:00 2001
+From: Ozark <ozark@localhost>
+Date: Wed, 9 Dec 2026 00:22:54 -0600
+Subject: [PATCH] Settings > Date & Time: the clock and time zone, set by hand
+
+Shows the radio's date, time and time zone. The zone is picked from the US
+zones (and UTC); a zone the phone app set elsewhere shows too. "Set date &
+time" opens steppers for month, day, year, hour, minute and AM/PM, and sets
+the system clock. It's off while internet time keeps the clock right.
+The zone is the link /etc/ozark/localtime, as ozark-remoted sets it.
+---
+ include/app/pages/date_time_settings.hpp |  57 ++++
+ src/app/pages/date_time_settings.cpp     | 334 +++++++++++++++++++++++
+ src/app/pages/settings.cpp               |   2 +
+ 3 files changed, 393 insertions(+)
+ create mode 100644 include/app/pages/date_time_settings.hpp
+ create mode 100644 src/app/pages/date_time_settings.cpp
+
+diff --git a/include/app/pages/date_time_settings.hpp b/include/app/pages/date_time_settings.hpp
+new file mode 100644
+index 0000000..aa0c01e
+--- /dev/null
++++ b/include/app/pages/date_time_settings.hpp
+@@ -0,0 +1,57 @@
++#pragma once
++
++#include <functional>
++
++#include <QDateTime>
++#include <QtWidgets>
++
++class Arbiter;
++class Dialog;
++class Selector;
++
++// Settings > Date & Time: the radio's clock and time zone. The radio has no
++// clock that keeps running while it's off: internet time sets it when
++// there's a connection, and the Ozark Remote app sets the time and zone each
++// time it connects (ozark-remoted, system.time.set); this page shows what it
++// is and sets it by hand. The zone is the link /etc/ozark/localtime (kept on
++// the data partition; /etc/localtime points at it).
++class DateTimeSettingsTab : public QWidget {
++    Q_OBJECT
++
++   public:
++    DateTimeSettingsTab(Arbiter &arbiter, QWidget *parent = nullptr);
++
++   protected:
++    void showEvent(QShowEvent *event) override;
++    void hideEvent(QHideEvent *event) override;
++
++   private:
++    QWidget *settings_widget();
++    QWidget *row(const QString &label, QWidget *control, bool stretch = false);
++    // One part of the date or time with − and + (held down, they repeat)
++    QWidget *stepper(QLabel *&value, std::function<void(int)> step);
++
++    void refresh();
++    void open_set_dialog();
++    void show_draft();
++    void step_draft(int field, int by);
++    bool set_clock(const QDateTime &when, QString *error);
++    bool set_zone(const QString &zone, QString *error);
++    QString current_zone() const;
++    static bool network_time();
++
++    Arbiter &arbiter;
++    QTimer *timer;
++    QLabel *date_label;
++    QLabel *time_label;
++    QLabel *source_label;
++    Selector *zone_selector;
++    QStringList zone_labels;  // as the selector offers them
++    QPushButton *set_button;
++    QLabel *result;
++    bool loading = false;
++
++    Dialog *dialog = nullptr;
++    QDateTime draft;  // what the dialog would set, local time
++    QLabel *draft_parts[6] = {};  // month, day, year, hour, minute, AM/PM
++};
+diff --git a/src/app/pages/date_time_settings.cpp b/src/app/pages/date_time_settings.cpp
+new file mode 100644
+index 0000000..4f4d9a0
+--- /dev/null
++++ b/src/app/pages/date_time_settings.cpp
+@@ -0,0 +1,334 @@
++#include "app/arbiter.hpp"
++#include "app/session.hpp"
++#include "app/widgets/dialog.hpp"
++#include "app/widgets/selector.hpp"
++
++#include "app/pages/date_time_settings.hpp"
++
++#include <algorithm>
++#include <cerrno>
++#include <cstdio>
++#include <cstring>
++#include <ctime>
++
++namespace {
++const QString kZoneinfo = "/usr/share/zoneinfo";
++const QString kLocaltime = "/etc/ozark/localtime";
++// systemd-timesyncd's flag: internet time is keeping the clock right
++const char *kSynchronized = "/run/systemd/timesync/synchronized";
++
++// The zones offered, as shown and as named in the zone database. Another
++// zone (set by the app from a phone elsewhere) is shown as well.
++const QList<QPair<QString, QString>> kZones = {
++    {"Eastern", "America/New_York"},   {"Central", "America/Chicago"},
++    {"Mountain", "America/Denver"},    {"Arizona", "America/Phoenix"},
++    {"Pacific", "America/Los_Angeles"}, {"Alaska", "America/Anchorage"},
++    {"Hawaii", "Pacific/Honolulu"},    {"Atlantic", "America/Halifax"},
++    {"UTC", "UTC"},
++};
++
++QString zone_label(const QString &zone)
++{
++    for (const auto &z : kZones)
++        if (z.second == zone)
++            return z.first;
++    return zone;
++}
++
++QString zone_name(const QString &label)
++{
++    for (const auto &z : kZones)
++        if (z.first == label)
++            return z.second;
++    return label;
++}
++
++enum Field { Month, Day, Year, Hour, Minute, AmPm };
++}  // namespace
++
++DateTimeSettingsTab::DateTimeSettingsTab(Arbiter &arbiter, QWidget *parent)
++    : QWidget(parent)
++    , arbiter(arbiter)
++    , timer(new QTimer(this))
++{
++    auto layout = new QVBoxLayout(this);
++    layout->setContentsMargins(6, 0, 6, 0);
++
++    auto scroll = new QScrollArea(this);
++    Session::Forge::to_touch_scroller(scroll);
++    scroll->setWidgetResizable(true);
++    scroll->setWidget(this->settings_widget());
++    layout->addWidget(scroll);
++
++    this->timer->setInterval(1000);
++    connect(this->timer, &QTimer::timeout, this, &DateTimeSettingsTab::refresh);
++}
++
++void DateTimeSettingsTab::showEvent(QShowEvent *event)
++{
++    QWidget::showEvent(event);
++    this->refresh();
++    this->timer->start();
++}
++
++void DateTimeSettingsTab::hideEvent(QHideEvent *event)
++{
++    QWidget::hideEvent(event);
++    this->timer->stop();
++}
++
++QWidget *DateTimeSettingsTab::row(const QString &label, QWidget *control, bool stretch)
++{
++    auto widget = new QWidget(this);
++    auto layout = new QHBoxLayout(widget);
++    layout->addWidget(new QLabel(label, widget), 1);
++    if (stretch)
++        layout->addWidget(control, 1);
++    else
++        layout->addWidget(control, 1, Qt::AlignHCenter);
++    return widget;
++}
++
++QWidget *DateTimeSettingsTab::settings_widget()
++{
++    const QFont font14 = this->arbiter.forge().font(14);
++    const QFont font11 = this->arbiter.forge().font(11);
++
++    auto widget = new QWidget(this);
++    auto layout = new QVBoxLayout(widget);
++
++    this->date_label = new QLabel(widget);
++    this->date_label->setFont(font14);
++    layout->addWidget(this->row("Date", this->date_label));
++    this->time_label = new QLabel(widget);
++    this->time_label->setFont(font14);
++    layout->addWidget(this->row("Time", this->time_label));
++
++    for (const auto &z : kZones)
++        this->zone_labels << z.first;
++    const QString zone = this->current_zone();
++    if (!this->zone_labels.contains(zone_label(zone)))
++        this->zone_labels << zone;
++    this->zone_selector = new Selector(this->zone_labels, zone_label(zone), font14, this->arbiter, widget);
++    connect(this->zone_selector, &Selector::item_changed, this, [this](const QString &label) {
++        if (this->loading)
++            return;
++        QString error;
++        if (this->set_zone(zone_name(label), &error)) {
++            this->result->setText(QString("Time zone set to %1").arg(label));
++        } else {
++            this->result->setText(error);
++        }
++        this->result->show();
++        this->refresh();
++    });
++    layout->addWidget(this->row("Time Zone", this->zone_selector));
++    layout->addWidget(Session::Forge::br());
++
++    this->set_button = new QPushButton("set date & time", widget);
++    this->set_button->setFont(font14);
++    connect(this->set_button, &QPushButton::clicked, this, &DateTimeSettingsTab::open_set_dialog);
++    layout->addWidget(this->row("Set Manually", this->set_button));
++
++    this->source_label = new QLabel(widget);
++    this->source_label->setWordWrap(true);
++    this->source_label->setFont(font11);
++    layout->addWidget(this->source_label);
++
++    this->result = new QLabel(widget);
++    this->result->setWordWrap(true);
++    this->result->setFont(font11);
++    this->result->hide();
++    layout->addWidget(this->result);
++
++    layout->addStretch();
++    return widget;
++}
++
++void DateTimeSettingsTab::refresh()
++{
++    const QDateTime now = QDateTime::currentDateTime();
++    this->date_label->setText(QLocale(QLocale::English, QLocale::UnitedStates).toString(now.date(), "dddd, MMMM d, yyyy"));
++    this->time_label->setText(now.toString("h:mm:ss AP"));
++
++    // The zone may have been changed by the app meanwhile
++    const QString label = zone_label(this->current_zone());
++    if (this->zone_selector->get_current() != label) {
++        this->loading = true;
++        if (!this->zone_labels.contains(label)) {
++            this->zone_labels << label;
++            this->zone_selector->set_options(this->zone_labels);
++        }
++        this->zone_selector->set_current(label);
++        this->loading = false;
++    }
++
++    const bool network = network_time();
++    this->set_button->setEnabled(!network);
++    this->source_label->setText(
++        network ? "Internet time is keeping the clock right."
++                : "No internet time: the Ozark Remote app sets the date, time and time zone from the phone each time it "
++                  "connects, or set them here. The radio keeps time only while it's on.");
++}
++
++QString DateTimeSettingsTab::current_zone() const
++{
++    const QString target = QFile::symLinkTarget(kLocaltime);
++    const QString prefix = kZoneinfo + "/";
++    return target.startsWith(prefix) ? target.mid(prefix.size()) : QString("UTC");
++}
++
++bool DateTimeSettingsTab::network_time()
++{
++    return QFile::exists(kSynchronized);
++}
++
++// Points /etc/ozark/localtime at the zone, replacing the link in one step
++bool DateTimeSettingsTab::set_zone(const QString &zone, QString *error)
++{
++    const QFileInfo file(kZoneinfo + "/" + zone);
++    if (zone.contains("..") || !file.isFile()) {
++        *error = QString("Unknown time zone %1").arg(zone);
++        return false;
++    }
++    const QString temp = kLocaltime + ".new";
++    QFile::remove(temp);
++    if (!QFile::link(file.filePath(), temp) ||
++        std::rename(QFile::encodeName(temp).constData(), QFile::encodeName(kLocaltime).constData()) != 0) {
++        QFile::remove(temp);
++        *error = QString("Couldn't set the time zone to %1").arg(zone_label(zone));
++        return false;
++    }
++    return true;
++}
++
++bool DateTimeSettingsTab::set_clock(const QDateTime &when, QString *error)
++{
++    const qint64 ms = when.toMSecsSinceEpoch();
++    timespec ts {};
++    ts.tv_sec = time_t(ms / 1000);
++    ts.tv_nsec = long(ms % 1000) * 1000000;
++    if (clock_settime(CLOCK_REALTIME, &ts) != 0) {
++        *error = QString("Couldn't set the clock: %1").arg(QString::fromLocal8Bit(strerror(errno)));
++        return false;
++    }
++    return true;
++}
++
++// ---- the dialog
++
++QWidget *DateTimeSettingsTab::stepper(QLabel *&value, std::function<void(int)> step)
++{
++    const QFont font14 = this->arbiter.forge().font(14);
++    auto widget = new QWidget();
++    auto layout = new QVBoxLayout(widget);
++    layout->setContentsMargins(0, 0, 0, 0);
++    layout->setSpacing(0);
++
++    auto make = [&](const QString &text, int by) {
++        auto button = new QPushButton(text, widget);
++        button->setFlat(true);
++        button->setFont(font14);
++        button->setAutoRepeat(true);
++        button->setAutoRepeatDelay(400);
++        button->setAutoRepeatInterval(90);
++        connect(button, &QPushButton::clicked, widget, [step, by] { step(by); });
++        return button;
++    };
++    layout->addWidget(make("+", 1));
++    value = new QLabel(widget);
++    value->setFont(font14);
++    value->setAlignment(Qt::AlignCenter);
++    layout->addWidget(value);
++    layout->addWidget(make("−", -1));
++    return widget;
++}
++
++void DateTimeSettingsTab::open_set_dialog()
++{
++    // Whole minutes: the seconds start from 0 when it's set
++    const QDateTime now = QDateTime::currentDateTime();
++    this->draft = QDateTime(now.date(), QTime(now.time().hour(), now.time().minute()));
++
++    if (!this->dialog) {
++        this->dialog = new Dialog(this->arbiter, true, this->arbiter.window());
++        this->dialog->set_title("Set Date & Time");
++
++        auto body = new QWidget();
++        auto layout = new QHBoxLayout(body);
++        const char *separators[] = {"/", "/", "", ":", "", ""};
++        for (int f = Month; f <= AmPm; f++) {
++            layout->addWidget(this->stepper(this->draft_parts[f], [this, f](int by) { this->step_draft(f, by); }));
++            if (*separators[f])
++                layout->addWidget(new QLabel(separators[f]));
++            else if (f == Year)
++                layout->addSpacing(int(24 * this->arbiter.layout().scale));
++        }
++        this->dialog->set_body(body);
++
++        auto set = new QPushButton("set");
++        set->setFont(this->arbiter.forge().font(14));
++        connect(set, &QPushButton::clicked, this, [this] {
++            QString error;
++            if (this->set_clock(this->draft, &error))
++                this->result->setText(QString("Date and time set to %1")
++                                          .arg(this->draft.toString("M/d/yyyy h:mm AP")));
++            else
++                this->result->setText(error);
++            this->result->show();
++            this->dialog->close();
++            this->refresh();
++        });
++        this->dialog->set_button(set);
++    }
++    this->show_draft();
++    this->dialog->open();
++}
++
++void DateTimeSettingsTab::step_draft(int field, int by)
++{
++    QDate d = this->draft.date();
++    QTime t = this->draft.time();
++    switch (field) {
++        case Month: {
++            // Keep the day, or the month's last day if it has fewer
++            const QDate first(d.year(), d.month(), 1);
++            const QDate moved = first.addMonths(by);
++            d = QDate(moved.year(), moved.month(), std::min(d.day(), moved.daysInMonth()));
++            break;
++        }
++        case Day: {
++            const int days = d.daysInMonth();
++            d = QDate(d.year(), d.month(), ((d.day() - 1 + by) % days + days) % days + 1);
++            break;
++        }
++        case Year:
++            d = QDate(std::clamp(d.year() + by, 2025, 2099), d.month(), 1);
++            d = d.addDays(std::min(this->draft.date().day(), d.daysInMonth()) - 1);
++            break;
++        case Hour:
++            t = QTime((t.hour() + by + 24) % 24, t.minute());
++            break;
++        case Minute:
++            t = QTime(t.hour(), (t.minute() + by + 60) % 60);
++            break;
++        case AmPm:
++            t = QTime((t.hour() + 12) % 24, t.minute());
++            break;
++    }
++    this->draft = QDateTime(d, t);
++    this->show_draft();
++}
++
++void DateTimeSettingsTab::show_draft()
++{
++    const QDate d = this->draft.date();
++    const QTime t = this->draft.time();
++    this->draft_parts[Month]->setText(QString::number(d.month()));
++    this->draft_parts[Day]->setText(QString::number(d.day()));
++    this->draft_parts[Year]->setText(QString::number(d.year()));
++    const int h12 = t.hour() % 12 == 0 ? 12 : t.hour() % 12;
++    this->draft_parts[Hour]->setText(QString::number(h12));
++    this->draft_parts[Minute]->setText(QString("%1").arg(t.minute(), 2, 10, QChar('0')));
++    this->draft_parts[AmPm]->setText(t.hour() < 12 ? "AM" : "PM");
++}
+diff --git a/src/app/pages/settings.cpp b/src/app/pages/settings.cpp
+index 2767189..bd4d2dd 100644
+--- a/src/app/pages/settings.cpp
++++ b/src/app/pages/settings.cpp
+@@ -30,6 +30,7 @@
+ #include "app/pages/network_settings.hpp"
+ #include "app/pages/phone.hpp"
+ #include "app/pages/update_settings.hpp"
++#include "app/pages/date_time_settings.hpp"
+ #include "gitversion.h"
+ 
+ SettingsPage::SettingsPage(Arbiter &arbiter, QWidget *parent)
+@@ -46,6 +47,7 @@ void SettingsPage::init()
+     this->addTab(new NetworkSettingsTab(this->arbiter, this), "Network");
+     this->addTab(new LightingSettingsTab(this->arbiter, this), "Lighting");
+     this->addTab(new VehicleSettingsTab(this->arbiter, this), "Vehicle");
++    this->addTab(new DateTimeSettingsTab(this->arbiter, this), "Date && Time");
+     this->addTab(new ActionsSettingsTab(this->arbiter), "Actions");
+     this->addTab(new UpdateSettingsTab(this->arbiter, this), "Update");
+     this->addTab(new AboutSettingsTab(this->arbiter), "About");
+-- 
+2.43.0
+

@@ -38,3 +38,16 @@ ozark_mask_tty1_getty() {
 ozark_mask_psplash_systemd() {
     ln -sf /dev/null ${IMAGE_ROOTFS}${sysconfdir}/systemd/system/psplash-systemd.service
 }
+
+# Time zone: the phone app sets it (system.time.set in ozark-remoted) by
+# pointing /etc/ozark/localtime at a zone file. /etc/ozark is kept on the
+# data partition (ozark-data), so the zone survives restarts and updates;
+# until the app has set one, the link is missing and the time shows as UTC.
+IMAGE_INSTALL:append = " tzdata"
+ROOTFS_POSTPROCESS_COMMAND += "ozark_localtime_link; "
+
+ozark_localtime_link() {
+    install -d ${IMAGE_ROOTFS}${sysconfdir}/ozark
+    rm -f ${IMAGE_ROOTFS}${sysconfdir}/localtime ${IMAGE_ROOTFS}${sysconfdir}/timezone
+    ln -s ozark/localtime ${IMAGE_ROOTFS}${sysconfdir}/localtime
+}

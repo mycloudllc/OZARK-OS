@@ -88,6 +88,13 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        // The phone's time zone as an IANA name ("America/Chicago"), for the radio's clock
+        MethodChannel(messenger, "ozark/system").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "timezone" -> result.success(java.util.TimeZone.getDefault().id)
+                else -> result.notImplemented()
+            }
+        }
         EventChannel(messenger, "ozark/classic/events").setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, sink: EventChannel.EventSink?) {
                 events = sink

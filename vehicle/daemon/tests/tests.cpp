@@ -85,6 +85,8 @@ class FakeElm : public QObject {
             reply("ELM327 v1.5");
         else if (cmd == "ATDPN")
             reply("A6");
+        else if (cmd == "ATRV")  // the battery at the port: this car has no PID 42
+            reply("12.6V");
         else if (cmd.startsWith("AT"))
             reply("OK");
         // 01, 04, 05, 0C, 0D, 0F, 11 supported; nothing past 0x20
@@ -185,6 +187,12 @@ int main(int argc, char **argv)
     check(v.value("speed_kmh").toDouble() == 50, "speed 50 km/h");
     check(v.value("coolant_c").toDouble() == 83, "coolant 83 C");
     check(!v.contains("fuel_pct"), "unsupported PIDs aren't asked for");
+
+    const bool got_volts = wait_for([&] { return obd.values().contains("voltage_v"); }, 15000);
+    const double volts = obd.values().value("voltage_v").toDouble();
+    check(got_volts && qAbs(volts - 12.6) < 0.001, QString("no PID 42: battery voltage from the adapter, %1 V").arg(volts));
+    check(obd.status().value("voltage_source").toString() == "adapter", "voltage_source is adapter");
+    check(!car.seen.contains("0142"), "PID 42 isn't asked for");
 
     check(wait_for([&] { return obd.status().value("vin").toString() == "1G1JC5444R7252367"; }, 5000),
           "VIN read (multi-frame): " + obd.status().value("vin").toString());

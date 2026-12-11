@@ -23,6 +23,9 @@ Qt Core, DBus and Network only: serial, CAN, RFCOMM and GPIO go through the kern
   11-bit ids (0x7DF) then 29-bit (0x18DB33F1), and does ISO-TP itself, flow control included.
 - Finds the supported PIDs, then polls speed, rpm, throttle and load every cycle and the rest (coolant, intake,
   oil, outside, fuel level, module voltage, MAP, MAF, barometric pressure, fuel rate, run time, odometer, MIL)
+- Battery voltage comes from the car's computer (PID 42) when it reports it. Most cars before about 2005 don't, so
+  with an ELM327 the daemon reads the adapter's own measurement at the port (`ATRV`) instead. Direct CAN has no
+  such reading, so those cars show no battery voltage there
   in turn. No answers for a while: "ignition off", and it asks `0100` every 4 s until the car wakes.
 - **Trouble codes:** `01 01` (MIL, count), `03` stored, `07` pending, `0A` permanent, with names for the common
   generic codes. **Clear:** `04`; "conditions not correct" (engine running) is reported as such.
@@ -52,7 +55,7 @@ the headlights and the BLE tires. The hub address and PIN are the ones Dash's Tr
 
 | Method | |
 |---|---|
-| `GetStatus() → a{sv}` | `obd` {state: off, connecting, no-car, connected, error; link, protocol, vin, message, ecus, supported}, `illumination` {line, ok, on, message}, `tpms` {ble, hub, message, seen}, `hub` {state: off, ok, no-hub, unreachable, pin; message, url, forwarding, last_sent} |
+| `GetStatus() → a{sv}` | `obd` {state: off, connecting, no-car, connected, error; link, protocol, vin, message, ecus, supported, voltage_source: car, adapter or empty}, `illumination` {line, ok, on, message}, `tpms` {ble, hub, message, seen}, `hub` {state: off, ok, no-hub, unreachable, pin; message, url, forwarding, last_sent} |
 | `GetValues() → a{sv}` | SI units: `rpm`, `speed_kmh`, `coolant_c`, `intake_c`, `oil_c`, `ambient_c`, `load_pct`, `throttle_pct`, `fuel_pct`, `voltage_v`, `map_kpa`, `maf_gs`, `baro_kpa`, `fuel_rate_lph`, `run_time_s`, `odometer_km`, `mil`, `dtc_count` (what the car supports) |
 | `ReadDtcs()`, `GetDtcs() → a{sv}` | Answer in `DtcsRead`: {ok, message, mil, count, stored/pending/permanent: [{code, description, ecu}], read_at} |
 | `ClearDtcs()` | Answer in `DtcsCleared(b ok, s message)`, then a fresh read |

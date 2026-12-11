@@ -60,6 +60,7 @@ SRC_URI = " \
     file://0042-Settings-Phone-tab-becomes-Bluetooth-with-add-device.patch \
     file://0043-Remote-control-org.ozark.Dash1-for-the-phone-app-pai.patch \
     file://0044-Settings-Update-USB-update-files-found-and-selected-.patch \
+    file://0045-Settings-Date-Time-the-clock-and-time-zone-set-by-ha.patch \
     file://trailcommand;subdir=git/plugins/vehicle \
     file://lighting/common \
     file://lighting/interior_lighting \

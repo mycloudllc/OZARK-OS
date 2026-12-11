@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 import 'dart:math' show min;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import 'protocol/ble_transport.dart';
@@ -504,6 +505,28 @@ class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
     _retries = 0;
     link = LinkState.ready;
     notifyListeners();
+    unawaited(_sendClock());
+  }
+
+  static const _system = MethodChannel('ozark/system');
+
+  /// The radio has no clock of its own that keeps time while it's off, and
+  /// starts in UTC: give it the phone's time and time zone on every connect.
+  /// It only changes its clock if it's 2 s or more off and has no internet
+  /// time. Radios from before this answer unknown_method: ignored.
+  Future<void> _sendClock() async {
+    String? zone;
+    try {
+      zone = await _system.invokeMethod<String>('timezone');
+    } catch (_) {
+      // No native side (tests, desktop): the time alone
+    }
+    try {
+      await call('system.time.set', {
+        'time_ms': DateTime.now().millisecondsSinceEpoch,
+        if (zone != null && zone.isNotEmpty) 'timezone': zone,
+      });
+    } catch (_) {}
   }
 
   void _event(MapEntry<String, dynamic> e) {

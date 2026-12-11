@@ -23,6 +23,8 @@ class Elm327 : public ObdTransport {
     void close() override;
     void request(const QByteArray &service, int timeout_ms, Done done) override;
     QString protocol() const override { return protocol_name; }
+    bool can_read_voltage() const override { return true; }
+    void read_voltage(int timeout_ms, VoltageDone done) override;  // ATRV
 
    private:
     enum class Link { Serial, Bluetooth };

@@ -49,10 +49,12 @@ class Obd : public QObject {
         QByteArray request;
         int timeout_ms;
         ObdTransport::Done done;
+        ObdTransport::VoltageDone voltage;  // set: the adapter's own voltage reading instead
     };
 
     void set_state(State state, const QString &message);
     void enqueue(const QByteArray &request, int timeout_ms, ObdTransport::Done done, bool urgent = false);
+    void enqueue_voltage(ObdTransport::VoltageDone done);
     void run_next();
     void on_opened(bool ok, const QString &message);
     void on_lost(const QString &message);
@@ -78,7 +80,8 @@ class Obd : public QObject {
     bool busy = false;
 
     QSet<int> supported;  // mode 01 PIDs the car answers
-    QList<int> fast, slow;
+    QList<int> fast, slow;  // slow may hold kAdapterVoltage
+    bool adapter_voltage = false;  // no PID 42: the battery gauge reads the adapter (ATRV)
     int fast_index = 0, slow_index = 0, cycle = 0;
     int misses = 0;       // polls in a row with no answer
     QTimer poll_timer;

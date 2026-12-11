@@ -180,14 +180,19 @@ Values are SI (`speed_kmh`, `coolant_c`, ...); convert in the app. Events: `vehi
 
 | Method | Params | Result |
 |---|---|---|
-| `system.info` | | `hostname`, `version`, `build`, `slot`, `uptime_s`, `time` |
+| `system.info` | | `hostname`, `version`, `build`, `slot`, `uptime_s`, `time`, `timezone` |
 | `system.network` | | `ozark-net status` as a map (hotspot name, internet, LTE, ...) |
 | `system.hotspot.set` | `name`, `password`, optional `channel` (36), `country` (US) | `ok` |
 | `system.update.status` | | `ozark-update status` as a map (`version`, `state`, `available.*`, ...) |
 | `system.update.check` | | the status after asking the update feed (may take a minute) |
 | `system.reboot` | `confirm: true` | `ok`, then the radio restarts |
+| `system.time.set` | `time_ms` (the phone's Unix time), optional `timezone` (IANA, e.g. `America/Chicago`) | `clock` (`set`, `ok`, `network`, `kept`), `offset_ms`, `timezone`, `timezone_changed` |
 
 Changing the hotspot's name or password disconnects every phone on Wi-Fi, this one included.
+The app sends `system.time.set` each time it connects: the radio has no clock that runs while it's off, and
+starts in UTC. It sets its clock only when it's 2 s or more off and network time isn't in use (`network`);
+the time zone is kept across restarts and updates.
+
 Installing updates isn't offered remotely: it's started on the radio, where its warning shows.
 
 ### Sending an update file

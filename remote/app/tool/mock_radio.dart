@@ -113,6 +113,7 @@ class MockRadio {
   DateTime _lastPairRequest = DateTime.fromMillisecondsSinceEpoch(0);
   final _rand = Random.secure();
   final _started = DateTime.now();
+  String timezone = 'UTC';  // set by system.time.set
   Timer? _tick, _values, _offline;
   // An update file coming in (system.update.upload.*): who, how big, how much so far
   _Session? _uploadFrom;
@@ -287,7 +288,7 @@ class MockRadio {
     'radio.play', 'radio.stop', 'radio.tune', 'radio.step', 'radio.band', 'radio.preset', 'radio.save_preset',
     'lighting.get', 'lighting.set', 'vehicle.get', 'vehicle.dtcs.get', 'vehicle.dtcs.read', 'vehicle.dtcs.clear',
     'system.info', 'system.network', 'system.hotspot.set', 'system.update.status', 'system.update.check',
-    'system.reboot', 'clients.list', 'clients.revoke',
+    'system.reboot', 'system.time.set', 'clients.list', 'clients.revoke',
     'system.update.upload.begin', 'system.update.upload.chunk', 'system.update.upload.finish', 'system.update.upload.cancel',
   ];
 
@@ -463,7 +464,16 @@ class MockRadio {
           'slot': 'a',
           'uptime_s': DateTime.now().difference(_started).inSeconds,
           'time': DateTime.now().toIso8601String(),
+          'timezone': timezone,
         };
+      case 'system.time.set':
+        // As the radio answers when its clock was already right
+        final zone = p['timezone'] as String?;
+        final changed = zone != null && zone.isNotEmpty && zone != timezone;
+        if (changed) timezone = zone;
+        final offset = (p['time_ms'] as num? ?? 0) - DateTime.now().millisecondsSinceEpoch;
+        print('  Clock from the app: ${offset.round()} ms off, time zone $timezone');
+        return {'clock': 'ok', 'offset_ms': offset.round(), 'timezone': timezone, 'timezone_changed': changed};
       case 'system.network':
         // As `ozark-net status` prints it (key=value, all strings)
         return {

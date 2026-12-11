@@ -1,17 +1,17 @@
-From deb527bb7ed21aa1561ee164044ca486b4c74b83 Mon Sep 17 00:00:00 2001
+From 939d07804a80f25b76fe59212ed2bc95555ac0d6 Mon Sep 17 00:00:00 2001
 From: Ozark OS <dev@ozark.local>
 Date: Fri, 11 Dec 2026 05:46:55 -0600
 Subject: [PATCH] Sizes for Ozark OS's 180 DPI text: DASH_UI_SCALE sets pixel
  sizes apart from QT_FONT_DPI; the redesigned pages' display text smaller so
- they fit
+ they fit; a taller bottom bar
 
 ---
  src/app/pages/media.cpp         | 12 ++++++------
  src/app/pages/overview.cpp      | 34 ++++++++++++++++-----------------
  src/app/session.cpp             |  7 +++++++
  src/app/widgets/now_playing.cpp | 14 +++++++-------
- src/app/window.cpp              |  2 +-
- 5 files changed, 38 insertions(+), 31 deletions(-)
+ src/app/window.cpp              |  4 +++-
+ 5 files changed, 40 insertions(+), 31 deletions(-)
 
 diff --git a/src/app/pages/media.cpp b/src/app/pages/media.cpp
 index 484a2c5..2f42e1f 100644
@@ -295,7 +295,7 @@ index d7de4f0..42e5223 100644
      // Centred: the controls in the middle, the progress line not too wide
      if (centered) {
 diff --git a/src/app/window.cpp b/src/app/window.cpp
-index 8820603..b80bc20 100644
+index 8820603..95dfa5b 100644
 --- a/src/app/window.cpp
 +++ b/src/app/window.cpp
 @@ -124,7 +124,7 @@ void Dash::init()
@@ -307,6 +307,15 @@ index 8820603..b80bc20 100644
          name->setVisible(false);
          column->addWidget(name);
          connect(button, &QPushButton::toggled, name, &QLabel::setVisible);
+@@ -167,6 +167,8 @@ QWidget *Dash::control_bar() const
+     // A frame, so the stylesheet can round it (a floating card, as the app's bars)
+     auto widget = new QFrame();
+     widget->setObjectName("ControlBar");
++    // A little taller than its contents need: easier to tap, more room to read
++    widget->setMinimumHeight(int(60 * this->arbiter.layout().scale));
+     auto layout = new QHBoxLayout(widget);
+     layout->setContentsMargins(0, 0, 0, 0);
+     layout->setSpacing(0);
 -- 
 2.43.0
 

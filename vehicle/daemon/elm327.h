@@ -25,6 +25,9 @@ class Elm327 : public ObdTransport {
     QString protocol() const override { return protocol_name; }
     bool can_read_voltage() const override { return true; }
     void read_voltage(int timeout_ms, VoltageDone done) override;  // ATRV
+    bool can_listen_class2() const override { return protocol_name.contains("VPW"); }
+    // ATMR (monitor for receiver), stopped by sending a character
+    void listen_class2(quint8 target, quint8 source, quint8 id, int timeout_ms, ListenDone done) override;
 
    private:
     enum class Link { Serial, Bluetooth };
@@ -52,6 +55,11 @@ class Elm327 : public ObdTransport {
     QTimer timeout;
     QByteArray buffer;
     Raw pending;
+    // Monitoring (listen_class2): the "target source id" a line must have to
+    // stop it, and whether the character that stops it has gone out
+    QString watch;
+    bool watch_stopped = false;
+    void stop_watching();
     QList<int> bauds;
     bool can = false;      // the car speaks CAN (headers are CAN ids)
     bool can29 = false;    // ... with 29-bit ids

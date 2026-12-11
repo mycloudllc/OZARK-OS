@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
+import 'phone_link.dart';
 import 'protocol/ble_transport.dart';
 import 'protocol/classic_transport.dart';
 import 'protocol/client.dart';
@@ -19,6 +20,8 @@ enum LinkState { disconnected, connecting, needsPairing, pairing, ready }
 /// The connected radio and its state (PROTOCOL.md: state.get, then events).
 class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
   final store = RadioStore();
+  /// The phone's notifications and calls, on to the radio (Android)
+  final phone = PhoneLink();
   RemoteClient? _client;
   LinkState link = LinkState.disconnected;
   String radioName = '';
@@ -140,6 +143,7 @@ class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
   /// App start: no radios yet -> the setup wizard; otherwise straight back to the last one.
   Future<void> start() async {
     WidgetsBinding.instance.addObserver(this);
+    _startPhone();
     starting = true;
     notifyListeners();
     appearance.value = switch (await store.setting('appearance')) {
@@ -260,7 +264,12 @@ class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
   void _scheduleRetry([String? name]) {
     _cancelRetry();
     final target = _savedNamed(name ?? radioName);
-    if (target == null || _userDisconnected || setupActive || !_foreground || link != LinkState.disconnected) return;
+    // In the background only while staying connected (the background service)
+    if (target == null ||
+        _userDisconnected ||
+        setupActive ||
+        (!_foreground && !phone.background) ||
+        link != LinkState.disconnected) return;
     final delay = Duration(seconds: _retryDelays[min(_retries, _retryDelays.length - 1)]);
     retryName = target.name;
     retryAt = DateTime.now().add(delay);
@@ -310,12 +319,14 @@ class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
       case AppLifecycleState.paused || AppLifecycleState.hidden:
         _wasBackground = true;
         _foreground = false;
-        // No tries while away; coming back reconnects
-        if (_retryTimer != null) {
+        // No tries while away (unless staying connected); coming back reconnects
+        if (_retryTimer != null && !phone.background) {
           _cancelRetry();
           notifyListeners();
         }
       case AppLifecycleState.resumed:
+        // Back from Android's settings (Notification access, permissions)
+        if (PhoneLink.supported) unawaited(refreshPhone());
         final wasBackground = _wasBackground;
         _wasBackground = false;
         _foreground = true;
@@ -551,9 +562,63 @@ class RadioModel extends ChangeNotifier with WidgetsBindingObserver {
         vehicle = {...vehicle, 'dtcs': data};
       case 'vehicle.dtcs_cleared':
         dtcsCleared = Map<String, dynamic>.from(data);
+      case 'phone.action':
+        // Answer, Decline or End tapped on the radio (ignored without a call)
+        unawaited(phone.act('${(data as Map)['action']}'));
+        return;
       default:
         return;
     }
+    notifyListeners();
+  }
+
+  // ---- the phone's notifications and calls (Settings > Phone)
+
+  void _startPhone() {
+    if (!PhoneLink.supported) return;
+    phone.onNotification = (n) => _forward('phone.notify', n);
+    phone.onNotificationRemoved = (id) => _forward('phone.notify.remove', {'id': id});
+    phone.onCall = (c) => _forward('phone.call', c);
+    phone.onHeading = (h) => _forward('phone.heading', {'heading': h});
+    unawaited(() async {
+      await phone.refresh();
+      // Stay connected was on: the service again (after the phone restarted, say)
+      if (await store.setting('background') == 'yes' && !phone.background) {
+        await phone.setBackground(true, saved.isNotEmpty ? saved.first.name : radioName);
+      }
+      notifyListeners();
+    }());
+  }
+
+  /// To the radio if it's connected; otherwise it isn't kept (the phone still shows it)
+  void _forward(String method, Map<String, dynamic> params) {
+    if (!ready) return;
+    call(method, params).catchError((_) => null);
+  }
+
+  Future<void> setStayConnected(bool on) async {
+    await store.setSetting('background', on ? 'yes' : 'no');
+    await phone.setBackground(on, radioName.isNotEmpty ? radioName : (saved.isNotEmpty ? saved.first.name : ''));
+    notifyListeners();
+  }
+
+  Future<void> setPhoneCalls(bool on) async {
+    await phone.setCalls(on);
+    notifyListeners();
+  }
+
+  Future<void> setPhoneHeading(bool on) async {
+    await phone.setHeading(on);
+    notifyListeners();
+  }
+
+  Future<void> setNotificationApps(List<String> packages) async {
+    await phone.setApps(packages);
+    notifyListeners();
+  }
+
+  Future<void> refreshPhone() async {
+    await phone.refresh();
     notifyListeners();
   }
 

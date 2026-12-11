@@ -41,10 +41,27 @@ class ObdTransport : public QObject {
     // rule as request(). Adapters that can't measure it say so here.
     using VoltageDone = std::function<void(bool ok, double volts)>;
     virtual bool can_read_voltage() const { return false; }
+
     virtual void read_voltage(int timeout_ms, VoltageDone done)
     {
         Q_UNUSED(timeout_ms);
         done(false, 0.0);
+    }
+
+    // GM Class 2 (SAE J1850 VPW): the modules broadcast values to each other
+    // that the car's OBD-II PIDs don't give (on older GM trucks: fuel level,
+    // odometer, oil pressure...). Waits for the next message to `target` from
+    // `source` with message id `id`, and hands over the data bytes after the
+    // id. Same one-at-a-time rule as request(). Only while the car speaks VPW.
+    using ListenDone = std::function<void(bool ok, const QByteArray &data)>;
+    virtual bool can_listen_class2() const { return false; }
+    virtual void listen_class2(quint8 target, quint8 source, quint8 id, int timeout_ms, ListenDone done)
+    {
+        Q_UNUSED(target);
+        Q_UNUSED(source);
+        Q_UNUSED(id);
+        Q_UNUSED(timeout_ms);
+        done(false, {});
     }
 
    signals:

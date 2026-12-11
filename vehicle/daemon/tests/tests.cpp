@@ -6,7 +6,6 @@
 #include <unistd.h>
 
 #include <QCoreApplication>
-#include <QElapsedTimer>
 #include <QSocketNotifier>
 #include <QTimer>
 #include <cstdio>
@@ -45,6 +44,10 @@ class FakeElm : public QObject {
     QByteArray line;
     bool cleared = false;
     QStringList seen;
+    // A GM truck on Class 2 (J1850 VPW) instead: OBD answers with Class 2
+    // headers, no fuel level PID, and the PCM broadcasting the fuel level
+    bool vpw = false;
+    bool monitoring = false;
 
     FakeElm()
     {
@@ -74,12 +77,19 @@ class FakeElm : public QObject {
                 line.remove(0, cr + 1);
                 if (!cmd.isEmpty())
                     answer(cmd);
+                else if (monitoring) {
+                    // Any character stops monitor mode
+                    monitoring = false;
+                    reply("STOPPED");
+                }
             }
         }
     }
 
     void answer(const QString &cmd)
     {
+        if (vpw && answer_vpw(cmd))
+            return;
         seen << cmd;
         if (cmd == "ATI" || cmd == "ATWS")
             reply("ELM327 v1.5");
@@ -113,6 +123,40 @@ class FakeElm : public QObject {
             reply("7E8 01 44");
         } else
             reply("NO DATA");
+    }
+
+    // Class 2: "48 6B 10 41 0C ..." answers, and the bus heard in monitor mode
+    bool answer_vpw(const QString &cmd)
+    {
+        seen << cmd;
+        if (cmd == "ATDPN")
+            reply("A2");
+        else if (cmd == "0100")
+            reply("SEARCHING...\r48 6B 10 41 00 98 1A 80 00 C4");
+        else if (cmd == "0120")
+            reply("NO DATA");
+        else if (cmd == "010C")
+            reply("48 6B 10 41 0C 1A F8 3E");
+        else if (cmd == "010D")
+            reply("48 6B 10 41 0D 32 9A");
+        else if (cmd == "0105")
+            reply("48 6B 10 41 05 7B 12");
+        else if (cmd == "ATMR83") {
+            // Messages to the fuel system, as they go by; no prompt until stopped
+            monitoring = true;
+            const QByteArray other = "88 83 10 0A EC 94 55 3C\r";
+            ::write(master, other.constData(), size_t(other.size()));
+            QTimer::singleShot(150, this, [this] {
+                if (!monitoring)
+                    return;
+                const QByteArray fuel = "88 83 10 12 95 FF 6A\r";
+                ::write(master, fuel.constData(), size_t(fuel.size()));
+            });
+        } else {
+            seen.removeLast();
+            return false;  // the same as the CAN car
+        }
+        return true;
     }
 };
 
@@ -216,6 +260,28 @@ int main(int argc, char **argv)
     check(wait_for([&] { return !dtc_result.isEmpty(); }, 8000) && codes(dtc_result, "stored").isEmpty() &&
               !dtc_result.value("mil").toBool(),
           "read again after clearing: none, MIL off");
+
+    // ---- a GM truck on Class 2: the fuel level from the PCM's broadcast
+    {
+        FakeElm truck;
+        truck.vpw = true;
+        Obd gm;
+        gm.set_transport(Elm327::serial(truck.slave), "fake ELM327 (Class 2)");
+        check(wait_for([&] { return gm.state() == Obd::State::Connected; }, 15000),
+              "Class 2 truck connects: " + gm.status().value("message").toString());
+        check(gm.status().value("protocol").toString().contains("VPW"), "protocol is J1850 VPW");
+        const bool got_fuel = wait_for([&] { return gm.values().contains("fuel_pct"); }, 20000);
+        const double fuel = gm.values().value("fuel_pct").toDouble();
+        check(got_fuel && qAbs(fuel - 58.4) < 0.001, QString("no PID 2F: fuel level from Class 2 83 10 12, %1 %").arg(fuel));
+        check(gm.status().value("fuel_source").toString() == "class2", "fuel_source is class2");
+        check(truck.seen.contains("ATMR83") && !truck.seen.contains("012F"), "listened for it (ATMR83), didn't ask PID 2F");
+        // Polling carries on after monitor mode
+        const int before = truck.seen.count("010C");
+        check(wait_for([&] { return truck.seen.count("010C") > before; }, 8000), "polling carries on after listening");
+        const int listens = truck.seen.count("ATMR83");
+        wait_for([&] { return false; }, 3000);
+        check(truck.seen.count("ATMR83") == listens, "not listened for again within 30 s");
+    }
 
     std::printf("\n%d of %d checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;

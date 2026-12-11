@@ -62,6 +62,7 @@ SRC_URI = " \
     file://0044-Settings-Update-USB-update-files-found-and-selected-.patch \
     file://0045-Settings-Date-Time-the-clock-and-time-zone-set-by-ha.patch \
     file://0046-The-Ozark-Remote-app-s-look-and-an-Overview-page.patch \
+    file://0047-The-phone-s-calls-and-notifications-a-banner-over-an.patch \
     file://trailcommand;subdir=git/plugins/vehicle \
     file://lighting/common \
     file://lighting/interior_lighting \

@@ -60,6 +60,8 @@ const QStringList &Bridge::methods()
         "vehicle.get", "vehicle.dtcs.get", "vehicle.dtcs.read", "vehicle.dtcs.clear",
         "system.info", "system.network", "system.hotspot.set", "system.update.status", "system.update.check",
         "system.reboot", "system.time.set",
+        // The phone's notifications and calls, for Dash to show (PROTOCOL.md)
+        "phone.notify", "phone.notify.remove", "phone.call",
     };
     return list;
 }
@@ -70,6 +72,7 @@ Bridge::Bridge(QObject *parent)
 {
     QDBusConnection bus = QDBusConnection::systemBus();
     bus.connect(kDash, kDashPath, kDash, "StateChanged", this, SLOT(on_dash_state(QDBusMessage)));
+    bus.connect(kDash, kDashPath, kDash, "PhoneAction", this, SLOT(on_phone_action(QDBusMessage)));
     bus.connect(kLight, kLightPath, kLight, "StatusChanged", this, SLOT(on_light_status(QDBusMessage)));
     for (const QString &zone : kZones)
         bus.connect(kLight, kLightPath + "/" + zone, kZone, "LookChanged", this, SLOT(on_light_look(QDBusMessage)));
@@ -208,7 +211,8 @@ void Bridge::call(const QString &method, const QVariantMap &params, Done done, F
     }
 
     // ---- Dash: media, radio, volume, brightness, theme
-    if (method.startsWith("dash.") || method.startsWith("media.") || method.startsWith("radio.")) {
+    if (method.startsWith("dash.") || method.startsWith("media.") || method.startsWith("radio.") ||
+        method.startsWith("phone.")) {
         this->dbus(kDash, kDashPath, kDash, "Control", {method, params},
                    [done](const QVariantList &r) { done(first_map(r)); }, fail);
         return;
@@ -402,6 +406,12 @@ void Bridge::on_dash_state(const QDBusMessage &message)
 {
     this->dash = first_map(message.arguments());
     emit event("dash.state", this->dash);
+}
+
+// Answer, decline or end, tapped on the radio: for the phone with the call
+void Bridge::on_phone_action(const QDBusMessage &message)
+{
+    emit event("phone.action", first_map(message.arguments()));
 }
 
 void Bridge::on_light_status(const QDBusMessage &message)

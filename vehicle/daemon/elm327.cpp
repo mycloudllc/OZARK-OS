@@ -82,7 +82,15 @@ Elm327::Elm327(Link link, const QString &where, QObject *parent)
     , where(where)
 {
     timeout.setSingleShot(true);
-    connect(&timeout, &QTimer::timeout, this, [this] { this->finish_command(QString()); });
+    connect(&timeout, &QTimer::timeout, this, [this] {
+        // Still monitoring: stop it first, then wait for the prompt (briefly)
+        if (!this->watch.isEmpty() && !this->watch_stopped) {
+            this->stop_watching();
+            this->timeout.start(1500);
+            return;
+        }
+        this->finish_command(QString());
+    });
 }
 
 Elm327::~Elm327()
@@ -268,6 +276,7 @@ void Elm327::fail(const QString &message)
 void Elm327::command(const QString &cmd, int timeout_ms, Raw done)
 {
     if (fd < 0) {
+        watch.clear();
         done(QString());
         return;
     }
@@ -277,6 +286,7 @@ void Elm327::command(const QString &cmd, int timeout_ms, Raw done)
     if (::write(fd, line.constData(), size_t(line.size())) != line.size()) {
         auto cb = std::move(pending);
         pending = nullptr;
+        watch.clear();
         emit lost(QString("Lost the adapter on %1").arg(where));
         cb(QString());
         return;
@@ -302,6 +312,15 @@ void Elm327::read_ready()
         }
         break;
     }
+    // Monitoring: the message looked for has arrived, stop (the prompt follows)
+    if (!watch.isEmpty() && !watch_stopped) {
+        for (const QByteArray &line : buffer.split('\r')) {
+            if (QString::fromLatin1(line).simplified().mid(3).startsWith(watch)) {
+                stop_watching();
+                break;
+            }
+        }
+    }
     const int prompt = buffer.indexOf('>');
     if (prompt < 0)
         return;
@@ -313,6 +332,8 @@ void Elm327::read_ready()
 void Elm327::finish_command(const QString &text)
 {
     timeout.stop();
+    watch.clear();
+    watch_stopped = false;
     if (!pending)
         return;
     auto cb = std::move(pending);
@@ -359,6 +380,42 @@ void Elm327::read_voltage(int timeout_ms, VoltageDone done)
         const double v = m.hasMatch() ? m.captured(1).toDouble() : 0.0;
         // Below 5 V or above 20 V is a misreading, not a battery
         done(v >= 5.0 && v <= 20.0, v);
+    });
+}
+
+// Any character stops the ELM's monitor mode; it then sends the prompt
+void Elm327::stop_watching()
+{
+    watch_stopped = true;
+    if (fd >= 0 && ::write(fd, "\r", 1) != 1)
+        qWarning().noquote() << "[elm327] Couldn't stop monitoring";
+}
+
+// With headers on, a Class 2 line reads "PP TT SS ID D1 D2 ... CK": priority,
+// target, source, message id, data, check byte
+void Elm327::listen_class2(quint8 target, quint8 source, quint8 id, int timeout_ms, ListenDone done)
+{
+    if (!can_listen_class2()) {
+        done(false, {});
+        return;
+    }
+    auto hex = [](quint8 b) { return QString("%1").arg(b, 2, 16, QChar('0')).toUpper(); };
+    const QString key = QString("%1 %2 %3").arg(hex(target), hex(source), hex(id));
+    watch = key;
+    watch_stopped = false;
+    command("ATMR" + hex(target), timeout_ms, [key, done](const QString &text) {
+        for (const QString &raw : text.split(QRegularExpression("[\r\n]+"))) {
+            const QString line = raw.simplified();
+            if (line.size() < 11 || !line.mid(3).startsWith(key))
+                continue;
+            // The data, without the check byte at the end
+            QByteArray bytes = QByteArray::fromHex(line.mid(3 + key.size()).remove(' ').toLatin1());
+            if (bytes.size() >= 2)
+                bytes.chop(1);
+            done(!bytes.isEmpty(), bytes);
+            return;
+        }
+        done(false, {});
     });
 }
 

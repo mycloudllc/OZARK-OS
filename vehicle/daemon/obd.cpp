@@ -46,6 +46,14 @@ const Pid kPids[] = {
 // adapter's own reading of the battery voltage (pin 16 of the port)
 constexpr int kAdapterVoltage = 0x10042;
 
+// In the slow list in place of PID 2F on GM trucks that don't have it (2004
+// Trailblazer): the fuel level the PCM broadcasts to the fuel system on Class 2,
+// message 83 10 12 (target fuel system, source PCM, id 12), first data byte
+// x 100 / 255, as PID 2F. From captures on a Trailblazer (a raw 0x95 read as
+// 58.4 %). Fuel changes slowly: listened for at most every 30 s.
+constexpr int kClass2Fuel = 0x1002F;
+constexpr int kFuelEveryMs = 30000, kFuelRetryMs = 60000, kFuelListenMs = 4000;
+
 const Pid *pid_info(int pid)
 {
     for (const Pid &p : kPids)
@@ -109,6 +117,8 @@ void Obd::set_transport(ObdTransport *t, const QString &description)
     link_description = description;
     supported.clear();
     adapter_voltage = false;
+    class2_fuel = false;
+    fuel_read.invalidate();
     ecus.clear();
     vin.clear();
     values_.clear();
@@ -154,6 +164,8 @@ QVariantMap Obd::status() const
         {"supported", pids},
         // Where the battery gauge comes from: the car's computer (PID 42), the adapter, or nowhere
         {"voltage_source", supported.contains(0x42) ? "car" : adapter_voltage ? "adapter" : ""},
+        // Where the fuel gauge comes from: PID 2F, the PCM's Class 2 broadcast, or nowhere
+        {"fuel_source", supported.contains(0x2F) ? "car" : class2_fuel ? "class2" : ""},
     };
 }
 
@@ -174,6 +186,14 @@ void Obd::enqueue_voltage(ObdTransport::VoltageDone done)
     run_next();
 }
 
+void Obd::enqueue_listen(quint8 target, quint8 source, quint8 id, int timeout_ms, ObdTransport::ListenDone done)
+{
+    Job job {QByteArray(), timeout_ms, nullptr, nullptr, std::move(done), QByteArray()};
+    job.class2.append(char(target)).append(char(source)).append(char(id));
+    queue.append(job);
+    run_next();
+}
+
 void Obd::run_next()
 {
     if (busy || queue.isEmpty() || !transport)
@@ -181,6 +201,17 @@ void Obd::run_next()
     busy = true;
     Job job = queue.takeFirst();
     ObdTransport *t = transport;
+    if (job.listen) {
+        t->listen_class2(quint8(job.class2[0]), quint8(job.class2[1]), quint8(job.class2[2]), job.timeout_ms,
+                         [this, t, job](bool ok, const QByteArray &data) {
+                             if (t != transport)
+                                 return;
+                             busy = false;
+                             job.listen(ok, data);
+                             run_next();
+                         });
+        return;
+    }
     if (job.voltage) {
         t->read_voltage(job.timeout_ms, [this, t, job](bool ok, double volts) {
             if (t != transport)
@@ -297,11 +328,16 @@ void Obd::discover(int range)
                 adapter_voltage = !supported.contains(0x42) && transport && transport->can_read_voltage();
                 if (adapter_voltage)
                     slow << kAdapterVoltage;
+                // Older GM trucks: no fuel level PID, but the PCM broadcasts it on Class 2
+                class2_fuel = !supported.contains(0x2F) && transport && transport->can_listen_class2();
+                if (class2_fuel)
+                    slow << kClass2Fuel;
                 qInfo().noquote() << "[obd]" << supported.size() << "PIDs supported;" << fast.size() << "fast,"
                                   << slow.size() << "slow;"
                                   << (supported.contains(0x42) ? "battery voltage from the car"
                                       : adapter_voltage        ? "battery voltage from the adapter"
-                                                               : "no battery voltage");
+                                                               : "no battery voltage")
+                                  << (class2_fuel ? "; fuel level from Class 2" : "");
                 set_state(State::Connected, transport && !transport->protocol().isEmpty()
                                                 ? QString("Connected: %1").arg(transport->protocol())
                                                 : QString("Connected"));
@@ -364,6 +400,29 @@ void Obd::poll()
     cycle++;
     if (pid < 0) {
         poll_timer.start(2000);
+        return;
+    }
+    if (pid == kClass2Fuel) {
+        // Not this time round: the next PID straight away
+        if (fuel_read.isValid() && fuel_read.elapsed() < fuel_wait_ms) {
+            poll_timer.start(0);
+            return;
+        }
+        fuel_read.start();
+        enqueue_listen(0x83, 0x10, 0x12, kFuelListenMs, [this](bool ok, const QByteArray &data) {
+            if (ok && !data.isEmpty()) {
+                const int raw = quint8(data[0]);
+                const double pct = qRound(raw * 1000.0 / 255) / 10.0;
+                if (!values_.contains("fuel_pct"))
+                    qInfo().noquote() << "[obd] Fuel level from Class 2: raw" << QString("0x%1").arg(raw, 2, 16, QChar('0'))
+                                      << "=" << pct << "%";
+                set_value("fuel_pct", pct);
+                fuel_wait_ms = kFuelEveryMs;
+            } else {
+                fuel_wait_ms = kFuelRetryMs;
+            }
+            poll_timer.start(20);
+        });
         return;
     }
     if (pid == kAdapterVoltage) {

@@ -7,6 +7,7 @@
 #include <functional>
 
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QSet>
 #include <QTimer>
@@ -50,11 +51,15 @@ class Obd : public QObject {
         int timeout_ms;
         ObdTransport::Done done;
         ObdTransport::VoltageDone voltage;  // set: the adapter's own voltage reading instead
+        // set: a Class 2 broadcast to wait for instead (class2 = {target, source, id})
+        ObdTransport::ListenDone listen = nullptr;
+        QByteArray class2 = {};
     };
 
     void set_state(State state, const QString &message);
     void enqueue(const QByteArray &request, int timeout_ms, ObdTransport::Done done, bool urgent = false);
     void enqueue_voltage(ObdTransport::VoltageDone done);
+    void enqueue_listen(quint8 target, quint8 source, quint8 id, int timeout_ms, ObdTransport::ListenDone done);
     void run_next();
     void on_opened(bool ok, const QString &message);
     void on_lost(const QString &message);
@@ -82,6 +87,9 @@ class Obd : public QObject {
     QSet<int> supported;  // mode 01 PIDs the car answers
     QList<int> fast, slow;  // slow may hold kAdapterVoltage
     bool adapter_voltage = false;  // no PID 42: the battery gauge reads the adapter (ATRV)
+    bool class2_fuel = false;      // no PID 2F: the fuel level from the PCM's Class 2 broadcast
+    QElapsedTimer fuel_read;       // since the last listen for it
+    int fuel_wait_ms = 0;          // until the next one
     int fast_index = 0, slow_index = 0, cycle = 0;
     int misses = 0;       // polls in a row with no answer
     QTimer poll_timer;

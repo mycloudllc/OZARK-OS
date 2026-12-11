@@ -68,6 +68,7 @@ SRC_URI = " \
     file://0050-Radio-the-Minimal-design.patch \
     file://0051-Media-Bluetooth-and-Local-players.patch \
     file://0052-Equalizer-curve-and-sliders.patch \
+    file://0053-Sizes-for-180-DPI-text.patch \
     file://trailcommand;subdir=git/plugins/vehicle \
     file://lighting/common \
     file://lighting/interior_lighting \

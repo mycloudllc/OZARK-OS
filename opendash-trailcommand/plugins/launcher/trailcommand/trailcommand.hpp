@@ -3,22 +3,24 @@
 #include <QObject>
 #include <QPointer>
 
-#include "plugins/vehicle_plugin.hpp"
+#include "plugins/launcher_plugin.hpp"
 
 namespace tc { class Main; }
 
-// OpenDash vehicle plugin: adds a "TrailCommand" tab to the Vehicle page.
-class TrailCommand : public QObject, VehiclePlugin {
+// OpenDash launcher plugin: adds a "TrailCommand" tab to the Accessories page
+// (Dash's launcher). It was a vehicle plugin before; the saved hub moves over.
+class TrailCommand : public QObject, LauncherPlugin {
     Q_OBJECT
-    Q_PLUGIN_METADATA(IID VehiclePlugin_iid FILE "trailcommand.json")
-    Q_INTERFACES(VehiclePlugin)
+    Q_PLUGIN_METADATA(IID LauncherPlugin_iid FILE "trailcommand.json")
+    Q_INTERFACES(LauncherPlugin)
 
    public:
     TrailCommand() = default;
     ~TrailCommand();
     QList<QWidget *> widgets() override;
-    bool init(ICANBus *) override;
+    void remove_widget(int idx) override;
 
    private:
-    QPointer<tc::Main> main_;  // the Vehicle page also owns the tab, so only delete it if it is still alive
+    void start();
+    QPointer<tc::Main> main_;  // the page also owns the tab, so only delete it if it is still alive
 };

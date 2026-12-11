@@ -1,0 +1,312 @@
+From 91effc3ea0f973230e9cbfbaed1e355baed1e7fd Mon Sep 17 00:00:00 2001
+From: Ozark OS <dev@ozark.local>
+Date: Fri, 11 Dec 2026 08:55:32 -0600
+Subject: [PATCH] Settings: a home of tiles in place of the tab strip
+
+Eleven categories as tiles (a big icon, the name and what's in it); a
+category opens under a header with a back button. Main is now General.
+---
+ assets/icons/info.svg          |   4 +
+ assets/icons/schedule.svg      |   4 +
+ assets/resources.qrc           |   2 +
+ include/app/pages/settings.hpp |  16 ++-
+ src/app/pages/settings.cpp     | 172 ++++++++++++++++++++++++---------
+ 5 files changed, 152 insertions(+), 46 deletions(-)
+ create mode 100644 assets/icons/info.svg
+ create mode 100644 assets/icons/schedule.svg
+
+diff --git a/assets/icons/info.svg b/assets/icons/info.svg
+new file mode 100644
+index 0000000..af46265
+--- /dev/null
++++ b/assets/icons/info.svg
+@@ -0,0 +1,4 @@
++<svg xmlns="http://www.w3.org/2000/svg" height="24" width="24" viewBox="0 0 24 24">
++    <path fill="none" d="M0 0h24v24H0z"/>
++    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/>
++</svg>
+diff --git a/assets/icons/schedule.svg b/assets/icons/schedule.svg
+new file mode 100644
+index 0000000..6e101fd
+--- /dev/null
++++ b/assets/icons/schedule.svg
+@@ -0,0 +1,4 @@
++<svg xmlns="http://www.w3.org/2000/svg" height="24" width="24" viewBox="0 0 24 24">
++    <path fill="none" d="M0 0h24v24H0z"/>
++    <path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/>
++</svg>
+diff --git a/assets/resources.qrc b/assets/resources.qrc
+index c660d08..7a07b4f 100644
+--- a/assets/resources.qrc
++++ b/assets/resources.qrc
+@@ -58,6 +58,8 @@
+         <file>icons/flip.svg</file>
+         <file>icons/swap_horiz.svg</file>
+         <file>icons/guides.svg</file>
++        <file>icons/schedule.svg</file>
++        <file>icons/info.svg</file>
+         <file>icons/dark_mode.svg</file>
+         <file>icons/android_auto.svg</file>
+         <file>icons/android_auto_color.svg</file>
+diff --git a/include/app/pages/settings.hpp b/include/app/pages/settings.hpp
+index 19c4852..dc00f9c 100644
+--- a/include/app/pages/settings.hpp
++++ b/include/app/pages/settings.hpp
+@@ -22,11 +22,21 @@ class SettingsPage : public QTabWidget, public Page {
+     bool event(QEvent *event) override;
+ 
+    private:
+-    // Swipeable tab strip shown in place of Qt's tab bar (no arrow buttons)
++    // A home of tiles, one per category, in place of Qt's tab bar; a category
++    // opens under a header with a back button. Its pages are the tabs after
++    // the home (Qt's tab bar is hidden).
++    struct Category {
++        QString name, icon, summary;
++    };
++    QList<Category> categories;
+     QWidget *tab_header = nullptr;
+-    QScrollArea *tab_scroller = nullptr;
+-    QTabBar *tab_strip = nullptr;
++    QPushButton *back = nullptr;
++    QLabel *title = nullptr;
++    QList<QPushButton *> tiles;
++    QList<QLabel *> tile_icons;
+ 
++    QWidget *home();
++    void style_tiles();
+     void place_tab_strip();
+     void show_tab(int index);
+     QWidget *android_auto_tab();
+diff --git a/src/app/pages/settings.cpp b/src/app/pages/settings.cpp
+index 7fdc312..c38780a 100644
+--- a/src/app/pages/settings.cpp
++++ b/src/app/pages/settings.cpp
+@@ -1,6 +1,8 @@
+ #include <BluezQt/Device>
+ #include <BluezQt/PendingCall>
+ #include <QLabel>
++#include <QPainter>
++#include <QSvgRenderer>
+ #include <QLayoutItem>
+ #include <QScrollArea>
+ #include <QStackedWidget>
+@@ -16,6 +18,8 @@
+ #include "openauto/Configuration/HandednessOfTrafficType.hpp"
+ 
+ #include "app/action.hpp"
++#include "app/arbiter.hpp"
++#include "app/md3.hpp"
+ #include "app/config.hpp"
+ #include "app/session.hpp"
+ #include "app/window.hpp"
+@@ -42,7 +46,21 @@ SettingsPage::SettingsPage(Arbiter &arbiter, QWidget *parent)
+ 
+ void SettingsPage::init()
+ {
+-    this->addTab(new MainSettingsTab(this->arbiter), "Main");
++    this->categories = {
++        {"General", "dark_mode", "Theme, sound, screen"},
++        {"Layout", "space_dashboard", "Pages and control bar"},
++        {"Android Auto", "android_auto", "Wireless, picture"},
++        {"Bluetooth", "bluetooth", "Phones and sensors"},
++        {"Network", "wifi", "Hotspot, Ethernet, LTE"},
++        {"Lighting", "lightbulb", "Controller, LED strips"},
++        {"Vehicle", "directions_car", "OBD, headlights, hub"},
++        {"Date & time", "schedule", "Clock and time zone"},
++        {"Actions", "keyboard", "Keys and shortcuts"},
++        {"Update", "save_alt", "Ozark OS, modules"},
++        {"About", "info", "Version and credits"},
++    };
++    this->addTab(this->home(), "Settings");
++    this->addTab(new MainSettingsTab(this->arbiter), "General");
+     this->addTab(new LayoutSettingsTab(this->arbiter), "Layout");
+     this->addTab(this->android_auto_tab(), "Android Auto");
+     this->addTab(new PhoneSettingsTab(this->arbiter, this), "Bluetooth");
+@@ -53,53 +71,127 @@ void SettingsPage::init()
+     this->addTab(new ActionsSettingsTab(this->arbiter), "Actions");
+     this->addTab(new UpdateSettingsTab(this->arbiter, this), "Update");
+     this->addTab(new AboutSettingsTab(this->arbiter), "About");
++    this->setCurrentIndex(0);
+ 
+-    // Eleven tabs don't fit across the screen. Qt's tab bar would add arrow
+-    // buttons; instead the tabs sit in a strip that scrolls with a swipe, like
+-    // the settings themselves. Qt's own bar is hidden and the strip mirrors it.
+     this->setDocumentMode(true);
+     this->tabBar()->hide();
+ 
+-    this->tab_strip = new QTabBar();
+-    this->tab_strip->setUsesScrollButtons(false);
+-    this->tab_strip->setExpanding(false);
+-    this->tab_strip->setDrawBase(false);
+-    this->tab_strip->setFocusPolicy(Qt::NoFocus);
+-    for (int i = 0; i < this->count(); i++)
+-        this->tab_strip->addTab(this->tabText(i));
+-    this->tab_strip->setCurrentIndex(this->currentIndex());
+-
++    // The header: back (inside a category) and the title
++    const double scale = this->arbiter.layout().scale;
+     this->tab_header = new QWidget(this);
+-    auto header = new QVBoxLayout(this->tab_header);
+-    header->setContentsMargins(0, 0, 0, 0);
+-    header->setSpacing(0);
+-
+-    this->tab_scroller = new QScrollArea(this->tab_header);
+-    this->tab_scroller->setWidget(this->tab_strip);
+-    this->tab_scroller->setWidgetResizable(false);
+-    this->tab_scroller->setFrameShape(QFrame::NoFrame);
+-    this->tab_scroller->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+-    Session::Forge::to_touch_scroller(this->tab_scroller);
+-    header->addWidget(this->tab_scroller);
+-
+-    auto line = Session::Forge::br();
+-    line->setLineWidth(1);
+-    header->addWidget(line);
+-
+-    connect(this->tab_strip, &QTabBar::currentChanged, this, &QTabWidget::setCurrentIndex);
+-    connect(this, &QTabWidget::currentChanged, this, &SettingsPage::show_tab);
++    auto header = new QHBoxLayout(this->tab_header);
++    header->setContentsMargins(int(8 * scale), int(4 * scale), int(8 * scale), int(4 * scale));
++    header->setSpacing(int(6 * scale));
++    this->back = new QPushButton(this->tab_header);
++    this->back->setFlat(true);
++    this->arbiter.forge().iconize("chevron_left", this->back, 32);
++    connect(this->back, &QPushButton::clicked, this, [this] { this->setCurrentIndex(0); });
++    header->addWidget(this->back);
++    this->title = new QLabel(this->tab_header);
++    QFont title_font = this->arbiter.forge().font(20);
++    title_font.setBold(true);
++    this->title->setFont(title_font);
++    header->addWidget(this->title, 1);
+ 
++    connect(this, &QTabWidget::currentChanged, this, &SettingsPage::show_tab);
++    connect(&this->arbiter, &Arbiter::mode_changed, this, [this] { this->style_tiles(); });
++    connect(&this->arbiter, &Arbiter::color_changed, this, [this] { this->style_tiles(); });
++    this->style_tiles();
++    this->show_tab(0);
+     this->place_tab_strip();
+ }
+ 
++// The tiles: each category's icon, big, its name and what's in it
++QWidget *SettingsPage::home()
++{
++    const double scale = this->arbiter.layout().scale;
++    auto widget = new QWidget();
++    auto grid = new QGridLayout(widget);
++    grid->setContentsMargins(int(6 * scale), int(4 * scale), int(14 * scale), int(10 * scale));
++    grid->setSpacing(int(12 * scale));
++    const int columns = 4;
++    for (int i = 0; i < this->categories.size(); i++) {
++        const Category &c = this->categories[i];
++        auto tile = new QPushButton(widget);
++        tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
++        tile->setFocusPolicy(Qt::NoFocus);
++        auto column = new QVBoxLayout(tile);
++        column->setContentsMargins(int(10 * scale), int(10 * scale), int(10 * scale), int(10 * scale));
++        column->setSpacing(int(4 * scale));
++        column->addStretch();
++        auto icon = new QLabel(tile);
++        icon->setObjectName(c.icon);
++        icon->setFixedSize(int(68 * scale), int(68 * scale));
++        icon->setAlignment(Qt::AlignCenter);
++        column->addWidget(icon, 0, Qt::AlignHCenter);
++        this->tile_icons.append(icon);
++        auto name = new QLabel(c.name, tile);
++        QFont name_font = this->arbiter.forge().font(13);
++        name_font.setBold(true);
++        name->setFont(name_font);
++        name->setAlignment(Qt::AlignCenter);
++        column->addWidget(name);
++        auto summary = new QLabel(c.summary, tile);
++        summary->setFont(this->arbiter.forge().font(10));
++        summary->setProperty("muted", true);
++        summary->setAlignment(Qt::AlignCenter);
++        column->addWidget(summary);
++        column->addStretch();
++        for (auto label : {icon, name, summary})
++            label->setAttribute(Qt::WA_TransparentForMouseEvents);
++        connect(tile, &QPushButton::clicked, this, [this, i] { this->setCurrentIndex(i + 1); });
++        this->tiles.append(tile);
++        grid->addWidget(tile, i / columns, i % columns);
++    }
++    for (int r = 0; r < (this->categories.size() + columns - 1) / columns; r++)
++        grid->setRowStretch(r, 1);
++    for (int c = 0; c < columns; c++)
++        grid->setColumnStretch(c, 1);
++    return widget;
++}
++
++// Tiles on the card colour; the icon in the accent on its soft square
++void SettingsPage::style_tiles()
++{
++    const Md3 m = this->arbiter.theme().scheme();
++    const double scale = this->arbiter.layout().scale;
++    const QString sheet = QString(
++        "QPushButton { background-color: %1; border: none; border-radius: %3px; }"
++        "QPushButton:pressed { background-color: %2; }")
++        .arg(m.surface_container_low.name(), m.surface_container_high.name()).arg(int(24 * scale));
++    for (auto tile : this->tiles)
++        tile->setStyleSheet(sheet);
++    const int size = int(68 * scale), glyph = int(38 * scale);
++    for (auto icon : this->tile_icons) {
++        QPixmap pixmap(size * 2, size * 2);
++        pixmap.fill(Qt::transparent);
++        QPainter painter(&pixmap);
++        painter.setRenderHint(QPainter::Antialiasing);
++        painter.setPen(Qt::NoPen);
++        painter.setBrush(m.primary_container);
++        painter.drawRoundedRect(QRectF(0, 0, size * 2, size * 2), size * 0.6, size * 0.6);
++        QImage image(glyph * 2, glyph * 2, QImage::Format_ARGB32_Premultiplied);
++        image.fill(Qt::transparent);
++        {
++            QPainter p(&image);
++            QSvgRenderer(QString(":/icons/%1.svg").arg(icon->objectName())).render(&p);
++            p.setCompositionMode(QPainter::CompositionMode_SourceIn);
++            p.fillRect(image.rect(), m.on_primary_container);
++        }
++        painter.drawImage(QPointF(size - glyph, size - glyph), image);
++        painter.end();
++        pixmap.setDevicePixelRatio(2);
++        icon->setPixmap(pixmap);
++    }
++}
++
+ void SettingsPage::show_tab(int index)
+ {
+-    if (!this->tab_strip)
++    if (!this->tab_header)
+         return;
+-    this->tab_strip->setCurrentIndex(index);
+-    // Scroll the strip so the selected tab, and a bit of its neighbours, show
+-    const QRect r = this->tab_strip->tabRect(index);
+-    this->tab_scroller->ensureVisible(r.center().x(), r.center().y(), r.width() / 2 + r.width() / 3, 0);
++    this->back->setVisible(index > 0);
++    this->title->setText(index > 0 ? this->categories.value(index - 1).name : "Settings");
++    this->title->setContentsMargins(index > 0 ? 0 : int(8 * this->arbiter.layout().scale), 0, 0, 0);
+ }
+ 
+ // QTabWidget lays its page stack over the whole widget (the tab bar is
+@@ -109,12 +201,6 @@ void SettingsPage::place_tab_strip()
+ {
+     if (!this->tab_header)
+         return;
+-    const QSize hint = this->tab_strip->sizeHint();
+-    if (this->tab_strip->size() != hint)
+-        this->tab_strip->resize(hint);
+-    if (this->tab_scroller->height() != hint.height())
+-        this->tab_scroller->setFixedHeight(hint.height());
+-
+     const int height = this->tab_header->sizeHint().height();
+     const QRect top(0, 0, this->width(), height);
+     if (this->tab_header->geometry() != top)
+@@ -141,7 +227,7 @@ bool SettingsPage::event(QEvent *event)
+         case QEvent::StyleChange:
+             // A theme or scale change resizes the tabs once they're re-polished
+             this->place_tab_strip();
+-            QTimer::singleShot(0, this, [this]{ this->place_tab_strip(); this->show_tab(this->currentIndex()); });
++            QTimer::singleShot(0, this, [this]{ this->place_tab_strip(); });
+             break;
+         default:
+             break;
+-- 
+2.43.0
+

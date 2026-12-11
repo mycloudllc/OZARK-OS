@@ -4,20 +4,37 @@
 
 TrailCommand::~TrailCommand()
 {
-    delete main_;  // also removes the tab from the Vehicle page
+    delete main_;  // also removes the tab from the page
 }
 
 QList<QWidget *> TrailCommand::widgets()
 {
+    start();
     QList<QWidget *> tabs;
     if (main_) tabs.append(main_);
     return tabs;
 }
 
-bool TrailCommand::init(ICANBus *)
+// Unloaded from the Accessories page (its settings): the tab goes with it
+void TrailCommand::remove_widget(int)
 {
-    if (main_) return true;
+    main_.clear();
+}
+
+void TrailCommand::start()
+{
+    if (main_) return;
     main_ = new tc::Main;
+
+    // As a vehicle plugin its settings were under Vehicle/: carry the hub over once
+    if (!settings.contains("TrailCommand/host")) {
+        QSettings old(qApp->organizationName(), "plugins");
+        old.beginGroup("Vehicle");
+        old.beginGroup("TrailCommand");
+        for (const QString &key : old.childKeys())
+            settings.setValue("TrailCommand/" + key, old.value(key));
+        settings.sync();
+    }
 
     // saved connection (Dash keeps plugin settings in its own settings file)
     tc::Hub hub;
@@ -39,5 +56,4 @@ bool TrailCommand::init(ICANBus *)
         settings.sync();
     };
     main_->client()->setHub(hub);
-    return true;
 }

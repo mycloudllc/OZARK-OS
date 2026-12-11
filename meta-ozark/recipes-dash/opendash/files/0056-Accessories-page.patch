@@ -1,0 +1,119 @@
+From afb87f4b19d26bd816f15e1a0ca3fc607aa32755 Mon Sep 17 00:00:00 2001
+From: Ozark OS <dev@ozark.local>
+Date: Fri, 11 Dec 2026 08:37:24 -0600
+Subject: [PATCH] Launcher is Accessories; TrailCommand moves there from
+ Vehicle
+
+The page holds the accessories' plugins (Lighting, TrailCommand). A radio
+whose Vehicle page had TrailCommand gets it on Accessories instead. A long
+rail name shrinks to fit rather than widening the rail.
+---
+ include/app/pages/vehicle.hpp |  2 +-
+ src/app/config.cpp            |  8 ++++++++
+ src/app/pages/launcher.cpp    |  4 ++--
+ src/app/pages/overview.cpp    |  4 ++--
+ src/app/window.cpp            | 12 +++++++++++-
+ 5 files changed, 24 insertions(+), 6 deletions(-)
+
+diff --git a/include/app/pages/vehicle.hpp b/include/app/pages/vehicle.hpp
+index 7d73326..e52cf55 100644
+--- a/include/app/pages/vehicle.hpp
++++ b/include/app/pages/vehicle.hpp
+@@ -13,7 +13,7 @@ class Config;
+ 
+ // The car, from the vehicle service (ozark-vehicled, through VehicleClient):
+ // live gauges, trouble codes (read and clear), tire pressures, then any
+-// vehicle plugin's tabs (TrailCommand). The service owns the OBD adapter, so
++// vehicle plugin's tabs (TrailCommand is on Accessories now). The service owns the OBD adapter, so
+ // Dash no longer opens one itself; it's set up in Settings > Vehicle.
+ // Also: switches to dark mode and night brightness while the headlights are
+ // on, when the illumination input is wired and that's turned on.
+diff --git a/src/app/config.cpp b/src/app/config.cpp
+index 19b0530..e7c6921 100644
+--- a/src/app/config.cpp
++++ b/src/app/config.cpp
+@@ -35,6 +35,14 @@ Config::Config()
+     for (auto key : this->settings.childKeys())
+         this->launcher_plugins.append(this->settings.value(key, QString()).toString());
+     this->settings.endGroup();
++
++    // Ozark OS: TrailCommand moved from the Vehicle page to Accessories (a
++    // launcher plugin now). A radio set up before keeps it, on its new page.
++    if (this->vehicle_plugin == "trailcommand") {
++        this->set_vehicle_plugin("unloader");
++        if (!this->launcher_plugins.contains("trailcommand"))
++            this->set_launcher_plugin("trailcommand");
++    }
+ }
+ 
+ Config *Config::get_instance()
+diff --git a/src/app/pages/launcher.cpp b/src/app/pages/launcher.cpp
+index d2bc520..681bc5c 100644
+--- a/src/app/pages/launcher.cpp
++++ b/src/app/pages/launcher.cpp
+@@ -103,7 +103,7 @@ QWidget *LauncherPlugins::dialog_body()
+ 
+ LauncherPage::LauncherPage(Arbiter &arbiter, QWidget *parent)
+     : QStackedWidget(parent)
+-    , Page(arbiter, "Launcher", "widgets", true, this)
++    , Page(arbiter, "Accessories", "widgets", true, this)
+ {
+ }
+ 
+@@ -125,7 +125,7 @@ QWidget *LauncherPage::load_msg()
+     QVBoxLayout *layout = new QVBoxLayout(widget);
+     layout->setContentsMargins(0, 0, 0, 0);
+ 
+-    QLabel *label = new QLabel("Load Launcher Plugin", widget);
++    QLabel *label = new QLabel("No accessories yet: add one with the settings button", widget);
+     label->setAlignment(Qt::AlignCenter);
+ 
+     QHBoxLayout *layout2 = new QHBoxLayout();
+diff --git a/src/app/pages/overview.cpp b/src/app/pages/overview.cpp
+index 4792d31..b322f5e 100644
+--- a/src/app/pages/overview.cpp
++++ b/src/app/pages/overview.cpp
+@@ -514,7 +514,7 @@ QFrame *OverviewPage::lights()
+     const double s = this->arbiter.layout().scale;
+     auto card = this->card();
+     this->lights_card = card;
+-    connect(static_cast<TapCard *>(card), &TapCard::tapped, this, [this] { this->open("Launcher"); });
++    connect(static_cast<TapCard *>(card), &TapCard::tapped, this, [this] { this->open("Accessories"); });
+     auto layout = new QVBoxLayout(card);
+     layout->setContentsMargins(int(18 * s), int(8 * s), int(10 * s), int(16 * s));
+     layout->setSpacing(int(6 * s));
+@@ -526,7 +526,7 @@ QFrame *OverviewPage::lights()
+     title->setFont(f);
+     head->addWidget(title, 1);
+     auto all = this->see_all();
+-    connect(all, &QPushButton::clicked, this, [this] { this->open("Launcher"); });
++    connect(all, &QPushButton::clicked, this, [this] { this->open("Accessories"); });
+     head->addWidget(all);
+     layout->addLayout(head);
+ 
+diff --git a/src/app/window.cpp b/src/app/window.cpp
+index 95dfa5b..b74c846 100644
+--- a/src/app/window.cpp
++++ b/src/app/window.cpp
+@@ -124,7 +124,17 @@ void Dash::init()
+         column->addWidget(button);
+         auto name = new QLabel(page->name() == "Android Auto" ? "Auto" : page->name());
+         name->setAlignment(Qt::AlignHCenter);
+-        name->setFont(this->arbiter.forge().font(9));
++        // A long name (Accessories) gets smaller rather than widening the rail:
++        // no wider than "Overview", in bold as it's shown
++        QFont small = this->arbiter.forge().font(9);
++        QFont bold = small;
++        bold.setBold(true);
++        const int room = QFontMetrics(bold).horizontalAdvance("Overview");
++        while (bold.pointSizeF() > 6 && QFontMetrics(bold).horizontalAdvance(name->text()) > room) {
++            bold.setPointSizeF(bold.pointSizeF() - 0.25);
++            small.setPointSizeF(bold.pointSizeF());
++        }
++        name->setFont(small);
+         name->setVisible(false);
+         column->addWidget(name);
+         connect(button, &QPushButton::toggled, name, &QLabel::setVisible);
+-- 
+2.43.0
+

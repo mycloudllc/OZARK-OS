@@ -26,7 +26,7 @@
 #include <QTimer>
 #include <functional>
 
-#include "plugins/vehicle_plugin.hpp"
+#include "plugins/launcher_plugin.hpp"
 
 static int pass = 0, fail = 0;
 static QString shotDir;
@@ -123,8 +123,8 @@ int main(int argc, char **argv)
         QSettings plugins("tc-test", "plugins");
         plugins.clear();
         if (offline) {
-            plugins.setValue("Vehicle/TrailCommand/host", "127.0.0.1");
-            plugins.setValue("Vehicle/TrailCommand/port", port.toInt());
+            plugins.setValue("Launcher/TrailCommand/host", "127.0.0.1");
+            plugins.setValue("Launcher/TrailCommand/port", port.toInt());
         }
         plugins.sync();
     }
@@ -158,12 +158,11 @@ int main(int argc, char **argv)
         fakeDash.move(0, 520);
         fakeDash.show();
     }
-    QPluginLoader loader("plugins/vehicle/libtrailcommand.so");
-    auto *plugin = qobject_cast<VehiclePlugin *>(loader.instance());
-    ok("plugin loads through QPluginLoader as a VehiclePlugin", plugin != nullptr, loader.errorString());
+    QPluginLoader loader("plugins/launcher/libtrailcommand.so");
+    auto *plugin = qobject_cast<LauncherPlugin *>(loader.instance());
+    ok("plugin loads through QPluginLoader as a LauncherPlugin", plugin != nullptr, loader.errorString());
     if (!plugin) return 1;
     plugin->dashize(nullptr);
-    ok("init succeeds", plugin->init(nullptr));
     QTabWidget tabs;
     QWidget *main = plugin->widgets().value(0);
     ok("one tab titled TrailCommand", plugin->widgets().size() == 1 && main && main->objectName() == "TrailCommand");
@@ -228,7 +227,7 @@ int main(int argc, char **argv)
     ok("hub is listed with its hostname and version", firstItem.contains("v0.1.0") && firstItem.contains("127.0.0.1:" + port), firstItem);
     ok("link goes live", waitFor([&] { return visibleByName(&fakeDash, "^TrailCommand hub: connected to 127\\.0\\.0\\.1"); }, 10000));
     QSettings saved("tc-test", "plugins");
-    ok("connection is remembered for next start", saved.value("Vehicle/TrailCommand/host").toString() == "127.0.0.1" && saved.value("Vehicle/TrailCommand/port").toInt() == port.toInt());
+    ok("connection is remembered for next start", saved.value("Launcher/TrailCommand/host").toString() == "127.0.0.1" && saved.value("Launcher/TrailCommand/port").toInt() == port.toInt());
 
     printf("OVERVIEW\n");
     wait(2500);

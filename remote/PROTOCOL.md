@@ -112,7 +112,7 @@ State (`state.get`'s `dash`, and the `dash.state` event):
 
 ```json
 {"volume": 30, "brightness": 255, "mode": "dark", "color": "#1a73e8",
- "page": "Media", "pages": ["Android Auto", "Media", "Vehicle", "Camera", "Launcher", "Settings"],
+ "page": "Media", "pages": ["Android Auto", "Media", "Vehicle", "Camera", "Accessories", "Settings"],
  "media": {"active": "radio", "radio": {...}, "bluetooth": {...}, "local": {...}}}
 ```
 

@@ -1,0 +1,739 @@
+From c17b0aa54f5d5319e55b50dac48b479d568a2a9f Mon Sep 17 00:00:00 2001
+From: Ozark OS <dev@ozark.local>
+Date: Fri, 11 Dec 2026 08:51:06 -0600
+Subject: [PATCH] Camera: the picture fills the page; a new connect page
+
+Connected, the picture fills the page with the camera's name and round
+controls over it: guide lines, mirror, next camera, settings, close. Not
+connected: a centred page to choose a USB or network camera, connect, look
+again, and reconnect by itself. GStreamer is set up when the page is made
+(connecting before Android Auto's projection had started crashed), and the
+old picture goes when its stream stops. A network address of test:<pattern>
+shows GStreamer's test picture.
+---
+ assets/icons/flip.svg        |   4 +
+ assets/icons/guides.svg      |   4 +
+ assets/icons/swap_horiz.svg  |   4 +
+ assets/resources.qrc         |   3 +
+ include/app/pages/camera.hpp |  20 ++
+ src/app/pages/camera.cpp     | 419 +++++++++++++++++++++++++++--------
+ 6 files changed, 357 insertions(+), 97 deletions(-)
+ create mode 100644 assets/icons/flip.svg
+ create mode 100644 assets/icons/guides.svg
+ create mode 100644 assets/icons/swap_horiz.svg
+
+diff --git a/assets/icons/flip.svg b/assets/icons/flip.svg
+new file mode 100644
+index 0000000..7ad43d3
+--- /dev/null
++++ b/assets/icons/flip.svg
+@@ -0,0 +1,4 @@
++<svg xmlns="http://www.w3.org/2000/svg" height="24" width="24" viewBox="0 0 24 24">
++    <path fill="none" d="M0 0h24v24H0z"/>
++    <path d="M15 21h2v-2h-2v2zm4-12h2V7h-2v2zM3 5v14c0 1.1.9 2 2 2h4v-2H5V5h4V3H5c-1.1 0-2 .9-2 2zm16-2v2h2c0-1.1-.9-2-2-2zm-8 20h2V1h-2v22zm8-6h2v-2h-2v2zM15 5h2V3h-2v2zm4 8h2v-2h-2v2zm0 8c1.1 0 2-.9 2-2h-2v2z"/>
++</svg>
+diff --git a/assets/icons/guides.svg b/assets/icons/guides.svg
+new file mode 100644
+index 0000000..b786c5a
+--- /dev/null
++++ b/assets/icons/guides.svg
+@@ -0,0 +1,4 @@
++<svg xmlns="http://www.w3.org/2000/svg" height="24" width="24" viewBox="0 0 24 24">
++    <path fill="none" d="M0 0h24v24H0z"/>
++    <path d="M8.2 3h2l-4.1 18h-2zM13.8 3h2l4.1 18h-2zM6.6 16h10.8l.45 2H6.15zM8.1 9.5h7.8l.35 1.8H7.75z"/>
++</svg>
+diff --git a/assets/icons/swap_horiz.svg b/assets/icons/swap_horiz.svg
+new file mode 100644
+index 0000000..192bfef
+--- /dev/null
++++ b/assets/icons/swap_horiz.svg
+@@ -0,0 +1,4 @@
++<svg xmlns="http://www.w3.org/2000/svg" height="24" width="24" viewBox="0 0 24 24">
++    <path fill="none" d="M0 0h24v24H0z"/>
++    <path d="M6.99 11L3 15l3.99 4v-3H14v-2H6.99v-3zM21 9l-3.99-4v3H10v2h7.01v3L21 9z"/>
++</svg>
+diff --git a/assets/resources.qrc b/assets/resources.qrc
+index fa294ff..c660d08 100644
+--- a/assets/resources.qrc
++++ b/assets/resources.qrc
+@@ -55,6 +55,9 @@
+         <file>icons/developer_board.svg</file>
+         <file>icons/keyboard.svg</file>
+         <file>icons/camera.svg</file>
++        <file>icons/flip.svg</file>
++        <file>icons/swap_horiz.svg</file>
++        <file>icons/guides.svg</file>
+         <file>icons/dark_mode.svg</file>
+         <file>icons/android_auto.svg</file>
+         <file>icons/android_auto_color.svg</file>
+diff --git a/include/app/pages/camera.hpp b/include/app/pages/camera.hpp
+index 3d35e8e..bd2b41b 100644
+--- a/include/app/pages/camera.hpp
++++ b/include/app/pages/camera.hpp
+@@ -32,6 +32,7 @@
+ #include <QtQuickWidgets/QQuickWidget>
+ 
+ #include "app/config.hpp"
++#include "app/widgets/dialog.hpp"
+ #include "DashLog.hpp"
+ 
+ #include "app/pages/page.hpp"
+@@ -47,6 +48,8 @@ class CameraPage : public QWidget, public Page {
+     void init() override;
+ 
+    private:
++    // Where the picture goes: it fills the page, with the camera's name and
++    // the controls floating over it (place_overlay)
+     class VideoContainer : public QWidget {
+        public:
+         VideoContainer(QWidget *parent = nullptr, CameraPage *page = nullptr);
+@@ -75,6 +78,13 @@ class CameraPage : public QWidget, public Page {
+     };
+ 
+     QWidget *connect_widget();
++    QWidget *overlay(QWidget *container, bool network);
++    void place_overlay(QWidget *container);
++    QPushButton *float_button(const QString &icon, QWidget *parent, bool checkable = false);
++    void style_floats();
++    void update_empty_text();
++    void restart();
++    bool mirror() const;
+     QWidget *network_camera_widget();
+     QWidget *local_camera_widget();
+     QWidget *local_cam_selector();
+@@ -91,6 +101,16 @@ class CameraPage : public QWidget, public Page {
+ 
+     Config *config;
+     QLabel *status;
++    QLabel *title;
++    QLabel *hint;
++    QLabel *local_cam_label;
++    QPushButton *look_again;
++    QList<QPushButton *> floats;      // the controls over the picture
++    QList<QPushButton *> guide_buttons;
++    QList<QPushButton *> mirror_buttons;
++    QList<QPushButton *> swap_buttons;
++    QList<QLabel *> name_labels;
++    Dialog *settings_dialog;
+     QMediaPlayer *player;
+     QList<QPair<QString, QString>> local_cams;
+     QComboBox *cams_dropdown;
+diff --git a/src/app/pages/camera.cpp b/src/app/pages/camera.cpp
+index dd1de83..fac4cbf 100644
+--- a/src/app/pages/camera.cpp
++++ b/src/app/pages/camera.cpp
+@@ -3,10 +3,15 @@
+ #include <QCameraInfo>
+ #include <QCameraImageCapture>
+ #include <QTimer>
++#include <QPainter>
++#include <QSvgRenderer>
++#include <QButtonGroup>
+ 
+ #include "app/arbiter.hpp"
+ #include "app/session.hpp"
+ #include "app/window.hpp"
++#include "app/md3.hpp"
++#include "app/widgets/switch.hpp"
+ 
+ #include "app/pages/camera.hpp"
+ 
+@@ -18,6 +23,9 @@ CameraPage::CameraPage(Arbiter &arbiter, QWidget *parent)
+ 
+ void CameraPage::init()
+ {
++    // GStreamer must be set up before a pipeline is made; nothing else did it
++    // until Android Auto's projection started (connecting first crashed)
++    QGst::init(nullptr, nullptr);
+     this->player = new QMediaPlayer(this);
+     this->local_cam = nullptr;
+     this->local_index = 0;
+@@ -25,6 +33,8 @@ void CameraPage::init()
+     connect(this->reconnect_timer, &QTimer::timeout, this, &CameraPage::count_down);
+ 
+     this->config = Config::get_instance();
++    this->settings_dialog = new Dialog(this->arbiter, true, this->window());
++    this->settings_dialog->set_body(new CameraPage::Settings(this->arbiter, this));
+ 
+     QStackedLayout *layout = new QStackedLayout(this);
+     layout->setContentsMargins(0, 0, 0, 0);
+@@ -48,6 +58,11 @@ void CameraPage::init()
+ 
+     videoContainer_ = nullptr;
+     videoWidget_ = nullptr;
++    vidPipeline_ = nullptr;
++
++    this->style_floats();
++    connect(&this->arbiter, &Arbiter::mode_changed, this, [this] { this->style_floats(); });
++    connect(&this->arbiter, &Arbiter::color_changed, this, [this] { this->style_floats(); });
+ 
+     // Write camera_overlay to /tmp so that we can later point gstreamer to it
+     if (QFile::exists("/tmp/dash_camera_overlay.svg"))
+@@ -76,6 +91,8 @@ void CameraPage::init_gstreamer_pipeline(std::string desc, bool sync)
+ 
+     GError *error = nullptr;
+     std::string pipeline = desc;
++    if (this->mirror())
++        pipeline += " ! videoconvert ! videoflip method=horizontal-flip";
+     if (this->config->get_cam_overlay()) {
+         double width = this->config->get_cam_overlay_width() / 100.0;
+         double height = this->config->get_cam_overlay_height() / 100.0;
+@@ -104,74 +121,158 @@ void CameraPage::init_gstreamer_pipeline(std::string desc, bool sync)
+     gst_element_link(capsFilter, GST_ELEMENT(sink));
+ }
+ 
++// Nothing showing: what to connect (a USB camera or a network stream), and
++// connect, look again, reconnect by itself
+ QWidget *CameraPage::connect_widget()
+ {
++    const double scale = this->arbiter.layout().scale;
+     QWidget *widget = new QWidget(this);
+     QVBoxLayout *layout = new QVBoxLayout(widget);
+     layout->setContentsMargins(0, 0, 0, 0);
+ 
+-    QPushButton *settings_button = new QPushButton(this);
++    QPushButton *settings_button = new QPushButton(widget);
+     settings_button->setFlat(true);
+     this->arbiter.forge().iconize("settings", settings_button, 24);
++    connect(settings_button, &QPushButton::clicked, [this] { this->settings_dialog->open(); });
++    QHBoxLayout *top = new QHBoxLayout();
++    top->addStretch();
++    top->addWidget(settings_button);
++    layout->addLayout(top);
++
++    QWidget *column_widget = new QWidget(widget);
++    column_widget->setMaximumWidth(int(660 * scale));
++    QVBoxLayout *column = new QVBoxLayout(column_widget);
++    column->setSpacing(int(8 * scale));
++
++    // The camera, big, on a raised tile
++    QFrame *tile = new QFrame(column_widget);
++    tile->setProperty("md", "card-high");
++    tile->setFixedSize(int(88 * scale), int(88 * scale));
++    QVBoxLayout *tile_layout = new QVBoxLayout(tile);
++    QPushButton *camera_icon = new QPushButton(tile);
++    camera_icon->setFlat(true);
++    camera_icon->setAttribute(Qt::WA_TransparentForMouseEvents);
++    this->arbiter.forge().iconize("camera", camera_icon, 44);
++    tile_layout->addWidget(camera_icon, 0, Qt::AlignCenter);
++    column->addWidget(tile, 0, Qt::AlignHCenter);
++
++    this->title = new QLabel(column_widget);
++    QFont title_font = this->arbiter.forge().font(17);
++    title_font.setBold(true);
++    this->title->setFont(title_font);
++    this->title->setAlignment(Qt::AlignCenter);
++    column->addWidget(this->title);
++
++    this->hint = new QLabel(column_widget);
++    this->hint->setFont(this->arbiter.forge().font(11));
++    this->hint->setProperty("muted", true);
++    this->hint->setWordWrap(true);
++    this->hint->setAlignment(Qt::AlignCenter);
++    column->addWidget(this->hint);
++
++    // USB or network
++    QHBoxLayout *kind_row = new QHBoxLayout();
++    kind_row->setSpacing(0);
++    QButtonGroup *kinds = new QButtonGroup(column_widget);
++    QPushButton *usb = new QPushButton("USB camera", column_widget);
++    QPushButton *network = new QPushButton("Network camera", column_widget);
++    usb->setProperty("segment", "first");
++    network->setProperty("segment", "last");
++    for (QPushButton *b : {usb, network}) {
++        b->setCheckable(true);
++        b->setFont(this->arbiter.forge().font(12));
++        kinds->addButton(b);
++        kind_row->addWidget(b);
++    }
++    column->addLayout(kind_row);
++    column->setAlignment(kind_row, Qt::AlignHCenter);
+ 
+-    QHBoxLayout *layout2 = new QHBoxLayout();
+-    layout2->setContentsMargins(0, 0, 0, 0);
+-    layout2->setSpacing(0);
+-    layout2->addStretch();
+-    layout2->addWidget(settings_button);
+-    layout->addLayout(layout2);
+-    QLabel *label = new QLabel("Connect Camera", widget);
+-
+-    this->status = new QLabel(widget);
+-
+-    QWidget *cam_stack_widget = new QWidget(widget);
++    QWidget *cam_stack_widget = new QWidget(column_widget);
+     QStackedLayout *cam_stack = new QStackedLayout(cam_stack_widget);
+     cam_stack->addWidget(this->local_cam_selector());
+     cam_stack->addWidget(this->network_cam_selector());
+-
+-    QCheckBox *auto_reconnect_toggle = new QCheckBox("Automatically Reconnect", this);
+-    auto_reconnect_toggle->setLayoutDirection(Qt::RightToLeft);
+-    auto_reconnect_toggle->setChecked(this->config->get_cam_autoconnect());
+-    connect(auto_reconnect_toggle, &QCheckBox::toggled, [this](bool checked){
++    column->addWidget(cam_stack_widget);
++
++    this->status = new QLabel(column_widget);
++    this->status->setFont(this->arbiter.forge().font(12));
++    this->status->setAlignment(Qt::AlignCenter);
++    this->status->setWordWrap(true);
++    this->status->hide();  // shown only when there's something to say
++    column->addWidget(this->status);
++
++    QHBoxLayout *buttons = new QHBoxLayout();
++    buttons->setSpacing(int(12 * scale));
++    QPushButton *connect_button = this->connect_button();
++    buttons->addWidget(connect_button);
++    this->look_again = new QPushButton("Look again", column_widget);
++    this->look_again->setProperty("md", "tonal");
++    this->look_again->setFont(this->arbiter.forge().font(13));
++    connect(this->look_again, &QPushButton::clicked, this, [this] {
++        this->populate_local_cams();
++        this->local_cam_label->setText(this->local_cams.at(this->local_index).first);
++        this->status->clear(); this->status->hide();
++        this->update_empty_text();
++    });
++    buttons->addWidget(this->look_again);
++    column->addLayout(buttons);
++    column->setAlignment(buttons, Qt::AlignHCenter);
++
++    // Reconnect by itself (after a camera drops out)
++    QFrame *reconnect = new QFrame(column_widget);
++    reconnect->setProperty("md", "card");
++    QHBoxLayout *reconnect_row = new QHBoxLayout(reconnect);
++    reconnect_row->setContentsMargins(int(16 * scale), int(8 * scale), int(16 * scale), int(8 * scale));
++    Switch *auto_reconnect = new Switch(reconnect);
++    auto_reconnect->scale(scale);
++    auto_reconnect->setChecked(this->config->get_cam_autoconnect());
++    reconnect_row->addWidget(auto_reconnect);
++    QLabel *reconnect_label = new QLabel("Reconnect by itself", reconnect);
++    reconnect_label->setFont(this->arbiter.forge().font(12));
++    reconnect_row->addWidget(reconnect_label);
++    connect(auto_reconnect, &Switch::stateChanged, [this](bool checked) {
+         this->config->set_cam_autoconnect(checked);
+-        if (!checked) emit autoconnect_disabled(); });
+-    connect(this, &CameraPage::autoconnect_disabled, [auto_reconnect_toggle, this]{
++        if (!checked)
++            emit autoconnect_disabled();
++    });
++    connect(this, &CameraPage::autoconnect_disabled, [auto_reconnect, this] {
+         this->reconnect_timer->stop();
+         this->config->set_cam_autoconnect(false);
+-        auto_reconnect_toggle->setChecked(false);
++        auto_reconnect->setChecked(false);
+     });
++    column->addWidget(reconnect, 0, Qt::AlignHCenter);
++
++    auto set_network = [this, cam_stack](bool on) {
++        cam_stack->setCurrentIndex(on ? 1 : 0);
++        this->look_again->setVisible(!on);
++        this->status->clear(); this->status->hide();
++        this->config->set_cam_is_network(on);
++        this->update_empty_text();
++    };
++    connect(network, &QPushButton::toggled, this, set_network);
++    (this->config->get_cam_is_network() ? network : usb)->setChecked(true);
++    set_network(this->config->get_cam_is_network());
+ 
+-    QCheckBox *network_toggle = new QCheckBox("Network", this);
+-    connect(network_toggle, &QCheckBox::toggled, [this, cam_stack](bool checked){
+-        cam_stack->setCurrentIndex(checked ? 1 : 0);
+-        this->status->clear();
+-        this->config->set_cam_is_network(checked);
+-    });
+-    network_toggle->setChecked(this->config->get_cam_is_network());
+-
+-    QWidget *checkboxes_widget = new QWidget(this);
+-    QHBoxLayout *checkboxes = new QHBoxLayout(checkboxes_widget);
+-    checkboxes->addWidget(network_toggle);
+-    checkboxes->addStretch();
+-    checkboxes->addWidget(auto_reconnect_toggle);
+-
+-    layout->addStretch();
+-    layout->addWidget(label, 0, Qt::AlignCenter);
+-    layout->addStretch();
+-    layout->addWidget(cam_stack_widget);
+-    layout->addWidget(this->status, 0, Qt::AlignCenter);
+-    layout->addStretch();
+-    layout->addWidget(this->connect_button(), 0, Qt::AlignCenter);
+-    layout->addStretch();
+-    layout->addWidget(checkboxes_widget);
+-
+-    Dialog *dialog = new Dialog(this->arbiter, true, this->window());
+-    dialog->set_body(new CameraPage::Settings(this->arbiter, this));
+-    connect(settings_button, &QPushButton::clicked, [dialog]{ dialog->open(); });
++    layout->addStretch(2);
++    layout->addWidget(column_widget, 0, Qt::AlignHCenter);
++    layout->addStretch(3);
+ 
+     return widget;
+ }
+ 
++// The title and hint for what's (not) there
++void CameraPage::update_empty_text()
++{
++    const bool network = this->config->get_cam_is_network();
++    const bool none = !network && (this->local_cams.isEmpty() || this->local_cams.first().second.isEmpty());
++    this->title->setText(none ? "No camera connected" : "Connect a camera");
++    if (network)
++        this->hint->setText("Type the camera's stream address (it starts with rtsp://), then connect.");
++    else if (none)
++        this->hint->setText("Plug a USB camera into the radio and tap Look again, or choose a network camera.");
++    else
++        this->hint->setText("Choose the camera, then connect. The arrows go through the cameras plugged in.");
++}
++
+ CameraPage::VideoContainer::VideoContainer(QWidget *parent, CameraPage *page) : QWidget(parent)
+ {
+     this->page = page;
+@@ -180,8 +281,9 @@ CameraPage::VideoContainer::VideoContainer(QWidget *parent, CameraPage *page) :
+ void CameraPage::VideoContainer::resizeEvent(QResizeEvent *event)
+ {
+     QWidget::resizeEvent(event);
+-    if ((this->page->videoWidget_ != nullptr) && (this->page->videoContainer_ != nullptr))
++    if ((this->page->videoWidget_ != nullptr) && (this->page->videoContainer_ == this))
+         this->page->videoWidget_->resize(event->size());
++    this->page->place_overlay(this);
+     DASH_LOG(info) << "[CameraPage] videoContainer resized";
+ }
+ 
+@@ -312,23 +414,9 @@ QWidget *CameraPage::local_camera_widget()
+     QWidget *widget = new QWidget(this);
+     QVBoxLayout *layout = new QVBoxLayout(widget);
+     layout->setContentsMargins(0, 0, 0, 0);
+-    layout->setSpacing(0);
+-
+-    QPushButton *disconnect = new QPushButton(widget);
+-    disconnect->setFlat(true);
+-    connect(disconnect, &QPushButton::clicked, [this]{
+-        this->status->setText(QString());
+-        emit autoconnect_disabled();
+-        emit disconnected();
+-        this->local_cam = nullptr;
+-    });
+-    this->arbiter.forge().iconize("close", disconnect, 16);
+-    layout->addWidget(disconnect, 0, Qt::AlignRight);
+-
+     this->local_video_widget = new CameraPage::VideoContainer(widget, this);
+-
++    this->overlay(this->local_video_widget, false);
+     layout->addWidget(this->local_video_widget);
+-
+     return widget;
+ }
+ 
+@@ -337,28 +425,160 @@ QWidget *CameraPage::network_camera_widget()
+     QWidget *widget = new QWidget(this);
+     QVBoxLayout *layout = new QVBoxLayout(widget);
+     layout->setContentsMargins(0, 0, 0, 0);
+-    layout->setSpacing(0);
++    this->remote_video_widget = new CameraPage::VideoContainer(widget, this);
++    this->overlay(this->remote_video_widget, true);
++    layout->addWidget(this->remote_video_widget);
++    return widget;
++}
++
++// A round button over the picture: a white icon on a dark glass disc, the
++// accent when it's on
++QPushButton *CameraPage::float_button(const QString &icon, QWidget *parent, bool checkable)
++{
++    const int size = int(56 * this->arbiter.layout().scale);
++    auto button = new QPushButton(parent);
++    button->setCheckable(checkable);
++    button->setFixedSize(size, size);
++    button->setFocusPolicy(Qt::NoFocus);
++
++    QSvgRenderer svg(QString(":/icons/%1.svg").arg(icon));
++    const int px = int(size * 0.46);
++    QImage image(px * 2, px * 2, QImage::Format_ARGB32_Premultiplied);
++    image.fill(Qt::transparent);
++    {
++        QPainter painter(&image);
++        svg.render(&painter);
++        painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
++        painter.fillRect(image.rect(), Qt::white);
++    }
++    button->setIcon(QIcon(QPixmap::fromImage(image)));
++    button->setIconSize(QSize(px, px));
++    this->floats.append(button);
++    return button;
++}
+ 
+-    QPushButton *disconnect = new QPushButton(widget);
+-    disconnect->setFlat(true);
+-    connect(disconnect, &QPushButton::clicked, [this]{
++void CameraPage::style_floats()
++{
++    const Md3 m = this->arbiter.theme().scheme();
++    const int radius = int(28 * this->arbiter.layout().scale);
++    const QString sheet = QString(
++        "QPushButton { background-color: rgba(18, 20, 24, 185); border: none; border-radius: %1px; padding: 0; }"
++        "QPushButton:pressed { background-color: rgba(60, 64, 70, 220); }"
++        "QPushButton:checked { background-color: %2; }").arg(radius).arg(m.primary.name());
++    for (QPushButton *button : this->floats)
++        button->setStyleSheet(sheet);
++    for (QLabel *label : this->name_labels)
++        label->setStyleSheet(QString("QLabel { color: white; background-color: rgba(18, 20, 24, 185); border-radius: %1px; padding: %2px %3px; }")
++                                 .arg(int(18 * this->arbiter.layout().scale)).arg(int(6 * this->arbiter.layout().scale)).arg(int(14 * this->arbiter.layout().scale)));
++}
++
++// The camera's name at the top left; guide lines, mirror, next camera,
++// settings and close at the top right
++QWidget *CameraPage::overlay(QWidget *container, bool network)
++{
++    const double scale = this->arbiter.layout().scale;
++    QLabel *name = new QLabel(container);
++    name->setObjectName("overlay-left");
++    name->setFont(this->arbiter.forge().font(12));
++    this->name_labels.append(name);
++    connect(this, network ? &CameraPage::connected_network : &CameraPage::connected_local, name, [this, name, network] {
++        QString text = network ? this->config->get_cam_network_url() : this->local_cams.value(this->local_index).first;
++        text = text.section(" at ", 0, 0);
++        const QString shown = QFontMetrics(name->font()).elidedText(text, Qt::ElideMiddle, int(420 * this->arbiter.layout().scale));
++        name->setText(QString("<span style=\"color: #ff5449\">&#9679;</span>&nbsp; %1").arg(shown.toHtmlEscaped()));
++        name->adjustSize();
++    });
++
++    QWidget *controls = new QWidget(container);
++    controls->setObjectName("overlay-right");
++    QHBoxLayout *row = new QHBoxLayout(controls);
++    row->setContentsMargins(0, 0, 0, 0);
++    row->setSpacing(int(10 * scale));
++
++    QPushButton *guides = this->float_button("guides", controls, true);
++    guides->setChecked(this->config->get_cam_overlay());
++    this->guide_buttons.append(guides);
++    connect(guides, &QPushButton::clicked, this, [this](bool on) {
++        this->config->set_cam_overlay(on);
++        for (QPushButton *b : this->guide_buttons)
++            b->setChecked(on);
++        this->restart();
++    });
++    row->addWidget(guides);
++
++    QPushButton *flip = this->float_button("flip", controls, true);
++    flip->setChecked(this->mirror());
++    this->mirror_buttons.append(flip);
++    connect(flip, &QPushButton::clicked, this, [this](bool on) {
++        this->arbiter.settings().setValue("Pages/Camera/mirror", on);
++        for (QPushButton *b : this->mirror_buttons)
++            b->setChecked(on);
++        this->restart();
++    });
++    row->addWidget(flip);
++
++    if (!network) {
++        QPushButton *swap = this->float_button("swap_horiz", controls);
++        this->swap_buttons.append(swap);
++        connect(swap, &QPushButton::clicked, this, [this] {
++            emit next_cam();
++            this->restart();
++        });
++        connect(this, &CameraPage::connected_local, swap, [this, swap] { swap->setVisible(this->local_cams.size() > 1); });
++        row->addWidget(swap);
++    }
++
++    QPushButton *settings = this->float_button("settings", controls);
++    connect(settings, &QPushButton::clicked, this, [this] { this->settings_dialog->open(); });
++    row->addWidget(settings);
++
++    QPushButton *close = this->float_button("close", controls);
++    connect(close, &QPushButton::clicked, this, [this, network] {
++        this->status->clear(); this->status->hide();
+         emit autoconnect_disabled();
+         emit disconnected();
++        if (!network)
++            this->local_cam = nullptr;
+     });
+-    this->arbiter.forge().iconize("close", disconnect, 16);
+-    layout->addWidget(disconnect, 0, Qt::AlignRight);
++    row->addWidget(close);
+ 
+-    this->remote_video_widget = new CameraPage::VideoContainer(widget, this);
+-    layout->addWidget(this->remote_video_widget);
++    controls->adjustSize();
++    return controls;
++}
+ 
+-    return widget;
++void CameraPage::place_overlay(QWidget *container)
++{
++    const int margin = int(16 * this->arbiter.layout().scale);
++    if (QWidget *left = container->findChild<QWidget *>("overlay-left", Qt::FindDirectChildrenOnly)) {
++        left->move(margin, margin);
++        left->raise();
++    }
++    if (QWidget *right = container->findChild<QWidget *>("overlay-right", Qt::FindDirectChildrenOnly)) {
++        right->adjustSize();
++        right->move(container->width() - right->width() - margin, margin);
++        right->raise();
++    }
++}
++
++// Start again with the same camera (a setting that's part of the picture changed)
++void CameraPage::restart()
++{
++    if (!this->connected)
++        return;
++    emit disconnected();
++    this->connect_cam();
++}
++
++bool CameraPage::mirror() const
++{
++    return this->arbiter.settings().value("Pages/Camera/mirror", false).toBool();
+ }
+ 
+ QPushButton *CameraPage::connect_button()
+ {
+-    QPushButton *connect_button = new QPushButton("connect", this);
+-    connect_button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+-    connect_button->setFlat(true);
++    QPushButton *connect_button = new QPushButton("Connect", this);
++    connect_button->setProperty("md", "filled");
++    connect_button->setFont(this->arbiter.forge().font(13));
+     connect(connect_button, &QPushButton::clicked, this, &CameraPage::connect_cam);
+ 
+     return connect_button;
+@@ -367,7 +587,7 @@ QPushButton *CameraPage::connect_button()
+ void CameraPage::count_down()
+ {
+     this->reconnect_in_secs--;
+-    this->status->setText(this->reconnect_message.arg(this->reconnect_in_secs) + ((this->reconnect_in_secs == 1) ? "second" : "seconds"));
++    this->status->setText(this->reconnect_message.arg(this->reconnect_in_secs) + ((this->reconnect_in_secs == 1) ? "second" : "seconds")); this->status->setVisible(!this->status->text().isEmpty());
+     if (this->reconnect_in_secs == 0)
+         this->connect_cam();
+ }
+@@ -375,7 +595,7 @@ void CameraPage::count_down()
+ void CameraPage::connect_cam()
+ {
+     this->reconnect_timer->stop();
+-    this->status->clear();
++    this->status->clear(); this->status->hide();
+     if (this->config->get_cam_is_network())
+         this->connect_network_stream();
+     else
+@@ -386,9 +606,12 @@ QWidget *CameraPage::local_cam_selector()
+ {
+     QWidget *widget = new QWidget(this);
+     QVBoxLayout *layout = new QVBoxLayout(widget);
++    layout->setContentsMargins(0, 0, 0, 0);
+ 
+     QLabel *label = new QLabel(widget);
+     label->setAlignment(Qt::AlignCenter);
++    label->setFont(this->arbiter.forge().font(13));
++    this->local_cam_label = label;
+     QWidget *selector = this->selector_widget(label);
+     this->populate_local_cams();
+     connect(this, &CameraPage::prev_cam, [this, label]{
+@@ -406,20 +629,6 @@ QWidget *CameraPage::local_cam_selector()
+     label->setText(this->local_cams.at(local_index).first);
+     layout->addWidget(selector);
+ 
+-    QHBoxLayout *refresh_row = new QHBoxLayout();
+-    QPushButton *refresh_button = new QPushButton(widget);
+-    refresh_button->setFlat(true);
+-    this->arbiter.forge().iconize("refresh", refresh_button, 16);
+-
+-    refresh_row->addStretch(1);
+-    refresh_row->addWidget(refresh_button);
+-    refresh_row->addStretch(1);
+-    layout->addLayout(refresh_row);
+-    connect(refresh_button, &QPushButton::clicked, this, [this, label]{
+-        this->populate_local_cams();
+-        label->setText(this->local_cams.at(local_index).first);
+-    });
+-
+     return widget;
+ }
+ 
+@@ -466,7 +675,7 @@ void CameraPage::populate_local_cams()
+     }
+ 
+     if (this->local_cams.isEmpty())
+-        this->local_cams.append(QPair<QString, QString>(QString("<No local cameras found>"), QString()));
++        this->local_cams.append(QPair<QString, QString>(QString("No USB camera found"), QString()));
+ }
+ 
+ QWidget *CameraPage::network_cam_selector()
+@@ -476,16 +685,16 @@ QWidget *CameraPage::network_cam_selector()
+ 
+     QLineEdit *input = new QLineEdit(this->config->get_cam_network_url(), widget);
+     input->setContextMenuPolicy(Qt::NoContextMenu);
+-    input->setFont(this->arbiter.forge().font(18));
++    input->setFont(this->arbiter.forge().font(13));
+     input->setAlignment(Qt::AlignCenter);
+     connect(input, &QLineEdit::textEdited, [this](QString text){
+-        this->status->clear();
++        this->status->clear(); this->status->hide();
+         this->config->set_cam_network_url(text);
+         this->reconnect_timer->stop();
+     });
+     connect(input, &QLineEdit::cursorPositionChanged, [this](int, int){
+         this->reconnect_timer->stop();
+-        this->status->clear(); });
++        this->status->clear(); this->status->hide(); });
+     connect(input, &QLineEdit::returnPressed, this, &CameraPage::connect_network_stream);
+ 
+     layout->addStretch(1);
+@@ -500,7 +709,11 @@ void CameraPage::connect_network_stream()
+     videoContainer_ = this->remote_video_widget;
+ 
+     DASH_LOG(info) << "[CameraPage] Creating GStreamer pipeline with " << this->config->get_cam_network_url().toStdString();
+-    std::string pipeline = "rtspsrc location=" + this->config->get_cam_network_url().toStdString() + " latency=300" +
++    const QString url = this->config->get_cam_network_url();
++    // "test:<pattern>" shows GStreamer's test picture (for trying the page without a camera)
++    std::string pipeline = url.startsWith("test:")
++        ? "videotestsrc is-live=true pattern=" + url.mid(5).toStdString() + " ! video/x-raw,width=1280,height=720"
++        : "rtspsrc location=" + this->config->get_cam_network_url().toStdString() + " latency=300" +
+                            " ! queue " +
+                            // decodebin does some absolute magic on selecting proper plugins
+                            // more importantly, it knows just the right settings to apply to these plugins
+@@ -520,6 +733,7 @@ void CameraPage::connect_network_stream()
+         videoWidget_->resize(videoContainer_->size());
+         DASH_LOG(info) << "[CameraPage] Size: " << videoContainer_->width() << "x" << videoContainer_->height();
+         videoWidget_->show();
++        this->place_overlay(videoContainer_);
+     }
+ 
+     GstElement *capsFilter = gst_bin_get_by_name(GST_BIN(vidPipeline_), "mycapsfilter");
+@@ -551,11 +765,21 @@ GstPadProbeReturn CameraPage::convertProbe(GstPad *pad, GstPadProbeInfo *info, v
+ void CameraPage::disconnect_stream()
+ {
+     DASH_LOG(info) << "[CameraPage] Disconnecting camera and destroying gstreamer pipeline";
++    if (!vidPipeline_) {
++        this->connected = false;
++        return;
++    }
+     GstElement *capsFilter = gst_bin_get_by_name(GST_BIN(vidPipeline_), "mycapsfilter");
+     GstPad *convertPad = gst_element_get_static_pad(capsFilter, "sink");
+     gst_pad_add_probe(convertPad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, &CameraPage::convertProbe, this, nullptr);
+     gst_element_set_state(vidPipeline_, GST_STATE_NULL);
+     g_object_unref(vidPipeline_);
++    vidPipeline_ = nullptr;
++    if (videoWidget_) {
++        videoWidget_->hide();
++        videoWidget_->deleteLater();
++        videoWidget_ = nullptr;
++    }
+     if (this->config->get_cam_autoconnect()) {
+         qDebug() << "Camera disconnected. Auto reconnect in" << this->config->get_cam_autoconnect_time_secs() << "seconds";
+         this->reconnect_message = this->status->text() + " - reconnecting in %1 ";
+@@ -574,7 +798,7 @@ void CameraPage::connect_local_stream()
+     }
+     const QString &local = this->config->get_cam_local_device();
+     if (!this->local_cam_available(local)) {
+-        this->status->setText("camera unavailable");
++        this->status->setText("That camera isn't available. Check it's plugged in, then tap Look again."); this->status->setVisible(!this->status->text().isEmpty());
+         return;
+     }
+     this->local_cam = new QCamera(local.toUtf8(), this);
+@@ -601,6 +825,7 @@ void CameraPage::connect_local_stream()
+         videoWidget_->resize(videoContainer_->size());
+         DASH_LOG(info) << "[CameraPage] Size: " << videoContainer_->width() << "x" << videoContainer_->height();
+         videoWidget_->show();
++        this->place_overlay(videoContainer_);
+     }
+ 
+     GstElement *capsFilter = gst_bin_get_by_name(GST_BIN(vidPipeline_), "mycapsfilter");
+-- 
+2.43.0
+

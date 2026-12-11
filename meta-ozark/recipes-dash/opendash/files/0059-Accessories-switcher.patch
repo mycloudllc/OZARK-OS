@@ -1,0 +1,259 @@
+From 8c3062a19930d7927fe2399824200b90e33bfeef Mon Sep 17 00:00:00 2001
+From: Ozark OS <dev@ozark.local>
+Date: Fri, 11 Dec 2026 09:03:41 -0600
+Subject: [PATCH] Accessories: a switcher down the left in place of tabs
+
+Each accessory has a button with its icon, name and the line it reports
+(its accessory_status property: Lighting "2 of 3 on", TrailCommand
+"House 78%"); the chosen one fills the rest of the page. The plugin
+settings button sits at the bottom of the switcher.
+---
+ assets/icons/landscape.svg     |   4 +
+ assets/resources.qrc           |   1 +
+ include/app/pages/launcher.hpp |  18 ++++
+ src/app/pages/launcher.cpp     | 145 ++++++++++++++++++++++++++++++++-
+ 4 files changed, 167 insertions(+), 1 deletion(-)
+ create mode 100644 assets/icons/landscape.svg
+
+diff --git a/assets/icons/landscape.svg b/assets/icons/landscape.svg
+new file mode 100644
+index 0000000..e7d27a0
+--- /dev/null
++++ b/assets/icons/landscape.svg
+@@ -0,0 +1,4 @@
++<svg xmlns="http://www.w3.org/2000/svg" height="24" width="24" viewBox="0 0 24 24">
++    <path fill="none" d="M0 0h24v24H0z"/>
++    <path d="M14 6l-3.75 5 2.85 3.8-1.6 1.2C9.81 13.75 7 10 7 10l-6 8h22L14 6z"/>
++</svg>
+diff --git a/assets/resources.qrc b/assets/resources.qrc
+index 7a07b4f..99cf82e 100644
+--- a/assets/resources.qrc
++++ b/assets/resources.qrc
+@@ -60,6 +60,7 @@
+         <file>icons/guides.svg</file>
+         <file>icons/schedule.svg</file>
+         <file>icons/info.svg</file>
++        <file>icons/landscape.svg</file>
+         <file>icons/dark_mode.svg</file>
+         <file>icons/android_auto.svg</file>
+         <file>icons/android_auto_color.svg</file>
+diff --git a/include/app/pages/launcher.hpp b/include/app/pages/launcher.hpp
+index 9e0806a..0cfcc87 100644
+--- a/include/app/pages/launcher.hpp
++++ b/include/app/pages/launcher.hpp
+@@ -17,6 +17,13 @@ class LauncherPlugins : public QTabWidget {
+    public:
+     LauncherPlugins(Arbiter &arbiter, QWidget *parent = nullptr);
+ 
++   signals:
++    void tabs_changed();
++
++   protected:
++    void tabInserted(int index) override { QTabWidget::tabInserted(index); emit tabs_changed(); }
++    void tabRemoved(int index) override { QTabWidget::tabRemoved(index); emit tabs_changed(); }
++
+    private:
+     void get_plugins();
+ 
+@@ -42,8 +49,19 @@ class LauncherPage : public QStackedWidget, public Page {
+ 
+     void init() override;
+ 
++   protected:
++    bool eventFilter(QObject *watched, QEvent *event) override;
++
+    private:
+     LauncherPlugins *plugin_tabs;
++    // The switcher down the left: one button per accessory (its icon, name
++    // and the line it reports as its "accessory_status" property)
++    QFrame *switcher;
++    QVBoxLayout *switcher_list;
++    QButtonGroup *switcher_group;
+ 
+     QWidget *load_msg();
++    void build_switcher();
++    void style_switcher();
++    QPixmap tinted(const QString &icon, const QColor &color, int size);
+ };
+diff --git a/src/app/pages/launcher.cpp b/src/app/pages/launcher.cpp
+index 681bc5c..32c8d04 100644
+--- a/src/app/pages/launcher.cpp
++++ b/src/app/pages/launcher.cpp
+@@ -1,6 +1,9 @@
+ #include "app/arbiter.hpp"
+ #include "app/config.hpp"
+ #include "plugins/launcher_plugin.hpp"
++#include "app/md3.hpp"
++#include <QSvgRenderer>
++#include <QPainter>
+ 
+ #include "app/pages/launcher.hpp"
+ 
+@@ -109,16 +112,155 @@ LauncherPage::LauncherPage(Arbiter &arbiter, QWidget *parent)
+ 
+ void LauncherPage::init()
+ {
++    const double scale = this->arbiter.layout().scale;
+     this->plugin_tabs = new LauncherPlugins(this->arbiter, this);
++    this->plugin_tabs->tabBar()->hide();
++    this->plugin_tabs->setDocumentMode(true);
+     connect(this->plugin_tabs, &QTabWidget::currentChanged, [this](int idx) { this->setCurrentIndex((idx == -1) ? 0 : 1); });
+ 
++    // The switcher, then the chosen accessory
++    QWidget *page = new QWidget(this);
++    QHBoxLayout *row = new QHBoxLayout(page);
++    row->setContentsMargins(0, int(8 * scale), 0, 0);
++    row->setSpacing(int(12 * scale));
++    this->switcher = new QFrame(page);
++    this->switcher->setProperty("md", "card");
++    this->switcher->setFixedWidth(int(124 * scale));
++    QVBoxLayout *column = new QVBoxLayout(this->switcher);
++    column->setContentsMargins(int(8 * scale), int(8 * scale), int(8 * scale), int(8 * scale));
++    column->setSpacing(int(6 * scale));
++    this->switcher_list = new QVBoxLayout();
++    this->switcher_list->setSpacing(int(6 * scale));
++    column->addLayout(this->switcher_list);
++    column->addStretch();
++    QPushButton *settings_button = new QPushButton(this->switcher);
++    settings_button->setFlat(true);
++    this->arbiter.forge().iconize("settings", settings_button, 24);
++    connect(settings_button, &QPushButton::clicked, [this]() { this->plugin_tabs->dialog->open(); });
++    column->addWidget(settings_button, 0, Qt::AlignHCenter);
++    this->switcher_group = new QButtonGroup(this);
++    connect(this->switcher_group, QOverload<int>::of(&QButtonGroup::buttonClicked), this->plugin_tabs, &QTabWidget::setCurrentIndex);
++    row->addWidget(this->switcher);
++    row->addWidget(this->plugin_tabs, 1);
++
+     this->addWidget(this->load_msg());
+-    this->addWidget(this->plugin_tabs);
++    this->addWidget(page);
++
++    connect(this->plugin_tabs, &LauncherPlugins::tabs_changed, this, &LauncherPage::build_switcher);
++    connect(this->plugin_tabs, &QTabWidget::currentChanged, this, [this](int idx) {
++        if (QAbstractButton *b = this->switcher_group->button(idx))
++            b->setChecked(true);
++        this->style_switcher();
++    });
++    connect(&this->arbiter, &Arbiter::mode_changed, this, &LauncherPage::style_switcher);
++    connect(&this->arbiter, &Arbiter::color_changed, this, &LauncherPage::style_switcher);
++    this->build_switcher();
+ 
+     if (this->plugin_tabs->count() > 0)
+         this->setCurrentIndex(1);
+ }
+ 
++void LauncherPage::build_switcher()
++{
++    const double scale = this->arbiter.layout().scale;
++    for (QAbstractButton *b : this->switcher_group->buttons()) {
++        this->switcher_group->removeButton(b);
++        b->deleteLater();
++    }
++    for (int i = 0; i < this->plugin_tabs->count(); i++) {
++        QWidget *tab = this->plugin_tabs->widget(i);
++        auto button = new QPushButton(this->switcher);
++        button->setCheckable(true);
++        button->setFocusPolicy(Qt::NoFocus);
++        button->setMinimumHeight(int(104 * scale));
++        auto column = new QVBoxLayout(button);
++        column->setContentsMargins(int(4 * scale), int(10 * scale), int(4 * scale), int(10 * scale));
++        column->setSpacing(int(2 * scale));
++        auto icon = new QLabel(button);
++        icon->setObjectName("icon");
++        icon->setAlignment(Qt::AlignCenter);
++        // The tab's own icon name if it gives one, else by name
++        QString icon_name = tab->property("accessory_icon").toString();
++        if (icon_name.isEmpty())
++            icon_name = tab->objectName().contains("Light") ? "lightbulb"
++                      : tab->objectName().contains("Trail") ? "landscape" : "widgets";
++        icon->setProperty("icon_name", icon_name);
++        column->addWidget(icon);
++        auto name = new QLabel(this->plugin_tabs->tabText(i), button);
++        name->setObjectName("name");
++        QFont name_font = this->arbiter.forge().font(11);
++        name_font.setBold(true);
++        // A long name gets smaller to fit the switcher
++        const int room = int(124 * scale) - int(32 * scale);
++        while (name_font.pointSizeF() > 7 && QFontMetrics(name_font).horizontalAdvance(name->text()) > room)
++            name_font.setPointSizeF(name_font.pointSizeF() - 0.25);
++        name->setFont(name_font);
++        name->setAlignment(Qt::AlignCenter);
++        column->addWidget(name);
++        auto status = new QLabel(tab->property("accessory_status").toString(), button);
++        status->setObjectName("status");
++        status->setFont(this->arbiter.forge().font(9));
++        status->setAlignment(Qt::AlignCenter);
++        status->setVisible(!status->text().isEmpty());
++        column->addWidget(status);
++        for (auto label : {icon, name, status})
++            label->setAttribute(Qt::WA_TransparentForMouseEvents);
++        this->switcher_group->addButton(button, i);
++        this->switcher_list->addWidget(button);
++        tab->installEventFilter(this);
++    }
++    if (QAbstractButton *b = this->switcher_group->button(this->plugin_tabs->currentIndex()))
++        b->setChecked(true);
++    this->style_switcher();
++}
++
++// An accessory's status line changed
++bool LauncherPage::eventFilter(QObject *watched, QEvent *event)
++{
++    if (event->type() == QEvent::DynamicPropertyChange) {
++        int i = this->plugin_tabs->indexOf(qobject_cast<QWidget *>(watched));
++        if (QAbstractButton *b = this->switcher_group->button(i)) {
++            if (auto status = b->findChild<QLabel *>("status")) {
++                status->setText(watched->property("accessory_status").toString());
++                status->setVisible(!status->text().isEmpty());
++            }
++        }
++    }
++    return QStackedWidget::eventFilter(watched, event);
++}
++
++QPixmap LauncherPage::tinted(const QString &icon, const QColor &color, int size)
++{
++    QImage image(size * 2, size * 2, QImage::Format_ARGB32_Premultiplied);
++    image.fill(Qt::transparent);
++    QPainter p(&image);
++    QSvgRenderer(QString(":/icons/%1.svg").arg(icon)).render(&p);
++    p.setCompositionMode(QPainter::CompositionMode_SourceIn);
++    p.fillRect(image.rect(), color);
++    p.end();
++    QPixmap pixmap = QPixmap::fromImage(image);
++    pixmap.setDevicePixelRatio(2);
++    return pixmap;
++}
++
++// The chosen accessory on the accent's soft colour; the others plain
++void LauncherPage::style_switcher()
++{
++    const Md3 m = this->arbiter.theme().scheme();
++    const double scale = this->arbiter.layout().scale;
++    for (QAbstractButton *b : this->switcher_group->buttons()) {
++        const bool on = b->isChecked();
++        b->setStyleSheet(QString("QPushButton { background-color: %1; border: none; border-radius: %2px; }")
++                             .arg(on ? m.primary_container.name() : QString("transparent")).arg(int(20 * scale)));
++        if (auto icon = b->findChild<QLabel *>("icon"))
++            icon->setPixmap(this->tinted(icon->property("icon_name").toString(), on ? m.on_primary_container : m.on_surface, int(34 * scale)));
++        if (auto name = b->findChild<QLabel *>("name"))
++            name->setStyleSheet(QString("color: %1;").arg((on ? m.on_primary_container : m.on_surface).name()));
++        if (auto status = b->findChild<QLabel *>("status"))
++            status->setStyleSheet(QString("color: %1;").arg((on ? m.on_primary_container : m.on_surface_variant).name()));
++    }
++}
++
+ QWidget *LauncherPage::load_msg()
+ {
+     QWidget *widget = new QWidget(this);
+@@ -126,6 +268,7 @@ QWidget *LauncherPage::load_msg()
+     layout->setContentsMargins(0, 0, 0, 0);
+ 
+     QLabel *label = new QLabel("No accessories yet: add one with the settings button", widget);
++    label->setWordWrap(true);
+     label->setAlignment(Qt::AlignCenter);
+ 
+     QHBoxLayout *layout2 = new QHBoxLayout();
+-- 
+2.43.0
+

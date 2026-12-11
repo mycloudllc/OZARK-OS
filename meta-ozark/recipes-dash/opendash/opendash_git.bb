@@ -1,16 +1,16 @@
 SUMMARY = "OpenDash head unit UI with Android Auto and the Ozark plugins"
 DESCRIPTION = "openDsh/dash: Qt head unit with Android Auto (OpenAuto), media, camera \
-and vehicle pages. Built with the TrailCommand vehicle plugin from \
-opendash-trailcommand/ and the Interior/Exterior Lighting launcher plugins from \
-lighting/ in this repository, and started fullscreen at boot."
+and vehicle pages. Built with the TrailCommand and Interior/Exterior Lighting \
+launcher plugins (the Accessories page) from opendash-trailcommand/ and lighting/ \
+in this repository, and started fullscreen at boot."
 HOMEPAGE = "https://github.com/openDsh/dash"
 LICENSE = "GPL-3.0-only"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=1ebbd3e34237af26da5dc08a4e440464"
 
 # The TrailCommand plugin is used straight from opendash-trailcommand/ at the
 # repo root, so there is one copy of it. Dash builds every folder under
-# plugins/<type>/ as a plugin, so it is unpacked into plugins/vehicle/.
-FILESEXTRAPATHS:prepend := "${THISDIR}/../../../opendash-trailcommand/plugins/vehicle:"
+# plugins/<type>/ as a plugin, so it is unpacked into plugins/launcher/.
+FILESEXTRAPATHS:prepend := "${THISDIR}/../../../opendash-trailcommand/plugins/launcher:"
 # Likewise the lighting plugins from lighting/ at the repo root (assembled in do_configure)
 FILESEXTRAPATHS:prepend := "${THISDIR}/../../..:"
 # Dash's splash reuses the boot splash logo, so the handover from psplash is seamless
@@ -69,7 +69,14 @@ SRC_URI = " \
     file://0051-Media-Bluetooth-and-Local-players.patch \
     file://0052-Equalizer-curve-and-sliders.patch \
     file://0053-Sizes-for-180-DPI-text.patch \
-    file://trailcommand;subdir=git/plugins/vehicle \
+    file://0054-Settings-Update-modules.patch \
+    file://0055-Date-time-button-label.patch \
+    file://0056-Accessories-page.patch \
+    file://0057-Camera-page.patch \
+    file://0058-Settings-tiles.patch \
+    file://0059-Accessories-switcher.patch \
+    file://0060-Vehicle-look.patch \
+    file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \
     file://lighting/exterior_lighting \
@@ -124,7 +131,7 @@ do_install() {
     cp -R --no-dereference --preserve=mode,links ${S}/lib/plugins ${D}${libdir}/opendash/lib/
 
     # Ozark's own plugins must be there: a missing SRC_URI entry still builds, just without them
-    for plugin in vehicle/libtrailcommand.so launcher/libinterior_lighting.so launcher/libexterior_lighting.so; do
+    for plugin in launcher/libtrailcommand.so launcher/libinterior_lighting.so launcher/libexterior_lighting.so; do
         [ -f ${D}${libdir}/opendash/lib/plugins/$plugin ] || bbfatal "Dash plugin missing from the build: $plugin"
     done
     ln -sf ../lib/opendash/bin/dash ${D}${bindir}/opendash
@@ -135,7 +142,7 @@ do_install() {
     install -d ${D}${datadir}/opendash
     install -m 0644 ${WORKDIR}/psplash-ozark-img.png ${D}${datadir}/opendash/splash.png
 
-    # System-wide defaults (TrailCommand plugin); user changes go to ~/.config
+    # System-wide defaults (the Accessories plugins); user changes go to ~/.config
     install -d ${D}${sysconfdir}/xdg/openDsh
     install -m 0644 ${WORKDIR}/dash.conf ${D}${sysconfdir}/xdg/openDsh/dash.conf
 
@@ -170,6 +177,18 @@ LOCAL_PLAYER_GST = " \
     gstreamer1.0-plugins-good-id3demux \
 "
 
+# The Camera page: network cameras (RTSP), the mirror (videoflip), the guide
+# lines (rsvgoverlay), and the test picture for a "test:<pattern>" address
+CAMERA_GST = " \
+    gstreamer1.0-plugins-good-rtsp \
+    gstreamer1.0-plugins-good-rtp \
+    gstreamer1.0-plugins-good-rtpmanager \
+    gstreamer1.0-plugins-good-udp \
+    gstreamer1.0-plugins-good-videofilter \
+    gstreamer1.0-plugins-bad-rsvg \
+    gstreamer1.0-plugins-base-videotestsrc \
+"
+
 RDEPENDS:${PN} += " \
     ozark-display \
     qtbase-plugins \
@@ -188,6 +207,7 @@ RDEPENDS:${PN} += " \
     gstreamer1.0-plugins-good-debug \
     gstreamer1.0-plugins-good-video4linux2 \
     gstreamer1.0-plugins-bad-videoparsersbad \
+    ${CAMERA_GST} \
     bluez5 \
     ozark-lightd \
 "

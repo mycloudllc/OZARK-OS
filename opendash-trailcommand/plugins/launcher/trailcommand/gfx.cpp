@@ -453,7 +453,8 @@ void RigWidget::paintEvent(QPaintEvent *)
     };
     const qreal w = width(), h = height();
     if (kind_ == Vehicle) {
-        const qreal spareH = qMin<qreal>(66, h * 0.22), gap = 8, bodyH = h - spareH - gap, tileH = qMin<qreal>(78, bodyH * 0.34), tileW = qMin<qreal>(w * 0.34, 130);
+        // Tiles grow with the room they have (up to a size that still reads as tiles)
+        const qreal spareH = qMin<qreal>(100, h * 0.2), gap = 8, bodyH = h - spareH - gap, tileH = qMin<qreal>(120, bodyH * 0.34), tileW = qMin<qreal>(w * 0.3, 200);
         const QRectF body(w / 2 - qMin<qreal>(bodyH * 0.25, w * 0.13), 0, qMin<qreal>(bodyH * 0.5, w * 0.26), bodyH);
         drawJeep(p, body, look.muted, look.line);
         const qreal yFront = bodyH * 0.25, yRear = bodyH * 0.75;
@@ -464,7 +465,7 @@ void RigWidget::paintEvent(QPaintEvent *)
         tile(p, QRectF(w / 2 - tileW * 0.6, h - spareH, tileW * 1.2, spareH), "Spare", find("spare"));
     }
     else {
-        const qreal tileH = qMin<qreal>(78, h * 0.42), tileW = qMin<qreal>(w * 0.34, 130);
+        const qreal tileH = qMin<qreal>(120, h * 0.42), tileW = qMin<qreal>(w * 0.3, 200);
         const QRectF body(w / 2 - qMin<qreal>(h * 0.27, w * 0.13), 0, qMin<qreal>(h * 0.53, w * 0.26), h);
         drawTrailer(p, body, look.muted, look.line);
         const qreal y = h * 0.62;

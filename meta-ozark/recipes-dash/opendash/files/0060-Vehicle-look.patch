@@ -1,0 +1,205 @@
+From ceb6192e8cb70833f047178cc6823767c8168517 Mon Sep 17 00:00:00 2001
+From: Ozark OS <dev@ozark.local>
+Date: Fri, 11 Dec 2026 09:05:47 -0600
+Subject: [PATCH] Vehicle: the same layout in the app's current look
+
+Gauge cards carry their name at the top left like the other cards, with
+larger units and the app's 22px rounding and spacing; Diagnostics and Tires
+use Roboto (not the condensed face) and the same card shapes.
+---
+ src/app/pages/vehicle.cpp | 82 +++++++++++++++++++++++----------------
+ 1 file changed, 49 insertions(+), 33 deletions(-)
+
+diff --git a/src/app/pages/vehicle.cpp b/src/app/pages/vehicle.cpp
+index 607b71f..02ffc78 100644
+--- a/src/app/pages/vehicle.cpp
++++ b/src/app/pages/vehicle.cpp
+@@ -297,17 +297,27 @@ void DialGauge::paintEvent(QPaintEvent *)
+     p.setRenderHint(QPainter::Antialiasing);
+     const Md3c c = md3(this->arbiter);
+ 
+-    // The card
+-    const QRectF card = QRectF(this->rect()).adjusted(4, 4, -4, -4);
++    // The card, with the reading's name at its top left (as the app's other cards)
++    const double s = this->arbiter.layout().scale;
++    const QRectF card = QRectF(this->rect());
+     p.setPen(Qt::NoPen);
+     p.setBrush(c.surface);
+-    p.drawRoundedRect(card, 20, 20);
++    p.drawRoundedRect(card, 22 * s, 22 * s);
+ 
+-    // The dial: 270°, open at the bottom
+-    const double side = qMin(card.width(), card.height()) - (this->big ? 28 : 18);
++    QFont label = this->arbiter.forge().font(this->big ? 12 : 10);
++    label.setWeight(QFont::DemiBold);
++    p.setFont(label);
++    p.setPen(c.on_variant);
++    const QFontMetricsF label_metrics(label);
++    const QRectF label_box = card.adjusted(16 * s, 10 * s, -16 * s, 0);
++    p.drawText(QRectF(label_box.topLeft(), QSizeF(label_box.width(), label_metrics.height())), Qt::AlignLeft | Qt::AlignVCenter, this->name);
++
++    // The dial: 270°, open at the bottom, under the name
++    const QRectF area = card.adjusted(0, 10 * s + label_metrics.height(), 0, 0);
++    const double side = qMin(area.width(), area.height()) - (this->big ? 36 : 14) * s;
+     if (side < 40)
+         return;
+-    const QPointF center(card.center().x(), card.center().y() + side * 0.05);
++    const QPointF center(area.center().x(), area.center().y() + side * 0.06);
+     const double stroke = side * (this->big ? 0.065 : 0.085);
+     const QRectF arc(center.x() - side / 2 + stroke / 2, center.y() - side / 2 + stroke / 2, side - stroke,
+                      side - stroke);
+@@ -363,27 +373,19 @@ void DialGauge::paintEvent(QPaintEvent *)
+     }
+ 
+     // Text: the reading, its unit, and the name in the gap at the bottom
+-    QFont value_font = this->arbiter.forge().font(10, true);
+-    value_font.setPixelSize(int(side * (this->big ? 0.19 : 0.22)));
++    QFont value_font = this->arbiter.forge().font(10);
++    value_font.setPixelSize(int(side * (this->big ? 0.2 : 0.24)));
+     value_font.setBold(true);
+     p.setFont(value_font);
+     p.setPen(warn ? c.error : (this->valid ? c.on_surface : c.on_variant));
+     const QRectF value_box(center.x() - radius, center.y() - side * 0.15, radius * 2, side * 0.24);
+     p.drawText(value_box, Qt::AlignCenter, this->text);
+ 
+-    QFont small = this->arbiter.forge().font(10);
+-    small.setPixelSize(qMax(9, int(side * (this->big ? 0.065 : 0.09))));
++    QFont small = this->arbiter.forge().font(this->big ? 11 : 9);
+     p.setFont(small);
+     p.setPen(c.on_variant);
+-    p.drawText(QRectF(center.x() - radius, value_box.bottom() - side * 0.01, radius * 2, side * 0.1), Qt::AlignCenter,
++    p.drawText(QRectF(center.x() - radius, value_box.bottom(), radius * 2, QFontMetricsF(small).height()), Qt::AlignCenter,
+                this->unit);
+-
+-    QFont label = small;
+-    label.setWeight(QFont::DemiBold);
+-    p.setFont(label);
+-    p.setPen(c.on_surface);
+-    p.drawText(QRectF(center.x() - radius, center.y() + radius * 0.62, radius * 2, side * 0.16), Qt::AlignCenter,
+-               this->name);
+ }
+ 
+ /* ---------- gauges ---------- */
+@@ -392,9 +394,10 @@ GaugesTab::GaugesTab(Arbiter &arbiter, QWidget *parent)
+     : QWidget(parent)
+     , arbiter(arbiter)
+ {
++    const double scale = arbiter.layout().scale;
+     auto grid = new QGridLayout(this);
+-    grid->setContentsMargins(6, 6, 6, 6);
+-    grid->setSpacing(4);
++    grid->setContentsMargins(int(4 * scale), int(8 * scale), int(4 * scale), int(4 * scale));
++    grid->setSpacing(int(10 * scale));
+     this->status = new QLabel(this);
+     this->status->setWordWrap(true);
+     this->status->setAlignment(Qt::AlignCenter);
+@@ -524,29 +527,36 @@ DiagnosticsTab::DiagnosticsTab(Arbiter &arbiter, QWidget *parent)
+     : QWidget(parent)
+     , arbiter(arbiter)
+ {
++    const double scale = arbiter.layout().scale;
+     auto layout = new QVBoxLayout(this);
+-    layout->setContentsMargins(8, 8, 8, 0);
+-    layout->setSpacing(8);
++    layout->setContentsMargins(int(4 * scale), int(8 * scale), int(4 * scale), 0);
++    layout->setSpacing(int(10 * scale));
+ 
+     // Status card: the check-engine light, and the two actions
+     this->hero = new QFrame(this);
+     this->hero->setObjectName("hero");
+     auto hl = new QHBoxLayout(this->hero);
+-    hl->setContentsMargins(20, 14, 16, 14);
++    hl->setContentsMargins(int(22 * scale), int(16 * scale), int(18 * scale), int(16 * scale));
++    hl->setSpacing(int(10 * scale));
+     auto texts = new QVBoxLayout();
+     texts->setSpacing(2);
+     this->hero_title = new QLabel("Trouble codes", this->hero);
+-    this->hero_title->setFont(arbiter.forge().font(18, true));
++    QFont hero_font = arbiter.forge().font(18);
++    hero_font.setBold(true);
++    this->hero_title->setFont(hero_font);
+     texts->addWidget(this->hero_title);
+     this->hero_detail = new QLabel(this->hero);
+     this->hero_detail->setWordWrap(true);
++    this->hero_detail->setFont(arbiter.forge().font(12));
+     texts->addWidget(this->hero_detail);
+     hl->addLayout(texts, 1);
+     this->read = new QPushButton("Read codes", this->hero);
+     this->read->setProperty("md", "filled");
++    this->read->setFont(arbiter.forge().font(13));
+     hl->addWidget(this->read);
+     this->clear = new QPushButton("Clear codes", this->hero);
+-    this->clear->setProperty("md", "outlined");
++    this->clear->setProperty("md", "tonal");
++    this->clear->setFont(arbiter.forge().font(13));
+     hl->addWidget(this->clear);
+     layout->addWidget(this->hero);
+ 
+@@ -554,8 +564,8 @@ DiagnosticsTab::DiagnosticsTab(Arbiter &arbiter, QWidget *parent)
+     this->info = new QFrame(this);
+     this->info->setObjectName("info");
+     auto grid = new QGridLayout(this->info);
+-    grid->setContentsMargins(20, 10, 20, 10);
+-    grid->setVerticalSpacing(0);
++    grid->setContentsMargins(int(22 * scale), int(12 * scale), int(22 * scale), int(14 * scale));
++    grid->setVerticalSpacing(int(2 * scale));
+     this->vin = this->info_value(grid, 0, "VIN");
+     this->protocol = this->info_value(grid, 1, "Protocol");
+     this->ecus = this->info_value(grid, 2, "Modules answering");
+@@ -600,9 +610,13 @@ QLabel *DiagnosticsTab::info_value(QGridLayout *grid, int column, const QString
+ {
+     auto label = new QLabel(name, this->info);
+     label->setObjectName("infoName");
++    label->setFont(this->arbiter.forge().font(10));
+     grid->addWidget(label, 0, column);
+     auto value = new QLabel("--", this->info);
+     value->setObjectName("infoValue");
++    QFont value_font = this->arbiter.forge().font(13);
++    value_font.setBold(true);
++    value->setFont(value_font);
+     value->setWordWrap(true);
+     value->setTextInteractionFlags(Qt::TextSelectableByMouse);
+     grid->addWidget(value, 1, column);
+@@ -736,9 +750,9 @@ void DiagnosticsTab::restyle()
+     const bool mil = this->result.value("mil").toBool();
+     auto c = [](const QColor &color) { return color.name(QColor::HexArgb); };
+     this->setStyleSheet(
+-        QString("QFrame#hero { background: %1; border-radius: 24px; }"
++        QString("QFrame#hero { background: %1; border-radius: 22px; }"
+                 "QFrame#hero QLabel { color: %2; background: transparent; }"
+-                "QFrame#info, QFrame#code { background: %3; border-radius: 16px; }"
++                "QFrame#info, QFrame#code { background: %3; border-radius: 22px; }"
+                 "QLabel#infoName, QLabel#section, QLabel#ecu { color: %4; background: transparent; }"
+                 "QLabel#infoValue { color: %5; background: transparent; }"
+                 "QLabel#chip { border-radius: 8px; padding: 6px 10px; }"
+@@ -909,7 +923,9 @@ TiresTab::Tile TiresTab::make_tile(const QString &name, QWidget *parent)
+     l->addWidget(title);
+     t.pressure = new QLabel("--", t.frame);
+     t.pressure->setObjectName("tirePressure");
+-    t.pressure->setFont(this->arbiter.forge().font(24, true));
++    QFont pressure_font = this->arbiter.forge().font(24);
++    pressure_font.setBold(true);
++    t.pressure->setFont(pressure_font);
+     t.pressure->setAlignment(Qt::AlignCenter);
+     l->addWidget(t.pressure);
+     t.detail = new QLabel(t.frame);
+@@ -925,13 +941,13 @@ void TiresTab::restyle()
+ {
+     const Md3c c = md3(this->arbiter);
+     for (QFrame *card : this->cards)
+-        card->setStyleSheet(QString("QFrame#card { background: %1; border-radius: 20px; }"
++        card->setStyleSheet(QString("QFrame#card { background: %1; border-radius: 22px; }"
+                                     "QLabel#cardTitle { color: %2; font-weight: 600; }")
+-                                .arg(css(c.surface), css(c.on_surface)));
++                                .arg(css(c.surface), css(c.on_variant)));
+     for (auto it = this->tiles.begin(); it != this->tiles.end(); ++it) {
+         const bool bad = this->alert.value(it.key());
+         it->frame->setStyleSheet(
+-            QString("QFrame#tire { background: %1; border-radius: 14px; border: 2px solid %2; }"
++            QString("QFrame#tire { background: %1; border-radius: 18px; border: 2px solid %2; }"
+                     "QLabel { background: transparent; border: none; }"
+                     "QLabel#tireName, QLabel#tireDetail { color: %3; }"
+                     "QLabel#tirePressure { color: %4; }")
+-- 
+2.43.0
+

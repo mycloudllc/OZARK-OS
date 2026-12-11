@@ -129,7 +129,7 @@ void LightingWidget::build_ui()
     // ---- left: the truck and the zone list
     auto left = new QFrame(this);
     left->setProperty("md", "card");
-    left->setFixedWidth(int(320 * scale));
+    left->setFixedWidth(int(250 * scale));  // beside the Accessories switcher
     auto left_layout = new QVBoxLayout(left);
     left_layout->setContentsMargins(int(16 * scale), int(14 * scale), int(16 * scale), int(16 * scale));
     left_layout->setSpacing(int(8 * scale));
@@ -152,7 +152,7 @@ void LightingWidget::build_ui()
         auto words = new QVBoxLayout();
         words->setSpacing(0);
         auto name = new QLabel(zone_name(this->zones[i]), row);
-        QFont bold = this->arbiter.forge().font(12);
+        QFont bold = this->arbiter.forge().font(11);
         bold.setBold(true);
         name->setFont(bold);
         name->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -236,6 +236,9 @@ void LightingWidget::build_ui()
         chip->setCheckable(true);
         chip->setProperty("md", "chip");
         chip->setFont(this->arbiter.forge().font(9));
+        // Narrow side padding: four across beside the zones and the switcher
+        chip->setStyleSheet(QString("QPushButton { padding: %1px %2px; }")
+                                .arg(int(8 * this->arbiter.layout().scale)).arg(int(4 * this->arbiter.layout().scale)));
         this->pattern_group->addButton(chip, p.id);
         grid->addWidget(chip, n / 4, n % 4);
         n++;
@@ -511,6 +514,10 @@ void LightingWidget::show_zones()
     }
     this->loading = was_loading;
     this->truck->set_state(lit, this->target);
+    // The line under Lighting in the Accessories switcher
+    this->setProperty("accessory_status", this->rows.size() > 1
+        ? QString("%1 of %2 on").arg(lit.size()).arg(this->rows.size())
+        : QString(lit.isEmpty() ? "Off" : "On"));
 }
 
 // The wheel now edits Color (0) or Color 2 (1)

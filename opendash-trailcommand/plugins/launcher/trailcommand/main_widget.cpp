@@ -12,7 +12,7 @@ namespace tc {
 
 Main::Main(QWidget *parent) : QWidget(parent)
 {
-    setObjectName("TrailCommand");  // the Vehicle page uses this as the tab title
+    setObjectName("TrailCommand");  // the Accessories page uses this as the tab title
     client_ = new Client(this);
     client_->setPinPrompt([this](QString *pin) {
         bool ok = false;
@@ -183,6 +183,8 @@ void Main::onLink()
     else if (l == Client::Link::Live) bar_->set("hub", 0, Tone::Good, "", QString("TrailCommand hub: connected to %1").arg(host));
     else if (l == Client::Link::Connecting) bar_->set("hub", 0, Tone::Warn, "", QString("TrailCommand hub: connecting to %1…").arg(host));
     else bar_->set("hub", 0, Tone::Bad, "", QString("Can't reach the hub at %1:%2. Retrying… Tap to change the address or scan.").arg(host).arg(client_->hub().port));
+    if (!client_->configured()) setProperty("accessory_status", "Not set up");
+    else if (l != Client::Link::Live) setProperty("accessory_status", l == Client::Link::Connecting ? "Connecting" : "Offline");
     if (l != Client::Link::Live) {
         bar_->hide("wifi");
         bar_->hide("cell");
@@ -199,6 +201,10 @@ void Main::onState(const QJsonObject &s)
 {
     for (Page *p : list_) p->onState(s);
     updateSignals(s.value("net").toObject());
+    // The line under TrailCommand in the Accessories switcher
+    const QJsonObject house = s.value("house").toObject();
+    if (house.contains("soc"))
+        setProperty("accessory_status", QString("House %1%").arg(qRound(house.value("soc").toDouble())));
 }
 
 static StatusIcon::Tone toneFor(int bars)

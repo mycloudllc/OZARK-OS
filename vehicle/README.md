@@ -58,7 +58,7 @@ the headlights and the BLE tires. The hub address and PIN are the ones Dash's Tr
 
 | Method | |
 |---|---|
-| `GetStatus() → a{sv}` | `obd` {state: off, connecting, no-car, connected, error; link, protocol, vin, message, ecus, supported, voltage_source: car, adapter or empty, fuel_source: car, class2 or empty}, `illumination` {line, ok, on, message}, `tpms` {ble, hub, message, seen}, `hub` {state: off, ok, no-hub, unreachable, pin; message, url, forwarding, last_sent} |
+| `GetStatus() → a{sv}` | `obd` {state: off, connecting, no-car, connected, error; link, protocol, adapter (the ELM327's ATI reply), vin, message, ecus, supported, voltage_source: car, adapter or empty, fuel_source: car, class2 or empty}, `illumination` {line, ok, on, message}, `tpms` {ble, hub, message, seen}, `hub` {state: off, ok, no-hub, unreachable, pin; message, url, forwarding, last_sent} |
 | `GetValues() → a{sv}` | SI units: `rpm`, `speed_kmh`, `coolant_c`, `intake_c`, `oil_c`, `ambient_c`, `load_pct`, `throttle_pct`, `fuel_pct`, `voltage_v`, `map_kpa`, `maf_gs`, `baro_kpa`, `fuel_rate_lph`, `run_time_s`, `odometer_km`, `mil`, `dtc_count` (what the car supports) |
 | `ReadDtcs()`, `GetDtcs() → a{sv}` | Answer in `DtcsRead`: {ok, message, mil, count, stored/pending/permanent: [{code, description, ecu}], read_at} |
 | `ClearDtcs()` | Answer in `DtcsCleared(b ok, s message)`, then a fresh read |

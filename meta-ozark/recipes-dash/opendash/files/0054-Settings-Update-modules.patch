@@ -1,0 +1,433 @@
+From 59fe68a84827e7e312abdf178567ea11a5385057 Mon Sep 17 00:00:00 2001
+From: Ozark OS <dev@ozark.local>
+Date: Fri, 11 Dec 2026 08:11:19 -0600
+Subject: [PATCH] Settings > Update: modules (ESP32 boards on USB or Wi-Fi) and
+ their firmware updates
+
+A Modules section lists the boards ozark-modulesd finds, the firmware each
+runs, and an update when Ozark OS bundles a newer one; an unknown board gets
+a firmware picker. Progress and results follow the daemon's signals. The
+page keeps clear of its scroll bar.
+---
+ include/app/pages/update_settings.hpp   |   3 +-
+ include/app/widgets/modules_section.hpp |  51 ++++
+ src/app/pages/update_settings.cpp       |   9 +
+ src/app/widgets/modules_section.cpp     | 300 ++++++++++++++++++++++++
+ 4 files changed, 362 insertions(+), 1 deletion(-)
+ create mode 100644 include/app/widgets/modules_section.hpp
+ create mode 100644 src/app/widgets/modules_section.cpp
+
+diff --git a/include/app/pages/update_settings.hpp b/include/app/pages/update_settings.hpp
+index 685d6e3..4b8e669 100644
+--- a/include/app/pages/update_settings.hpp
++++ b/include/app/pages/update_settings.hpp
+@@ -16,7 +16,8 @@ class Switch;
+ class TextEntry;
+ 
+ // Settings > Update: the radio's version, and installing a newer one from the
+-// update address (online) or a USB drive. Everything goes through the
++// update address (online) or a USB drive; then the modules connected to it
++// (ModulesSection). Everything goes through the
+ // ozark-update command (meta-ozark ozark-update): it installs into the system
+ // slot that isn't running, and the radio restarts into it.
+ class UpdateSettingsTab : public QWidget {
+diff --git a/include/app/widgets/modules_section.hpp b/include/app/widgets/modules_section.hpp
+new file mode 100644
+index 0000000..f432f0e
+--- /dev/null
++++ b/include/app/widgets/modules_section.hpp
+@@ -0,0 +1,51 @@
++#pragma once
++
++#include <QMap>
++#include <QtDBus>
++#include <QtWidgets>
++
++class Arbiter;
++class Dialog;
++class Selector;
++
++// Settings > Update > Modules: the ESP32 boards connected to the radio (the
++// lighting controller, the OBD reader, any ESP32 on USB or on Wi-Fi with
++// ArduinoOTA), each with its firmware and an update when this version of
++// Ozark OS bundles a newer one. ozark-modulesd (org.ozark.Modules1) finds and
++// writes them.
++class ModulesSection : public QWidget {
++    Q_OBJECT
++
++   public:
++    ModulesSection(Arbiter &arbiter, QWidget *parent = nullptr);
++
++   protected:
++    void showEvent(QShowEvent *event) override;
++
++   private slots:
++    void refresh();
++    void on_progress(const QString &id, int percent, const QString &stage);
++    void on_finished(const QString &id, bool ok, const QString &message);
++
++   private:
++    struct Row {
++        QWidget *widget;
++        QLabel *status;
++        QProgressBar *progress;
++        QWidget *action;
++    };
++
++    void call(const QString &method, const QVariantList &args = {},
++              std::function<void(const QDBusMessage &)> done = nullptr);
++    void build(const QVariantList &modules, const QVariantList &firmware);
++    QWidget *row(const QVariantMap &module, const QVariantList &firmware);
++    void update(const QString &id, const QString &firmware, const QString &question);
++
++    Arbiter &arbiter;
++    QVBoxLayout *list;
++    QLabel *empty;
++    QMap<QString, Row> rows;
++    Dialog *confirm;
++    QLabel *confirm_text;
++    QString pending_id, pending_firmware;
++};
+diff --git a/src/app/pages/update_settings.cpp b/src/app/pages/update_settings.cpp
+index 8e00003..5d9d714 100644
+--- a/src/app/pages/update_settings.cpp
++++ b/src/app/pages/update_settings.cpp
+@@ -1,6 +1,7 @@
+ #include "app/arbiter.hpp"
+ #include "app/session.hpp"
+ #include "app/widgets/dialog.hpp"
++#include "app/widgets/modules_section.hpp"
+ #include "app/widgets/selector.hpp"
+ #include "app/widgets/switch.hpp"
+ #include "app/widgets/text_entry.hpp"
+@@ -110,6 +111,10 @@ QWidget *UpdateSettingsTab::settings_widget()
+ 
+     auto widget = new QWidget(this);
+     auto layout = new QVBoxLayout(widget);
++    // Room on the right for the scroll bar, which sits over the page
++    QMargins margins = layout->contentsMargins();
++    margins.setRight(margins.right() + int(18 * this->arbiter.layout().scale));
++    layout->setContentsMargins(margins);
+ 
+     // This radio
+     this->version = new QLabel(widget);
+@@ -211,6 +216,10 @@ QWidget *UpdateSettingsTab::settings_widget()
+     usb_buttons->addWidget(this->install_usb);
+     layout->addLayout(usb_buttons);
+ 
++    // The ESP32 modules connected to the radio (ozark-modulesd)
++    layout->addWidget(Session::Forge::br());
++    layout->addWidget(new ModulesSection(this->arbiter, widget));
++
+     layout->addStretch();
+     return widget;
+ }
+diff --git a/src/app/widgets/modules_section.cpp b/src/app/widgets/modules_section.cpp
+new file mode 100644
+index 0000000..9f90d27
+--- /dev/null
++++ b/src/app/widgets/modules_section.cpp
+@@ -0,0 +1,300 @@
++#include "app/widgets/modules_section.hpp"
++
++#include "app/arbiter.hpp"
++#include "app/session.hpp"
++#include "app/widgets/dialog.hpp"
++#include "app/widgets/selector.hpp"
++#include "app/widgets/text_entry.hpp"
++
++namespace {
++const char *kService = "org.ozark.Modules1";
++const char *kPath = "/org/ozark/Modules1";
++const char *kInterface = "org.ozark.Modules1";
++
++QVariantList to_list(const QVariant &value)
++{
++    QVariantList list;
++    if (value.canConvert<QDBusArgument>()) {
++        const QDBusArgument arg = value.value<QDBusArgument>();
++        arg.beginArray();
++        while (!arg.atEnd()) {
++            QVariant item;
++            arg >> item;
++            list.append(item);
++        }
++        arg.endArray();
++        return list;
++    }
++    return value.toList();
++}
++
++QVariantMap to_map(const QVariant &value)
++{
++    if (value.canConvert<QDBusArgument>())
++        return qdbus_cast<QVariantMap>(value.value<QDBusArgument>());
++    if (value.canConvert<QDBusVariant>())
++        return to_map(value.value<QDBusVariant>().variant());
++    return value.toMap();
++}
++}  // namespace
++
++ModulesSection::ModulesSection(Arbiter &arbiter, QWidget *parent)
++    : QWidget(parent)
++    , arbiter(arbiter)
++{
++    auto layout = new QVBoxLayout(this);
++    layout->setContentsMargins(0, 0, 0, 0);
++
++    auto heading = new QLabel("Modules", this);
++    QFont bold(heading->font());
++    bold.setBold(true);
++    heading->setFont(bold);
++    layout->addWidget(heading);
++    auto hint = new QLabel("ESP32 boards connected to the radio, on USB or Wi-Fi: updated with the firmware "
++                           "that comes with this version of Ozark OS.", this);
++    hint->setWordWrap(true);
++    hint->setFont(this->arbiter.forge().font(11));
++    hint->setProperty("muted", true);
++    layout->addWidget(hint);
++
++    this->list = new QVBoxLayout();
++    this->list->setSpacing(int(6 * this->arbiter.layout().scale));
++    layout->addLayout(this->list);
++    this->empty = new QLabel("Looking for modules…", this);
++    this->empty->setFont(this->arbiter.forge().font(12));
++    this->empty->setProperty("muted", true);
++    this->list->addWidget(this->empty);
++
++    // Scan again, or a Wi-Fi board mDNS doesn't find, by its address
++    auto buttons = new QHBoxLayout();
++    auto address = new TextEntry(this->arbiter, "Wi-Fi module address (192.168.4.20)", TextEntry::Text, this);
++    address->set_placeholder("add by address");
++    connect(address, &TextEntry::edited, [this, address](const QString &text) {
++        if (!text.trimmed().isEmpty())
++            this->call("AddAddress", {text.trimmed()});
++        address->set_value(QString());
++    });
++    buttons->addWidget(address, 1);
++    auto scan = new QPushButton("scan", this);
++    scan->setFont(this->arbiter.forge().font(14));
++    connect(scan, &QPushButton::clicked, [this] {
++        this->empty->setText("Looking for modules…");
++        this->call("Scan");
++    });
++    buttons->addWidget(scan);
++    layout->addLayout(buttons);
++
++    this->confirm = new Dialog(this->arbiter, true, this->arbiter.window());
++    this->confirm->set_title("Update module");
++    this->confirm_text = new QLabel();
++    this->confirm_text->setWordWrap(true);
++    this->confirm_text->setFont(this->arbiter.forge().font(14));
++    this->confirm_text->setContentsMargins(0, 8, 0, 8);
++    this->confirm->set_body(this->confirm_text);
++    this->confirm->set_cancel_text("Cancel");
++    auto go = new QPushButton("Update");
++    connect(go, &QPushButton::clicked, [this] {
++        this->call("Update", {this->pending_id, this->pending_firmware});
++        this->confirm->close();
++    });
++    this->confirm->set_button(go);
++
++    QDBusConnection bus = QDBusConnection::systemBus();
++    bus.connect(kService, kPath, kInterface, "Changed", this, SLOT(refresh()));
++    bus.connect(kService, kPath, kInterface, "Progress", this, SLOT(on_progress(QString, int, QString)));
++    bus.connect(kService, kPath, kInterface, "Finished", this, SLOT(on_finished(QString, bool, QString)));
++}
++
++void ModulesSection::showEvent(QShowEvent *event)
++{
++    QWidget::showEvent(event);
++    this->call("Scan");
++}
++
++void ModulesSection::call(const QString &method, const QVariantList &args,
++                          std::function<void(const QDBusMessage &)> done)
++{
++    QDBusMessage message = QDBusMessage::createMethodCall(kService, kPath, kInterface, method);
++    message.setArguments(args);
++    auto watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(message), this);
++    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, done](QDBusPendingCallWatcher *watcher) {
++        const QDBusMessage reply = watcher->reply();
++        if (reply.type() == QDBusMessage::ErrorMessage)
++            this->empty->setText("Module updates aren't available on this system.");
++        else if (done)
++            done(reply);
++        watcher->deleteLater();
++    });
++}
++
++void ModulesSection::refresh()
++{
++    this->call("Firmware", {}, [this](const QDBusMessage &firmware) {
++        const QVariantList bundled = to_list(firmware.arguments().value(0));
++        this->call("List", {}, [this, bundled](const QDBusMessage &modules) {
++            this->build(to_list(modules.arguments().value(0)), bundled);
++        });
++    });
++}
++
++void ModulesSection::build(const QVariantList &modules, const QVariantList &firmware)
++{
++    for (const Row &row : this->rows)
++        row.widget->deleteLater();
++    this->rows.clear();
++    this->empty->setVisible(modules.isEmpty());
++    if (modules.isEmpty())
++        this->empty->setText("No modules found. Plug one in over USB, or join it to the radio's Wi-Fi.");
++    for (const QVariant &item : modules)
++        this->list->addWidget(this->row(to_map(item), firmware));
++}
++
++// Its name, how it's connected and its firmware; then its update, a firmware
++// to put on a board running something unknown, or "up to date"
++QWidget *ModulesSection::row(const QVariantMap &m, const QVariantList &firmware)
++{
++    const double s = this->arbiter.layout().scale;
++    const QString id = m.value("id").toString();
++    const bool usb = m.value("transport").toString() == "usb";
++
++    auto widget = new QFrame(this);
++    widget->setProperty("md", "card");
++    auto outer = new QVBoxLayout(widget);
++    outer->setContentsMargins(int(14 * s), int(10 * s), int(14 * s), int(10 * s));
++    outer->setSpacing(int(4 * s));
++    auto top = new QHBoxLayout();
++    auto words = new QVBoxLayout();
++    words->setSpacing(0);
++    auto name = new QLabel(m.value("name").toString(), widget);
++    QFont bold = this->arbiter.forge().font(13);
++    bold.setBold(true);
++    name->setFont(bold);
++    words->addWidget(name);
++    const QString version = m.value("firmware").toString();
++    const QString where = QString("%1 · %2").arg(usb ? "USB" : "Wi-Fi", QFileInfo(m.value("location").toString()).fileName());
++    auto detail = new QLabel(QString("%1 · firmware %2").arg(where, version.isEmpty() ? "unknown" : version), widget);
++    detail->setFont(this->arbiter.forge().font(11));
++    detail->setProperty("muted", true);
++    words->addWidget(detail);
++    top->addLayout(words, 1);
++
++    QWidget *action = nullptr;
++    const QString update = m.value("update").toString();
++    const QString kind = m.value("kind").toString();
++    if (!update.isEmpty()) {
++        auto button = new QPushButton(QString("update to %1").arg(update), widget);
++        button->setFont(this->arbiter.forge().font(13));
++        const QString question = QString("Update the %1 to firmware %2?%3")
++                                     .arg(m.value("name").toString(), update,
++                                          usb ? "\n\nIt stops working for about a minute while the firmware is written."
++                                              : "\n\nIt restarts when the update is in.");
++        connect(button, &QPushButton::clicked, [this, id, question] { this->update(id, QString(), question); });
++        action = button;
++    } else if (kind.isEmpty()) {
++        // An unknown board: any bundled firmware that can go over this link
++        QStringList names;
++        QMap<QString, QString> ids;
++        for (const QVariant &f : firmware) {
++            const QVariantMap fw = to_map(f);
++            if (!fw.value(usb ? "usb" : "wifi").toBool())
++                continue;
++            const QString label = QString("%1 %2").arg(fw.value("name").toString(), fw.value("version").toString());
++            names.append(label);
++            ids[label] = fw.value("id").toString();
++        }
++        if (!names.isEmpty()) {
++            auto box = new QWidget(widget);
++            auto box_layout = new QHBoxLayout(box);
++            box_layout->setContentsMargins(0, 0, 0, 0);
++            auto label = new QLabel("Firmware", box);
++            label->setFont(this->arbiter.forge().font(12));
++            box_layout->addWidget(label);
++            auto choice = new Selector(names, names.first(), this->arbiter.forge().font(12), this->arbiter, box);
++            box_layout->addWidget(choice, 1);
++            auto install = new QPushButton("install", box);
++            install->setFont(this->arbiter.forge().font(13));
++            connect(install, &QPushButton::clicked, [this, id, choice, ids, m] {
++                const QString label = choice->get_current();
++                this->update(id, ids.value(label),
++                             QString("Put %1 on %2?\n\nThis replaces whatever the board runs now: only do it if "
++                                     "this is the board that firmware is for.")
++                                 .arg(label, m.value("name").toString()));
++            });
++            box_layout->addWidget(install);
++            action = box;
++        }
++    } else {
++        auto ok = new QLabel("up to date", widget);
++        ok->setFont(this->arbiter.forge().font(12));
++        ok->setProperty("muted", true);
++        action = ok;
++    }
++    // A firmware picker is wide: it gets its own line under the board's name
++    const bool picker = action && !qobject_cast<QPushButton *>(action) && !qobject_cast<QLabel *>(action);
++    if (action && !picker)
++        top->addWidget(action, 0, Qt::AlignVCenter);
++    outer->addLayout(top);
++    if (picker)
++        outer->addWidget(action);
++
++    auto status = new QLabel(widget);
++    status->setFont(this->arbiter.forge().font(11));
++    status->setWordWrap(true);
++    const QString message = m.value("message").toString();
++    status->setText(message);
++    status->setVisible(!message.isEmpty());
++    outer->addWidget(status);
++    auto progress = new QProgressBar(widget);
++    progress->setRange(0, 100);
++    progress->setTextVisible(false);
++    progress->setFixedHeight(int(6 * s));
++    progress->setStyleSheet(
++        "QProgressBar { background-color: palette(alternate-base); border: none; border-radius: 3px; }"
++        "QProgressBar::chunk { background-color: palette(base); border-radius: 3px; }");
++    const bool busy = m.value("busy").toBool();
++    progress->setValue(m.value("percent").toInt());
++    progress->setVisible(busy);
++    if (busy) {
++        status->setText(m.value("stage").toString());
++        status->show();
++    }
++    if (action)
++        action->setEnabled(!busy);
++    outer->addWidget(progress);
++
++    this->rows[id] = {widget, status, progress, action};
++    return widget;
++}
++
++void ModulesSection::update(const QString &id, const QString &firmware, const QString &question)
++{
++    this->pending_id = id;
++    this->pending_firmware = firmware;
++    this->confirm_text->setText(question);
++    this->confirm->open();
++}
++
++void ModulesSection::on_progress(const QString &id, int percent, const QString &stage)
++{
++    if (!this->rows.contains(id))
++        return;
++    Row &row = this->rows[id];
++    row.progress->show();
++    row.progress->setValue(percent);
++    row.status->setText(QString("%1… %2%").arg(stage).arg(percent));
++    row.status->show();
++    if (row.action)
++        row.action->setEnabled(false);
++}
++
++void ModulesSection::on_finished(const QString &id, bool ok, const QString &message)
++{
++    if (!this->rows.contains(id))
++        return;
++    Row &row = this->rows[id];
++    row.progress->setVisible(false);
++    row.status->setText(ok ? "Updated" : message);
++    row.status->show();
++    if (row.action)
++        row.action->setEnabled(true);
++}
+-- 
+2.43.0
+

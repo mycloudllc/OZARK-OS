@@ -61,6 +61,7 @@ SRC_URI = " \
     file://0043-Remote-control-org.ozark.Dash1-for-the-phone-app-pai.patch \
     file://0044-Settings-Update-USB-update-files-found-and-selected-.patch \
     file://0045-Settings-Date-Time-the-clock-and-time-zone-set-by-ha.patch \
+    file://0046-The-Ozark-Remote-app-s-look-and-an-Overview-page.patch \
     file://trailcommand;subdir=git/plugins/vehicle \
     file://lighting/common \
     file://lighting/interior_lighting \
@@ -170,6 +171,7 @@ RDEPENDS:${PN} += " \
     qtmultimedia-qmlplugins \
     qtsvg-plugins \
     ttf-barlow-condensed \
+    ttf-roboto \
     ${LOCAL_PLAYER_GST} \
     qtserialbus-plugins \
     qt-gstreamer \

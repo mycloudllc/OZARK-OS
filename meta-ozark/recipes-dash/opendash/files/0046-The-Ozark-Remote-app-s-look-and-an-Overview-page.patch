@@ -1,0 +1,2373 @@
+From eaa8700de947f78b8aea045a46ad8e79ad39ec0b Mon Sep 17 00:00:00 2001
+From: Ozark <ozark@localhost>
+Date: Thu, 10 Dec 2026 21:00:42 -0600
+Subject: [PATCH] The Ozark Remote app's look and an Overview page
+
+Colours: the app's fixed dark and light palettes (#121418 / #f2f4f7
+surfaces, #1d2026 / #ffffff cards), with the accent from the theme colour;
+Dash's default theme colour gives the app's mint. Dark mode by default.
+
+Stylesheets: 22px cards, pill buttons, chips, tabs and segmented buttons
+(the chosen one in the accent), 6px sliders with a light thumb on dark,
+filled 16px-rounded inputs, the app's switch, card dialogs, and the
+control bar as a floating rounded card. Text in Roboto.
+
+Navigation: the app's floating rounded bar on the left edge; the chosen
+page gets an accent-soft pill and its name under the icon.
+
+Overview (new, first and opened at start): greeting and date, a hero card
+with speed, driving/parked, fuel and the truck drawn from above, alerts
+for low tires and trouble codes, Coolant/Battery/Tires tiles, Now playing
+with play and next, and the light zones to switch on and off. It is last
+in the page list so saved page settings and action bindings keep their
+numbers.
+---
+ assets/icons/battery_charging_full.svg |   1 +
+ assets/icons/lightbulb.svg             |   1 +
+ assets/icons/lightbulb_outline.svg     |   1 +
+ assets/icons/local_gas_station.svg     |   1 +
+ assets/icons/space_dashboard.svg       |   1 +
+ assets/icons/thermostat.svg            |   1 +
+ assets/icons/tire_repair.svg           |   1 +
+ assets/icons/warning.svg               |   1 +
+ assets/resources.qrc                   |   8 +
+ assets/stylesheets/dark.qss            | 272 +++++----
+ assets/stylesheets/light.qss           | 270 +++++----
+ include/app/md3.hpp                    |   8 +-
+ include/app/pages/overview.hpp         | 115 ++++
+ src/app/md3.cpp                        | 133 +++--
+ src/app/pages/overview.cpp             | 749 +++++++++++++++++++++++++
+ src/app/session.cpp                    |  35 +-
+ src/app/utilities/icon_engine.cpp      |  18 +-
+ src/app/window.cpp                     |  45 +-
+ 18 files changed, 1373 insertions(+), 288 deletions(-)
+ create mode 100644 assets/icons/battery_charging_full.svg
+ create mode 100644 assets/icons/lightbulb.svg
+ create mode 100644 assets/icons/lightbulb_outline.svg
+ create mode 100644 assets/icons/local_gas_station.svg
+ create mode 100644 assets/icons/space_dashboard.svg
+ create mode 100644 assets/icons/thermostat.svg
+ create mode 100644 assets/icons/tire_repair.svg
+ create mode 100644 assets/icons/warning.svg
+ create mode 100644 include/app/pages/overview.hpp
+ create mode 100644 src/app/pages/overview.cpp
+
+diff --git a/assets/icons/battery_charging_full.svg b/assets/icons/battery_charging_full.svg
+new file mode 100644
+index 0000000..6dc6dd7
+--- /dev/null
++++ b/assets/icons/battery_charging_full.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 0 24 24" width="24"><path d="M0 0h24v24H0z" fill="none"/><path d="M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4zM11 20v-5.5H9L13 7v5.5h2L11 20z"/></svg>
+\ No newline at end of file
+diff --git a/assets/icons/lightbulb.svg b/assets/icons/lightbulb.svg
+new file mode 100644
+index 0000000..65f07e7
+--- /dev/null
++++ b/assets/icons/lightbulb.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 0 24 24" width="24"><path d="M0 0h24v24H0z" fill="none"/><path d="M9 21c0 .5.4 1 1 1h4c.6 0 1-.5 1-1v-1H9v1zm3-19C8.1 2 5 5.1 5 9c0 2.4 1.2 4.5 3 5.7V17c0 .5.4 1 1 1h6c.6 0 1-.5 1-1v-2.3c1.8-1.3 3-3.4 3-5.7 0-3.9-3.1-7-7-7z"/></svg>
+\ No newline at end of file
+diff --git a/assets/icons/lightbulb_outline.svg b/assets/icons/lightbulb_outline.svg
+new file mode 100644
+index 0000000..136c51b
+--- /dev/null
++++ b/assets/icons/lightbulb_outline.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 24 24" height="24" viewBox="0 0 24 24" width="24"><g><rect fill="none" height="24" width="24"/></g><g><g><g><path d="M9,21c0,0.55,0.45,1,1,1h4c0.55,0,1-0.45,1-1v-1H9V21z M12,2C8.14,2,5,5.14,5,9c0,2.38,1.19,4.47,3,5.74V17 c0,0.55,0.45,1,1,1h6c0.55,0,1-0.45,1-1v-2.26c1.81-1.27,3-3.36,3-5.74C19,5.14,15.86,2,12,2z M14,13.7V16h-4v-2.3 C8.48,12.63,7,11.53,7,9c0-2.76,2.24-5,5-5s5,2.24,5,5C17,11.49,15.49,12.65,14,13.7z"/></g></g></g></svg>
+\ No newline at end of file
+diff --git a/assets/icons/local_gas_station.svg b/assets/icons/local_gas_station.svg
+new file mode 100644
+index 0000000..9fbf6bd
+--- /dev/null
++++ b/assets/icons/local_gas_station.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 0 24 24" width="24"><path d="M0 0h24v24H0z" fill="none"/><path d="m19.77 7.23.01-.01-3.72-3.72L15 4.56l2.11 2.11c-.94.36-1.61 1.26-1.61 2.33 0 1.38 1.12 2.5 2.5 2.5.36 0 .69-.08 1-.21v7.21c0 .55-.45 1-1 1s-1-.45-1-1V14c0-1.1-.9-2-2-2h-1V5c0-1.1-.9-2-2-2H6c-1.1 0-2 .9-2 2v16h10v-7.5h1.5v5c0 1.38 1.12 2.5 2.5 2.5s2.5-1.12 2.5-2.5V9c0-.69-.28-1.32-.73-1.77zM12 10H6V5h6v5zm6 0c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z"/></svg>
+\ No newline at end of file
+diff --git a/assets/icons/space_dashboard.svg b/assets/icons/space_dashboard.svg
+new file mode 100644
+index 0000000..7b14be9
+--- /dev/null
++++ b/assets/icons/space_dashboard.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 24 24" height="24" viewBox="0 0 24 24" width="24"><rect fill="none" height="24" width="24"/><path d="M11,21H5c-1.1,0-2-0.9-2-2V5c0-1.1,0.9-2,2-2h6V21z M13,21h6c1.1,0,2-0.9,2-2v-7h-8V21z M21,10V5c0-1.1-0.9-2-2-2h-6v7H21z"/></svg>
+\ No newline at end of file
+diff --git a/assets/icons/thermostat.svg b/assets/icons/thermostat.svg
+new file mode 100644
+index 0000000..3d8027a
+--- /dev/null
++++ b/assets/icons/thermostat.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 24 24" height="24" viewBox="0 0 24 24" width="24"><g><path d="M0,0h24v24H0V0z" fill="none"/></g><g><path d="M15,13V5c0-1.66-1.34-3-3-3S9,3.34,9,5v8c-1.21,0.91-2,2.37-2,4c0,2.76,2.24,5,5,5s5-2.24,5-5C17,15.37,16.21,13.91,15,13z M11,11V5c0-0.55,0.45-1,1-1s1,0.45,1,1v1h-1v1h1v1v1h-1v1h1v1H11z"/></g></svg>
+\ No newline at end of file
+diff --git a/assets/icons/tire_repair.svg b/assets/icons/tire_repair.svg
+new file mode 100644
+index 0000000..725d316
+--- /dev/null
++++ b/assets/icons/tire_repair.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 24 24" height="24" viewBox="0 0 24 24" width="24"><g><rect fill="none" height="24" width="24"/></g><g><g><path d="M18,7c0,0.55,0.45,1,1,1c0.28,0,0.53-0.11,0.71-0.29c0.4-0.4,1.04-2.46,1.04-2.46s-2.06,0.64-2.46,1.04 C18.11,6.47,18,6.72,18,7z"/><path d="M19,2c-2.76,0-5,2.24-5,5c0,2.05,1.23,3.81,3,4.58V13h1v5c0,0.55-0.45,1-1,1s-1-0.45-1-1v-2c0-1.65-1.35-3-3-3 c-0.35,0-0.69,0.06-1,0.17V5c0-1.1-0.9-2-2-2H4C2.9,3,2,3.9,2,5v14c0,1.1,0.9,2,2,2h6c1.1,0,2-0.9,2-2v-3c0-0.55,0.45-1,1-1 s1,0.45,1,1v2c0,1.65,1.35,3,3,3s3-1.35,3-3v-5h1v-1.42c1.77-0.77,3-2.53,3-4.58C24,4.24,21.76,2,19,2z M6,19.5l-2-2v-2.83l2,2 V19.5z M6,14.5l-2-2V9.67l2,2V14.5z M6,9.5l-2-2V4.67l2,2V9.5z M10,17.5l-2,2v-2.83l2-2V17.5z M10,12.5l-2,2v-2.83l2-2V12.5z M10,7.5l-2,2V6.67l2-2V7.5z M19,10c-1.66,0-3-1.34-3-3s1.34-3,3-3s3,1.34,3,3S20.66,10,19,10z"/></g></g></svg>
+\ No newline at end of file
+diff --git a/assets/icons/warning.svg b/assets/icons/warning.svg
+new file mode 100644
+index 0000000..d27c4c6
+--- /dev/null
++++ b/assets/icons/warning.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 0 24 24" width="24"><path d="M0 0h24v24H0z" fill="none"/><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>
+\ No newline at end of file
+diff --git a/assets/resources.qrc b/assets/resources.qrc
+index e7a7dda..9d96e6c 100644
+--- a/assets/resources.qrc
++++ b/assets/resources.qrc
+@@ -6,6 +6,14 @@
+         <file>camera_overlay.svg</file>
+         <file>splash.png</file>
+         <file>icons/play.svg</file>
++        <file>icons/space_dashboard.svg</file>
++        <file>icons/lightbulb.svg</file>
++        <file>icons/lightbulb_outline.svg</file>
++        <file>icons/thermostat.svg</file>
++        <file>icons/battery_charging_full.svg</file>
++        <file>icons/local_gas_station.svg</file>
++        <file>icons/tire_repair.svg</file>
++        <file>icons/warning.svg</file>
+         <file>icons/arrow_upward.svg</file>
+         <file>icons/folder.svg</file>
+         <file>icons/music_note.svg</file>
+diff --git a/assets/stylesheets/dark.qss b/assets/stylesheets/dark.qss
+index b676410..b2d213d 100644
+--- a/assets/stylesheets/dark.qss
++++ b/assets/stylesheets/dark.qss
+@@ -1,6 +1,7 @@
+-/* Material 3, with colours from the theme colour: @md-<role> is filled in at
+-   run time from a scheme made from it (src/app/md3.cpp), @md-<role>/<n> at n %
+-   opacity (state layers). */
++/* The Ozark Remote app's look: fixed dark or light surfaces, one accent from
++   the theme colour (mint by default), rounded cards and pill controls.
++   @md-<role> is filled in at run time (src/app/md3.cpp, M3 role names),
++   @md-<role>/<n> at n % opacity (pressed states). */
+ 
+ QMainWindow,
+ QMainWindow > QFrame {
+@@ -24,22 +25,20 @@ QLabel[muted="true"] {
+     color: @md-on-surface-variant;
+ }
+ 
+-/* Primary tabs: a 3px indicator under the selected one */
++/* Tabs: pills, the selected one in the accent's soft fill (the app's chips) */
+ QTabWidget::pane {
+     background-color: transparent;
+     border: none;
+-    border-top: 1px solid @md-outline-variant;
+ }
+ 
+ QTabBar::tab {
+     background-color: transparent;
+-    margin-right: 8px;
+     color: @md-on-surface-variant;
+-    margin-top: 2px;
+-    padding: 6px 14px;
+-    border-bottom: 3px solid transparent;
+-    border-top-left-radius: 3px;
+-    border-top-right-radius: 3px;
++    margin: 8px 6px 8px 0px;
++    padding: 6px 18px;
++    /* Qt rounds a tab only with a border set */
++    border: 1px solid transparent;
++    border-radius: 18px;
+ }
+ 
+ QTabBar::tab:pressed {
+@@ -47,8 +46,8 @@ QTabBar::tab:pressed {
+ }
+ 
+ QTabBar::tab:selected:top {
+-    color: @md-primary;
+-    border-bottom: 3px solid @md-primary;
++    color: @md-on-primary-container;
++    background-color: @md-primary-container;
+ }
+ 
+ QTabBar::tab:disabled {
+@@ -58,15 +57,16 @@ QTabBar::tab:disabled {
+     margin: 0px;
+ }
+ 
+-/* Sliders: a thick rounded track, the active part in primary, a round handle */
++/* Sliders: a 6px rounded track, the active part in the accent, a round thumb
++   (light on dark, the accent on light: the app's slider) */
+ QSlider {
+     height: 36px;
+ }
+ 
+ QSlider::groove {
+     background-color: @md-secondary-container;
+-    height: 12px;
+-    border-radius: 6px;
++    height: 6px;
++    border-radius: 3px;
+ }
+ 
+ QSlider::groove[neutral="true"] {
+@@ -74,12 +74,12 @@ QSlider::groove[neutral="true"] {
+ }
+ 
+ QSlider::handle {
+-    background-color: @md-primary;
+-    width: 24px;
+-    height: 24px;
+-    margin-top: -6px;
+-    margin-bottom: -6px;
+-    border-radius: 12px;
++    background-color: @md-on-surface;
++    width: 22px;
++    height: 22px;
++    margin-top: -8px;
++    margin-bottom: -8px;
++    border-radius: 11px;
+ }
+ 
+ QSlider::handle[neutral="true"] {
+@@ -88,19 +88,21 @@ QSlider::handle[neutral="true"] {
+ 
+ QSlider::sub-page {
+     background-color: @md-primary;
+-    height: 12px;
+-    border-radius: 6px;
++    height: 6px;
++    border-radius: 3px;
+ }
+ 
+ QSlider::sub-page[neutral="true"] {
+     background-color: @md-on-surface-variant;
+ }
+ 
+-/* Flat buttons are M3 text (and icon) buttons; the others filled tonal buttons */
++/* Flat buttons are text (and icon) buttons in the accent; the others pills on
++   the raised card colour, accent-filled when checked (the app's buttons) */
+ QPushButton {
+     color: @md-primary;
+     border: none;
+-    padding: 10px 16px;
++    padding: 10px 18px;
++    /* Qt drops a radius over half the height: 20px suits every button here */
+     border-radius: 20px;
+ }
+ 
+@@ -124,6 +126,7 @@ QPushButton:!flat:pressed {
+ QPushButton:!flat:checked {
+     color: @md-on-primary;
+     background-color: @md-primary;
++    font-weight: 600;
+ }
+ 
+ QPushButton:!flat:disabled {
+@@ -135,6 +138,7 @@ QPushButton:!flat:disabled {
+ QPushButton[md="filled"] {
+     color: @md-on-primary;
+     background-color: @md-primary;
++    font-weight: 700;
+ }
+ 
+ QPushButton[md="filled"]:pressed {
+@@ -142,7 +146,7 @@ QPushButton[md="filled"]:pressed {
+ }
+ 
+ QPushButton[md="outlined"] {
+-    color: @md-primary;
++    color: @md-on-surface;
+     background-color: transparent;
+     border: 1px solid @md-outline;
+ }
+@@ -158,63 +162,69 @@ QPushButton[md]:disabled {
+     border: none;
+ }
+ 
+-/* M3 segmented buttons: segment="first" / "middle" / "last" */
++/* Segmented buttons: segment="first" / "middle" / "last". The app's: one
++   card-coloured pill, the chosen part filled with the accent */
+ QPushButton[segment] {
+-    color: @md-on-surface;
+-    background-color: transparent;
+-    border: 1px solid @md-outline;
++    color: @md-on-surface-variant;
++    background-color: @md-surface-container-low;
++    border: none;
+     border-radius: 0px;
+-    padding: 8px 20px;
++    padding: 8px 22px;
+ }
+ 
+ QPushButton[segment="first"] {
+-    border-top-left-radius: 20px;
+-    border-bottom-left-radius: 20px;
++    border-top-left-radius: 18px;
++    border-bottom-left-radius: 18px;
+ }
+ 
+ QPushButton[segment="last"] {
+-    border-top-right-radius: 20px;
+-    border-bottom-right-radius: 20px;
+-    border-left: none;
+-}
+-
+-QPushButton[segment="middle"] {
+-    border-left: none;
++    border-top-right-radius: 18px;
++    border-bottom-right-radius: 18px;
+ }
+ 
+ QPushButton[segment]:checked {
+-    color: @md-on-secondary-container;
+-    background-color: @md-secondary-container;
++    color: @md-on-primary;
++    background-color: @md-primary;
++    border-radius: 18px;
++    font-weight: 600;
+ }
+ 
+-/* M3 filter chips: md="chip" (checkable) */
++/* Chips: md="chip" (checkable), pills on the raised card colour, the chosen
++   one in the accent (the app's chips) */
+ QPushButton[md="chip"] {
+-    color: @md-on-surface-variant;
+-    background-color: transparent;
+-    border: 1px solid @md-outline;
+-    border-radius: 8px;
+-    padding: 8px 16px;
++    color: @md-on-surface;
++    background-color: @md-surface-container-high;
++    border: none;
++    border-radius: 18px;
++    padding: 8px 18px;
+ }
+ 
+ QPushButton[md="chip"]:checked {
+-    color: @md-on-secondary-container;
+-    background-color: @md-secondary-container;
+-    border: 1px solid @md-secondary-container;
++    color: @md-on-primary;
++    background-color: @md-primary;
++    font-weight: 700;
+ }
+ 
+ QPushButton[md="chip"]:pressed {
+     background-color: @md-on-surface/12;
+ }
+ 
+-/* M3 cards: md="card" (and "card-high") on a QFrame */
++/* Cards: md="card" (and "card-high") on a QFrame, the app's 22px rounding and
++   no outline or shadow */
+ QFrame[md="card"] {
+     background-color: @md-surface-container-low;
+-    border-radius: 24px;
++    border-radius: 22px;
+ }
+ 
+ QFrame[md="card-high"] {
+     background-color: @md-surface-container-high;
+-    border-radius: 24px;
++    border-radius: 22px;
++}
++
++/* An accent card: md="card-accent" (the Overview's tinted cards) */
++QFrame[md="card-accent"] {
++    background-color: @md-primary-container;
++    border-radius: 22px;
+ }
+ 
+ QFrame[md="card"] QListWidget,
+@@ -227,19 +237,35 @@ QPushButton#FullscreenBar {
+     margin: 2px;
+ }
+ 
+-/* Navigation rail: a pill behind the selected page's icon */
++/* Navigation: the app's floating rounded bar, standing on the screen's left
++   edge. #NavRail is the margin around it, #NavBar the bar; the chosen page
++   gets an accent-soft pill and its name under the icon (window.cpp) */
+ #NavRail {
+-    background-color: @md-surface-container;
++    background-color: transparent;
++}
++
++#NavBar {
++    background-color: @md-surface-container-low;
++    border-radius: 28px;
+ }
+ 
+ #NavRail QPushButton {
+-    border-radius: 16px;
+-    margin: 4px 8px;
+-    padding: 6px;
++    color: @md-on-surface-variant;
++    border-radius: 20px;
++    margin: 3px 8px;
++    padding: 8px 6px;
+ }
+ 
+ #NavRail QPushButton:checked {
+-    background-color: @md-secondary-container;
++    color: @md-on-primary-container;
++    background-color: @md-primary-container;
++    font-weight: 600;
++}
++
++#NavRail QLabel {
++    color: @md-on-primary-container;
++    font-weight: 600;
++    margin-bottom: 4px;
+ }
+ 
+ #NavRail QPushButton:pressed {
+@@ -271,9 +297,9 @@ QListView::item {
+ }
+ 
+ QListView::item:selected {
+-    color: @md-on-secondary-container;
+-    background-color: @md-secondary-container;
+-    border-radius: 12px;
++    color: @md-on-primary-container;
++    background-color: @md-primary-container;
++    border-radius: 14px;
+ }
+ 
+ QListView::item:disabled {
+@@ -386,16 +412,15 @@ QScrollBar::sub-page {
+     background: none;
+ }
+ 
+-/* Filled text fields: spin boxes, drop-downs and line edits */
++/* Text fields, spin boxes and drop-downs: filled, 16px rounding, an accent
++   border when focused (the app's inputs) */
+ QAbstractSpinBox,
+ QComboBox {
+-    border: none;
+-    border-top-left-radius: 4px;
+-    border-top-right-radius: 4px;
+-    padding: 8px 12px;
++    border: 1px solid transparent;
++    border-radius: 16px;
++    padding: 8px 14px;
+     color: @md-on-surface;
+-    background-color: @md-surface-container-highest;
+-    border-bottom: 1px solid @md-on-surface-variant;
++    background-color: @md-surface-container-high;
+ }
+ 
+ QComboBox {
+@@ -405,7 +430,7 @@ QComboBox {
+ 
+ QAbstractSpinBox:focus,
+ QComboBox:focus {
+-    border-bottom: 2px solid @md-primary;
++    border: 1px solid @md-primary;
+ }
+ 
+ QAbstractSpinBox::up-button,
+@@ -428,36 +453,33 @@ QDateTimeEdit::down-arrow {
+ 
+ QComboBox QAbstractItemView {
+     color: @md-on-surface;
+-    background-color: @md-surface-container;
+-    selection-color: @md-on-secondary-container;
+-    selection-background-color: @md-secondary-container;
++    background-color: @md-surface-container-high;
++    selection-color: @md-on-primary-container;
++    selection-background-color: @md-primary-container;
+     border: none;
+-    border-radius: 4px;
++    border-radius: 16px;
+     outline: 0;
+ }
+ 
+ QLineEdit {
+-    border-top-left-radius: 4px;
+-    border-top-right-radius: 4px;
+-    border-bottom-left-radius: 0px;
+-    border-bottom-right-radius: 0px;
+-    border: none;
++    border: 1px solid transparent;
++    border-radius: 16px;
+     padding: 12px 16px;
+     color: @md-on-surface;
+-    background-color: @md-surface-container-highest;
+-    border-bottom: 1px solid @md-on-surface-variant;
++    background-color: @md-surface-container-high;
+     selection-background-color: @md-primary/40;
+ }
+ 
+ QLineEdit:focus {
+-    border-bottom: 2px solid @md-primary;
++    border: 1px solid @md-primary;
+ }
+ 
+-/* M3 switch: outlined track and small thumb off; primary track, big thumb on */
++/* Switch: the app's, a raised-card track and muted thumb off; the accent track
++   and a dark thumb on */
+ Switch {
+-    qproperty-track_color: @md-surface-container-highest;
+-    qproperty-thumb_color: @md-outline;
+-    qproperty-outline_color: @md-outline;
++    qproperty-track_color: @md-surface-container-high;
++    qproperty-thumb_color: @md-on-surface-variant;
++    qproperty-outline_color: @md-surface-container-high;
+     qproperty-checked_track_color: @md-primary;
+     qproperty-checked_thumb_color: @md-on-primary;
+ }
+@@ -482,7 +504,7 @@ Tuner::sub-page {
+ }
+ 
+ StepMeter {
+-    qproperty-base_color: @md-secondary-container;
++    qproperty-base_color: @md-surface-container-high;
+     qproperty-bar_color: @md-primary;
+ }
+ 
+@@ -498,26 +520,84 @@ VehicleState {
+     qproperty-warning_color: @md-error;
+ }
+ 
+-/* Dialogs: an extra-large rounded surface */
++/* Dialogs: a card */
+ QDialog,
+ QDialog > QFrame {
+-    background-color: @md-surface-container-high;
+-    border-radius: 28px;
++    background-color: @md-surface-container-low;
++    border-radius: 22px;
+     border: none;
+ }
+ 
++/* The bottom bar (quick view, clock, status): a floating rounded card, as the
++   app's bars */
+ #ControlBar {
+-    background-color: @md-surface-container;
+-    border-top-left-radius: 16px;
+-    border-top-right-radius: 16px;
++    background-color: @md-surface-container-low;
++    border-radius: 22px;
++    margin: 0px 8px 8px 0px;
+ }
+ 
+ #StatusBar {
+     background-color: @md-surface-container-high;
+-    border-radius: 12px;
++    border-radius: 16px;
+     margin: 2px;
+ }
+ 
++/* Overview (pages/overview.cpp): big numbers, small muted captions, pills */
++QLabel[ov="title"] {
++    font-weight: 700;
++}
++
++QLabel[ov="value"] {
++    font-weight: 700;
++}
++
++QLabel[ov="caption"] {
++    color: @md-on-surface-variant;
++}
++
++QLabel[ov="pill"] {
++    color: @md-on-primary-container;
++    background-color: @md-primary-container;
++    border-radius: 12px;
++    padding: 3px 10px;
++    font-weight: 600;
++}
++
++QLabel[ov="pill-muted"] {
++    color: @md-on-surface-variant;
++    background-color: @md-surface-container-high;
++    border-radius: 12px;
++    padding: 3px 10px;
++    font-weight: 600;
++}
++
++QLabel[ov="icon"] {
++    background-color: @md-surface-container-high;
++    border-radius: 14px;
++}
++
++QFrame[ov="alert-danger"] {
++    background-color: @md-error-container;
++    border-radius: 22px;
++}
++
++QFrame[ov="alert-warning"] {
++    background-color: rgba(242, 165, 26, 40);
++    border-radius: 22px;
++}
++
++QProgressBar[ov="bar"] {
++    background-color: @md-surface-container-high;
++    border: none;
++    border-radius: 3px;
++    max-height: 6px;
++}
++
++QProgressBar[ov="bar"]::chunk {
++    background-color: @md-primary;
++    border-radius: 3px;
++}
++
+ *[add_hint="true"] {
+     background-color: @md-on-surface/12;
+     border-radius: 12px;
+diff --git a/assets/stylesheets/light.qss b/assets/stylesheets/light.qss
+index b5f8d01..f893076 100644
+--- a/assets/stylesheets/light.qss
++++ b/assets/stylesheets/light.qss
+@@ -1,6 +1,7 @@
+-/* Material 3, with colours from the theme colour: @md-<role> is filled in at
+-   run time from a scheme made from it (src/app/md3.cpp), @md-<role>/<n> at n %
+-   opacity (state layers). */
++/* The Ozark Remote app's look: fixed dark or light surfaces, one accent from
++   the theme colour (mint by default), rounded cards and pill controls.
++   @md-<role> is filled in at run time (src/app/md3.cpp, M3 role names),
++   @md-<role>/<n> at n % opacity (pressed states). */
+ 
+ QMainWindow,
+ QMainWindow > QFrame {
+@@ -24,22 +25,20 @@ QLabel[muted="true"] {
+     color: @md-on-surface-variant;
+ }
+ 
+-/* Primary tabs: a 3px indicator under the selected one */
++/* Tabs: pills, the selected one in the accent's soft fill (the app's chips) */
+ QTabWidget::pane {
+     background-color: transparent;
+     border: none;
+-    border-top: 1px solid @md-outline-variant;
+ }
+ 
+ QTabBar::tab {
+     background-color: transparent;
+-    margin-right: 8px;
+     color: @md-on-surface-variant;
+-    margin-top: 2px;
+-    padding: 6px 14px;
+-    border-bottom: 3px solid transparent;
+-    border-top-left-radius: 3px;
+-    border-top-right-radius: 3px;
++    margin: 8px 6px 8px 0px;
++    padding: 6px 18px;
++    /* Qt rounds a tab only with a border set */
++    border: 1px solid transparent;
++    border-radius: 18px;
+ }
+ 
+ QTabBar::tab:pressed {
+@@ -47,8 +46,8 @@ QTabBar::tab:pressed {
+ }
+ 
+ QTabBar::tab:selected:top {
+-    color: @md-primary;
+-    border-bottom: 3px solid @md-primary;
++    color: @md-on-primary-container;
++    background-color: @md-primary-container;
+ }
+ 
+ QTabBar::tab:disabled {
+@@ -58,15 +57,16 @@ QTabBar::tab:disabled {
+     margin: 0px;
+ }
+ 
+-/* Sliders: a thick rounded track, the active part in primary, a round handle */
++/* Sliders: a 6px rounded track, the active part in the accent, a round thumb
++   (light on dark, the accent on light: the app's slider) */
+ QSlider {
+     height: 36px;
+ }
+ 
+ QSlider::groove {
+     background-color: @md-secondary-container;
+-    height: 12px;
+-    border-radius: 6px;
++    height: 6px;
++    border-radius: 3px;
+ }
+ 
+ QSlider::groove[neutral="true"] {
+@@ -75,11 +75,11 @@ QSlider::groove[neutral="true"] {
+ 
+ QSlider::handle {
+     background-color: @md-primary;
+-    width: 24px;
+-    height: 24px;
+-    margin-top: -6px;
+-    margin-bottom: -6px;
+-    border-radius: 12px;
++    width: 22px;
++    height: 22px;
++    margin-top: -8px;
++    margin-bottom: -8px;
++    border-radius: 11px;
+ }
+ 
+ QSlider::handle[neutral="true"] {
+@@ -88,19 +88,21 @@ QSlider::handle[neutral="true"] {
+ 
+ QSlider::sub-page {
+     background-color: @md-primary;
+-    height: 12px;
+-    border-radius: 6px;
++    height: 6px;
++    border-radius: 3px;
+ }
+ 
+ QSlider::sub-page[neutral="true"] {
+     background-color: @md-on-surface-variant;
+ }
+ 
+-/* Flat buttons are M3 text (and icon) buttons; the others filled tonal buttons */
++/* Flat buttons are text (and icon) buttons in the accent; the others pills on
++   the raised card colour, accent-filled when checked (the app's buttons) */
+ QPushButton {
+     color: @md-primary;
+     border: none;
+-    padding: 10px 16px;
++    padding: 10px 18px;
++    /* Qt drops a radius over half the height: 20px suits every button here */
+     border-radius: 20px;
+ }
+ 
+@@ -124,6 +126,7 @@ QPushButton:!flat:pressed {
+ QPushButton:!flat:checked {
+     color: @md-on-primary;
+     background-color: @md-primary;
++    font-weight: 600;
+ }
+ 
+ QPushButton:!flat:disabled {
+@@ -135,6 +138,7 @@ QPushButton:!flat:disabled {
+ QPushButton[md="filled"] {
+     color: @md-on-primary;
+     background-color: @md-primary;
++    font-weight: 700;
+ }
+ 
+ QPushButton[md="filled"]:pressed {
+@@ -142,7 +146,7 @@ QPushButton[md="filled"]:pressed {
+ }
+ 
+ QPushButton[md="outlined"] {
+-    color: @md-primary;
++    color: @md-on-surface;
+     background-color: transparent;
+     border: 1px solid @md-outline;
+ }
+@@ -158,63 +162,69 @@ QPushButton[md]:disabled {
+     border: none;
+ }
+ 
+-/* M3 segmented buttons: segment="first" / "middle" / "last" */
++/* Segmented buttons: segment="first" / "middle" / "last". The app's: one
++   card-coloured pill, the chosen part filled with the accent */
+ QPushButton[segment] {
+-    color: @md-on-surface;
+-    background-color: transparent;
+-    border: 1px solid @md-outline;
++    color: @md-on-surface-variant;
++    background-color: @md-surface-container-low;
++    border: none;
+     border-radius: 0px;
+-    padding: 8px 20px;
++    padding: 8px 22px;
+ }
+ 
+ QPushButton[segment="first"] {
+-    border-top-left-radius: 20px;
+-    border-bottom-left-radius: 20px;
++    border-top-left-radius: 18px;
++    border-bottom-left-radius: 18px;
+ }
+ 
+ QPushButton[segment="last"] {
+-    border-top-right-radius: 20px;
+-    border-bottom-right-radius: 20px;
+-    border-left: none;
+-}
+-
+-QPushButton[segment="middle"] {
+-    border-left: none;
++    border-top-right-radius: 18px;
++    border-bottom-right-radius: 18px;
+ }
+ 
+ QPushButton[segment]:checked {
+-    color: @md-on-secondary-container;
+-    background-color: @md-secondary-container;
++    color: @md-on-primary;
++    background-color: @md-primary;
++    border-radius: 18px;
++    font-weight: 600;
+ }
+ 
+-/* M3 filter chips: md="chip" (checkable) */
++/* Chips: md="chip" (checkable), pills on the raised card colour, the chosen
++   one in the accent (the app's chips) */
+ QPushButton[md="chip"] {
+-    color: @md-on-surface-variant;
+-    background-color: transparent;
+-    border: 1px solid @md-outline;
+-    border-radius: 8px;
+-    padding: 8px 16px;
++    color: @md-on-surface;
++    background-color: @md-surface-container-high;
++    border: none;
++    border-radius: 18px;
++    padding: 8px 18px;
+ }
+ 
+ QPushButton[md="chip"]:checked {
+-    color: @md-on-secondary-container;
+-    background-color: @md-secondary-container;
+-    border: 1px solid @md-secondary-container;
++    color: @md-on-primary;
++    background-color: @md-primary;
++    font-weight: 700;
+ }
+ 
+ QPushButton[md="chip"]:pressed {
+     background-color: @md-on-surface/12;
+ }
+ 
+-/* M3 cards: md="card" (and "card-high") on a QFrame */
++/* Cards: md="card" (and "card-high") on a QFrame, the app's 22px rounding and
++   no outline or shadow */
+ QFrame[md="card"] {
+     background-color: @md-surface-container-low;
+-    border-radius: 24px;
++    border-radius: 22px;
+ }
+ 
+ QFrame[md="card-high"] {
+     background-color: @md-surface-container-high;
+-    border-radius: 24px;
++    border-radius: 22px;
++}
++
++/* An accent card: md="card-accent" (the Overview's tinted cards) */
++QFrame[md="card-accent"] {
++    background-color: @md-primary-container;
++    border-radius: 22px;
+ }
+ 
+ QFrame[md="card"] QListWidget,
+@@ -227,19 +237,35 @@ QPushButton#FullscreenBar {
+     margin: 2px;
+ }
+ 
+-/* Navigation rail: a pill behind the selected page's icon */
++/* Navigation: the app's floating rounded bar, standing on the screen's left
++   edge. #NavRail is the margin around it, #NavBar the bar; the chosen page
++   gets an accent-soft pill and its name under the icon (window.cpp) */
+ #NavRail {
+-    background-color: @md-surface-container;
++    background-color: transparent;
++}
++
++#NavBar {
++    background-color: @md-surface-container-low;
++    border-radius: 28px;
+ }
+ 
+ #NavRail QPushButton {
+-    border-radius: 16px;
+-    margin: 4px 8px;
+-    padding: 6px;
++    color: @md-on-surface-variant;
++    border-radius: 20px;
++    margin: 3px 8px;
++    padding: 8px 6px;
+ }
+ 
+ #NavRail QPushButton:checked {
+-    background-color: @md-secondary-container;
++    color: @md-on-primary-container;
++    background-color: @md-primary-container;
++    font-weight: 600;
++}
++
++#NavRail QLabel {
++    color: @md-on-primary-container;
++    font-weight: 600;
++    margin-bottom: 4px;
+ }
+ 
+ #NavRail QPushButton:pressed {
+@@ -271,9 +297,9 @@ QListView::item {
+ }
+ 
+ QListView::item:selected {
+-    color: @md-on-secondary-container;
+-    background-color: @md-secondary-container;
+-    border-radius: 12px;
++    color: @md-on-primary-container;
++    background-color: @md-primary-container;
++    border-radius: 14px;
+ }
+ 
+ QListView::item:disabled {
+@@ -386,16 +412,15 @@ QScrollBar::sub-page {
+     background: none;
+ }
+ 
+-/* Filled text fields: spin boxes, drop-downs and line edits */
++/* Text fields, spin boxes and drop-downs: filled, 16px rounding, an accent
++   border when focused (the app's inputs) */
+ QAbstractSpinBox,
+ QComboBox {
+-    border: none;
+-    border-top-left-radius: 4px;
+-    border-top-right-radius: 4px;
+-    padding: 8px 12px;
++    border: 1px solid transparent;
++    border-radius: 16px;
++    padding: 8px 14px;
+     color: @md-on-surface;
+-    background-color: @md-surface-container-highest;
+-    border-bottom: 1px solid @md-on-surface-variant;
++    background-color: @md-surface-container-high;
+ }
+ 
+ QComboBox {
+@@ -405,7 +430,7 @@ QComboBox {
+ 
+ QAbstractSpinBox:focus,
+ QComboBox:focus {
+-    border-bottom: 2px solid @md-primary;
++    border: 1px solid @md-primary;
+ }
+ 
+ QAbstractSpinBox::up-button,
+@@ -428,36 +453,33 @@ QDateTimeEdit::down-arrow {
+ 
+ QComboBox QAbstractItemView {
+     color: @md-on-surface;
+-    background-color: @md-surface-container;
+-    selection-color: @md-on-secondary-container;
+-    selection-background-color: @md-secondary-container;
++    background-color: @md-surface-container-high;
++    selection-color: @md-on-primary-container;
++    selection-background-color: @md-primary-container;
+     border: none;
+-    border-radius: 4px;
++    border-radius: 16px;
+     outline: 0;
+ }
+ 
+ QLineEdit {
+-    border-top-left-radius: 4px;
+-    border-top-right-radius: 4px;
+-    border-bottom-left-radius: 0px;
+-    border-bottom-right-radius: 0px;
+-    border: none;
++    border: 1px solid transparent;
++    border-radius: 16px;
+     padding: 12px 16px;
+     color: @md-on-surface;
+-    background-color: @md-surface-container-highest;
+-    border-bottom: 1px solid @md-on-surface-variant;
++    background-color: @md-surface-container-high;
+     selection-background-color: @md-primary/40;
+ }
+ 
+ QLineEdit:focus {
+-    border-bottom: 2px solid @md-primary;
++    border: 1px solid @md-primary;
+ }
+ 
+-/* M3 switch: outlined track and small thumb off; primary track, big thumb on */
++/* Switch: the app's, a raised-card track and muted thumb off; the accent track
++   and a dark thumb on */
+ Switch {
+-    qproperty-track_color: @md-surface-container-highest;
+-    qproperty-thumb_color: @md-outline;
+-    qproperty-outline_color: @md-outline;
++    qproperty-track_color: @md-surface-container-high;
++    qproperty-thumb_color: @md-on-surface-variant;
++    qproperty-outline_color: @md-surface-container-high;
+     qproperty-checked_track_color: @md-primary;
+     qproperty-checked_thumb_color: @md-on-primary;
+ }
+@@ -482,7 +504,7 @@ Tuner::sub-page {
+ }
+ 
+ StepMeter {
+-    qproperty-base_color: @md-secondary-container;
++    qproperty-base_color: @md-surface-container-high;
+     qproperty-bar_color: @md-primary;
+ }
+ 
+@@ -498,26 +520,84 @@ VehicleState {
+     qproperty-warning_color: @md-error;
+ }
+ 
+-/* Dialogs: an extra-large rounded surface */
++/* Dialogs: a card */
+ QDialog,
+ QDialog > QFrame {
+-    background-color: @md-surface-container-high;
+-    border-radius: 28px;
++    background-color: @md-surface-container-low;
++    border-radius: 22px;
+     border: none;
+ }
+ 
++/* The bottom bar (quick view, clock, status): a floating rounded card, as the
++   app's bars */
+ #ControlBar {
+-    background-color: @md-surface-container;
+-    border-top-left-radius: 16px;
+-    border-top-right-radius: 16px;
++    background-color: @md-surface-container-low;
++    border-radius: 22px;
++    margin: 0px 8px 8px 0px;
+ }
+ 
+ #StatusBar {
+     background-color: @md-surface-container-high;
+-    border-radius: 12px;
++    border-radius: 16px;
+     margin: 2px;
+ }
+ 
++/* Overview (pages/overview.cpp): big numbers, small muted captions, pills */
++QLabel[ov="title"] {
++    font-weight: 700;
++}
++
++QLabel[ov="value"] {
++    font-weight: 700;
++}
++
++QLabel[ov="caption"] {
++    color: @md-on-surface-variant;
++}
++
++QLabel[ov="pill"] {
++    color: @md-on-primary-container;
++    background-color: @md-primary-container;
++    border-radius: 12px;
++    padding: 3px 10px;
++    font-weight: 600;
++}
++
++QLabel[ov="pill-muted"] {
++    color: @md-on-surface-variant;
++    background-color: @md-surface-container-high;
++    border-radius: 12px;
++    padding: 3px 10px;
++    font-weight: 600;
++}
++
++QLabel[ov="icon"] {
++    background-color: @md-surface-container-high;
++    border-radius: 14px;
++}
++
++QFrame[ov="alert-danger"] {
++    background-color: @md-error-container;
++    border-radius: 22px;
++}
++
++QFrame[ov="alert-warning"] {
++    background-color: rgba(242, 165, 26, 40);
++    border-radius: 22px;
++}
++
++QProgressBar[ov="bar"] {
++    background-color: @md-surface-container-high;
++    border: none;
++    border-radius: 3px;
++    max-height: 6px;
++}
++
++QProgressBar[ov="bar"]::chunk {
++    background-color: @md-primary;
++    border-radius: 3px;
++}
++
+ *[add_hint="true"] {
+     background-color: @md-on-surface/12;
+     border-radius: 12px;
+diff --git a/include/app/md3.hpp b/include/app/md3.hpp
+index fa9021f..cc30d05 100644
+--- a/include/app/md3.hpp
++++ b/include/app/md3.hpp
+@@ -4,10 +4,10 @@
+ #include <QMap>
+ #include <QString>
+ 
+-// A Material 3 colour scheme, made from one seed colour (the theme colour
+-// picked in Settings) for light or dark mode: the roles the M3 guidelines
+-// use (primary, containers, surfaces, outlines...). Tones are approximated in
+-// HSL rather than M3's HCT, close enough for a head unit.
++// The colour roles the stylesheets use, named as in Material 3 (primary,
++// containers, surfaces, outlines...), filled with the Ozark Remote app's
++// palette for light or dark mode and an accent from the theme colour picked
++// in Settings.
+ //
+ // Stylesheets use the roles as @md-<role> (e.g. @md-primary,
+ // @md-surface-container-high), optionally with an opacity in percent for
+diff --git a/include/app/pages/overview.hpp b/include/app/pages/overview.hpp
+new file mode 100644
+index 0000000..f8ecd5f
+--- /dev/null
++++ b/include/app/pages/overview.hpp
+@@ -0,0 +1,115 @@
++#pragma once
++
++#include <QtDBus>
++#include <QtWidgets>
++
++#include "app/pages/page.hpp"
++
++class Arbiter;
++
++// The first page, as the Ozark Remote app's Overview: the truck (speed, fuel),
++// anything that needs attention (tires, trouble codes), coolant and battery,
++// what's playing and the lights, at a glance. Each card opens its page.
++class OverviewPage : public QWidget, public Page {
++    Q_OBJECT
++
++   public:
++    OverviewPage(Arbiter &arbiter);
++    void init() override;
++
++   protected:
++    void showEvent(QShowEvent *event) override;
++
++   private slots:
++    void on_look_changed(const QDBusMessage &message);
++
++   private:
++    struct Tile {
++        QFrame *card;
++        QLabel *value;
++    };
++
++    QWidget *header();
++    QFrame *hero();
++    QFrame *now_playing();
++    QFrame *lights();
++    Tile tile(const QString &icon, const QString &label);
++    QWidget *alerts();
++    QPushButton *see_all();
++    QFrame *card(const char *kind = "card");
++    QLabel *caption(const QString &text, QWidget *parent);
++
++    void open(const QString &page_name);
++    void update_vehicle();
++    void update_media();
++    void update_lights();
++    void load_lights();
++
++    // An icon from the resources in a colour, at a size (scaled for the screen)
++    QPixmap icon(const QString &name, const QColor &color, int size) const;
++
++    QTimer *clock;
++    QLabel *greeting;
++    QLabel *date;
++
++    QLabel *speed;
++    QLabel *speed_unit;
++    QLabel *drive_pill;
++    QLabel *fuel_label;
++    QProgressBar *fuel_bar;
++    QWidget *fuel_row;
++
++    QFrame *tire_alert;
++    QLabel *tire_alert_text;
++    QFrame *code_alert;
++    QLabel *code_alert_text;
++    QWidget *alert_row;
++
++    Tile coolant;
++    Tile battery;
++    Tile tires;
++
++    QLabel *media_art;
++    QLabel *media_title;
++    QLabel *media_subtitle;
++    QPushButton *media_play;
++    QPushButton *media_next;
++
++    QFrame *lights_card;
++    QMap<QString, QPushButton *> zone_buttons;
++    QMap<QString, QVariantMap> looks;
++};
++
++// The app's truck from above (a generic SUV, drawn), with the accent's glow
++// behind it
++class TruckView : public QWidget {
++    Q_OBJECT
++
++   public:
++    TruckView(Arbiter &arbiter, QWidget *parent = nullptr);
++    QSize sizeHint() const override;
++
++   protected:
++    void paintEvent(QPaintEvent *event) override;
++
++   private:
++    Arbiter &arbiter;
++};
++
++// A card that opens something when tapped
++class TapCard : public QFrame {
++    Q_OBJECT
++
++   public:
++    using QFrame::QFrame;
++
++   signals:
++    void tapped();
++
++   protected:
++    void mousePressEvent(QMouseEvent *event) override;
++    void mouseReleaseEvent(QMouseEvent *event) override;
++
++   private:
++    QPoint pressed_at;
++};
+diff --git a/src/app/md3.cpp b/src/app/md3.cpp
+index 3cd77f9..f1df065 100644
+--- a/src/app/md3.cpp
++++ b/src/app/md3.cpp
+@@ -12,80 +12,75 @@ QColor tone(double hue, double saturation, double t)
+ }
+ }  // namespace
+ 
++namespace {
++// a over b by t (0: b, 1: a)
++QColor mix(const QColor &a, const QColor &b, double t)
++{
++    return QColor::fromRgbF(b.redF() + (a.redF() - b.redF()) * t, b.greenF() + (a.greenF() - b.greenF()) * t,
++                            b.blueF() + (a.blueF() - b.blueF()) * t);
++}
++}  // namespace
++
++// The Ozark Remote app's look (remote/app/lib/ui/theme.dart): fixed neutral
++// surfaces, dark or light, and one accent. The accent is the theme colour
++// picked in Settings; Dash's default (plain black or white) gives the app's
++// mint. Mapped onto the M3 roles the stylesheets use.
+ Md3 Md3::scheme(const QColor &seed, bool dark)
+ {
+-    // Dash's default theme colours are plain black and white: use M3's
+-    // baseline blue then
+-    double h = seed.hslHueF(), s = seed.hslSaturationF();
+-    if (h < 0 || s < 0.15 || seed.lightnessF() < 0.08 || seed.lightnessF() > 0.95) {
+-        h = 217 / 360.0;
+-        s = 0.75;
++    const bool plain = seed.hslHueF() < 0 || seed.hslSaturationF() < 0.15 || seed.lightnessF() < 0.08 ||
++                       seed.lightnessF() > 0.95;
++    QColor accent;
++    if (plain) {
++        accent = dark ? QColor("#3ddc97") : QColor("#12a86b");
++    } else {
++        // Bright enough to read on the dark cards, deep enough on white
++        const double s = qBound(0.45, seed.hslSaturationF(), 0.9);
++        accent = tone(seed.hslHueF(), s, dark ? 55 : 37);
+     }
+-    const double ps = qBound(0.45, s, 0.9);  // primary
+-    const double ss = ps * 0.3;              // secondary: same hue, muted
+-    const double th = std::fmod(h + 60 / 360.0, 1.0), ts = ps * 0.5;  // tertiary: a neighbour
+-    const double ns = 0.05, nvs = 0.1;       // neutral, neutral variant: a hint of the hue
++
++    // The app's palettes (OzarkPalette dark / light)
++    const QColor background = dark ? QColor("#121418") : QColor("#f2f4f7");
++    const QColor card = dark ? QColor("#1d2026") : QColor("#ffffff");
++    const QColor card_high = dark ? QColor("#272b32") : QColor("#e8ecf1");
++    const QColor line = dark ? QColor("#30353d") : QColor("#d9dee5");
++    const QColor text = dark ? QColor("#f2f4f7") : QColor("#12161c");
++    const QColor muted = dark ? QColor("#8b919b") : QColor("#6b7380");
++    const QColor on_accent("#07150f");
++    const QColor danger("#f04848");
++    // The accent's soft fill, as the app's accentSoft (#173b2c on dark, #d5f3e6 on light)
++    const QColor accent_soft = mix(accent, dark ? background : QColor("#ffffff"), dark ? 0.16 : 0.18);
++    const QColor on_accent_soft = dark ? accent : accent.darker(178);
+ 
+     Md3 m;
+-    if (dark) {
+-        m.primary = tone(h, ps, 80);
+-        m.on_primary = tone(h, ps, 20);
+-        m.primary_container = tone(h, ps, 30);
+-        m.on_primary_container = tone(h, ps, 90);
+-        m.secondary = tone(h, ss, 80);
+-        m.on_secondary = tone(h, ss, 20);
+-        m.secondary_container = tone(h, ss, 30);
+-        m.on_secondary_container = tone(h, ss, 90);
+-        m.tertiary_container = tone(th, ts, 30);
+-        m.on_tertiary_container = tone(th, ts, 90);
+-        m.error = QColor("#f2b8b5");
+-        m.on_error = QColor("#601410");
+-        m.error_container = QColor("#8c1d18");
+-        m.on_error_container = QColor("#f9dedc");
+-        m.surface = tone(h, ns, 6);
+-        m.surface_dim = tone(h, ns, 6);
+-        m.surface_container_lowest = tone(h, ns, 4);
+-        m.surface_container_low = tone(h, ns, 10);
+-        m.surface_container = tone(h, ns, 12);
+-        m.surface_container_high = tone(h, ns, 17);
+-        m.surface_container_highest = tone(h, ns, 22);
+-        m.on_surface = tone(h, ns, 90);
+-        m.on_surface_variant = tone(h, nvs, 80);
+-        m.outline = tone(h, nvs, 60);
+-        m.outline_variant = tone(h, nvs, 30);
+-        m.inverse_surface = tone(h, ns, 90);
+-        m.inverse_on_surface = tone(h, ns, 20);
+-        m.inverse_primary = tone(h, ps, 40);
+-    } else {
+-        m.primary = tone(h, ps, 40);
+-        m.on_primary = tone(h, ps, 100);
+-        m.primary_container = tone(h, ps, 90);
+-        m.on_primary_container = tone(h, ps, 10);
+-        m.secondary = tone(h, ss, 40);
+-        m.on_secondary = tone(h, ss, 100);
+-        m.secondary_container = tone(h, ss, 90);
+-        m.on_secondary_container = tone(h, ss, 10);
+-        m.tertiary_container = tone(th, ts, 90);
+-        m.on_tertiary_container = tone(th, ts, 10);
+-        m.error = QColor("#b3261e");
+-        m.on_error = QColor("#ffffff");
+-        m.error_container = QColor("#f9dedc");
+-        m.on_error_container = QColor("#410e0b");
+-        m.surface = tone(h, ns, 98);
+-        m.surface_dim = tone(h, ns, 87);
+-        m.surface_container_lowest = tone(h, ns, 100);
+-        m.surface_container_low = tone(h, ns, 96);
+-        m.surface_container = tone(h, ns, 94);
+-        m.surface_container_high = tone(h, ns, 92);
+-        m.surface_container_highest = tone(h, ns, 90);
+-        m.on_surface = tone(h, ns, 10);
+-        m.on_surface_variant = tone(h, nvs, 30);
+-        m.outline = tone(h, nvs, 50);
+-        m.outline_variant = tone(h, nvs, 80);
+-        m.inverse_surface = tone(h, ns, 20);
+-        m.inverse_on_surface = tone(h, ns, 95);
+-        m.inverse_primary = tone(h, ps, 80);
+-    }
++    m.primary = accent;
++    m.on_primary = on_accent;
++    m.primary_container = accent_soft;
++    m.on_primary_container = on_accent_soft;
++    // The app's selected chips and segments are accent; plain tonal fills are cardHigh
++    m.secondary = accent;
++    m.on_secondary = on_accent;
++    m.secondary_container = card_high;
++    m.on_secondary_container = text;
++    m.tertiary_container = accent_soft;
++    m.on_tertiary_container = on_accent_soft;
++    m.error = danger;
++    m.on_error = QColor("#ffffff");
++    m.error_container = mix(danger, card, dark ? 0.22 : 0.16);
++    m.on_error_container = dark ? QColor("#ffb4ab") : QColor("#8c1d18");
++    m.surface = background;
++    m.surface_dim = background;
++    m.surface_container_lowest = background;
++    m.surface_container_low = card;
++    m.surface_container = card;
++    m.surface_container_high = card_high;
++    m.surface_container_highest = dark ? line : card_high;
++    m.on_surface = text;
++    m.on_surface_variant = muted;
++    m.outline = line;
++    m.outline_variant = line;
++    m.inverse_surface = text;
++    m.inverse_on_surface = background;
++    m.inverse_primary = dark ? accent.darker(160) : accent.lighter(150);
+     return m;
+ }
+ 
+diff --git a/src/app/pages/overview.cpp b/src/app/pages/overview.cpp
+new file mode 100644
+index 0000000..6b769b7
+--- /dev/null
++++ b/src/app/pages/overview.cpp
+@@ -0,0 +1,749 @@
++#include <QSvgRenderer>
++
++#include "app/arbiter.hpp"
++#include "app/config.hpp"
++#include "app/md3.hpp"
++#include "app/session.hpp"
++#include "app/services/media_remote.hpp"
++#include "app/services/vehicle_client.hpp"
++#include "app/pages/vehicle.hpp"
++
++#include "app/pages/overview.hpp"
++
++namespace {
++const char *kLightService = "org.ozark.Lighting1";
++const char *kLightPath = "/org/ozark/Lighting1";
++const char *kZoneInterface = "org.ozark.Lighting1.Zone";
++// The lighting zones the app shows, in its order
++const QList<QPair<QString, QString>> kZones = {{"F", "Front"}, {"R", "Rear"}, {"E", "Exterior"}};
++
++const QStringList kCodeLists = {"stored", "pending", "permanent"};
++
++QString tire_name(const QString &key)
++{
++    if (key == "front_left")
++        return "front left tire";
++    if (key == "front_right")
++        return "front right tire";
++    if (key == "rear_left")
++        return "rear left tire";
++    if (key == "rear_right")
++        return "rear right tire";
++    return QString(key).replace('_', ' ');
++}
++
++}  // namespace
++
++// ---- TapCard
++
++void TapCard::mousePressEvent(QMouseEvent *event)
++{
++    this->pressed_at = event->pos();
++    QFrame::mousePressEvent(event);
++}
++
++void TapCard::mouseReleaseEvent(QMouseEvent *event)
++{
++    QFrame::mouseReleaseEvent(event);
++    // A tap, not the end of a scroll
++    if ((event->pos() - this->pressed_at).manhattanLength() < 24 && this->rect().contains(event->pos()))
++        emit tapped();
++}
++
++// ---- TruckView
++
++TruckView::TruckView(Arbiter &arbiter, QWidget *parent)
++    : QWidget(parent)
++    , arbiter(arbiter)
++{
++    this->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
++}
++
++QSize TruckView::sizeHint() const
++{
++    const double s = this->arbiter.layout().scale;
++    return QSize(int(260 * s), int(250 * s));
++}
++
++void TruckView::paintEvent(QPaintEvent *)
++{
++    QPainter p(this);
++    p.setRenderHint(QPainter::Antialiasing);
++    const bool dark = this->arbiter.theme().mode == Session::Theme::Dark;
++    const Md3 m = this->arbiter.theme().scheme();
++
++    // The accent's glow behind the truck
++    QRadialGradient glow(this->rect().center(), qMin(this->width(), this->height()) * 0.5);
++    QColor g = m.primary;
++    g.setAlphaF(0.16);
++    glow.setColorAt(0, g);
++    g.setAlphaF(0);
++    glow.setColorAt(1, g);
++    p.fillRect(this->rect(), glow);
++
++    // The truck, 1 : 2.15, as large as fits
++    double w = this->width() * 0.62;
++    double h = w * 2.15;
++    if (h > this->height() * 0.88) {
++        h = this->height() * 0.88;
++        w = h / 2.15;
++    }
++    const QPointF o((this->width() - w) / 2, (this->height() - h) / 2);
++    auto r = [&](double l, double t, double rr, double b) {
++        return QRectF(o.x() + l * w, o.y() + t * h, (rr - l) * w, (b - t) * h);
++    };
++    auto rrect = [&](double l, double t, double rr, double b, double rad, const QBrush &brush) {
++        p.setPen(Qt::NoPen);
++        p.setBrush(brush);
++        p.drawRoundedRect(r(l, t, rr, b), rad * w, rad * w);
++    };
++
++    // Shadow: a few soft layers
++    for (int i = 4; i >= 1; i--) {
++        QColor shadow(0, 0, 0, int((dark ? 46 : 18) / 4.0 * (5 - i)));
++        const double grow = i * 0.012;
++        rrect(0.06 - grow, 0.02 - grow / 2, 0.94 + grow, 0.99 + grow / 2, 0.28, shadow);
++    }
++    // Wheels
++    const QColor tire("#0b0c0e");
++    for (double top : {0.15, 0.71}) {
++        rrect(0.0, top, 0.14, top + 0.14, 0.06, tire);
++        rrect(0.86, top, 1.0, top + 0.14, 0.06, tire);
++    }
++    // Body (and mirrors), lit from the middle
++    QLinearGradient body(o.x(), 0, o.x() + w, 0);
++    body.setColorAt(0, QColor("#bfc4cb"));
++    body.setColorAt(0.3, QColor("#f4f6f8"));
++    body.setColorAt(0.7, QColor("#f4f6f8"));
++    body.setColorAt(1, QColor("#bfc4cb"));
++    rrect(0.0, 0.34, 0.12, 0.38, 0.03, body);
++    rrect(0.88, 0.34, 1.0, 0.38, 0.03, body);
++    rrect(0.08, 0.02, 0.92, 0.98, 0.26, body);
++    if (!dark) {
++        p.setPen(QPen(QColor("#aeb4bc"), 1));
++        p.setBrush(Qt::NoBrush);
++        p.drawRoundedRect(r(0.08, 0.02, 0.92, 0.98), 0.26 * w, 0.26 * w);
++    }
++    // Hood creases
++    p.setPen(QPen(QColor("#9ea4ac"), 1.2));
++    p.drawLine(QPointF(o.x() + 0.32 * w, o.y() + 0.06 * h), QPointF(o.x() + 0.3 * w, o.y() + 0.27 * h));
++    p.drawLine(QPointF(o.x() + 0.68 * w, o.y() + 0.06 * h), QPointF(o.x() + 0.7 * w, o.y() + 0.27 * h));
++    // Glass
++    QLinearGradient glass(0, o.y(), 0, o.y() + h);
++    glass.setColorAt(0, QColor("#2a2f37"));
++    glass.setColorAt(1, QColor("#13161a"));
++    auto pt = [&](double x, double y) { return QPointF(o.x() + x * w, o.y() + y * h); };
++    QPainterPath windshield(pt(0.2, 0.37));
++    windshield.quadTo(pt(0.5, 0.27), pt(0.8, 0.37));
++    windshield.lineTo(pt(0.74, 0.44));
++    windshield.quadTo(pt(0.5, 0.4), pt(0.26, 0.44));
++    windshield.closeSubpath();
++    p.setPen(Qt::NoPen);
++    p.setBrush(glass);
++    p.drawPath(windshield);
++    rrect(0.24, 0.46, 0.76, 0.78, 0.1, glass);
++    rrect(0.28, 0.47, 0.72, 0.76, 0.08, QColor("#e3e6ea"));
++    QPainterPath back(pt(0.26, 0.8));
++    back.quadTo(pt(0.5, 0.78), pt(0.74, 0.8));
++    back.lineTo(pt(0.78, 0.88));
++    back.quadTo(pt(0.5, 0.91), pt(0.22, 0.88));
++    back.closeSubpath();
++    p.setBrush(glass);
++    p.drawPath(back);
++    // Lights
++    rrect(0.14, 0.025, 0.3, 0.04, 0.02, Qt::white);
++    rrect(0.7, 0.025, 0.86, 0.04, 0.02, Qt::white);
++    rrect(0.13, 0.955, 0.3, 0.97, 0.02, QColor("#e53935"));
++    rrect(0.7, 0.955, 0.87, 0.97, 0.02, QColor("#e53935"));
++}
++
++// ---- OverviewPage
++
++OverviewPage::OverviewPage(Arbiter &arbiter)
++    : QWidget()
++    , Page(arbiter, "Overview", "space_dashboard", true, this)
++    , clock(new QTimer(this))
++{
++}
++
++void OverviewPage::init()
++{
++    const double s = this->arbiter.layout().scale;
++    const int gap = int(12 * s);
++
++    auto outer = new QVBoxLayout(this);
++    outer->setContentsMargins(int(16 * s), int(8 * s), int(8 * s), 0);
++    outer->setSpacing(0);
++    outer->addWidget(this->header());
++
++    auto scroll = new QScrollArea(this);
++    Session::Forge::to_touch_scroller(scroll);
++    scroll->setWidgetResizable(true);
++    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
++    auto body = new QWidget();
++    auto grid = new QGridLayout(body);
++    grid->setContentsMargins(0, int(4 * s), int(8 * s), gap);
++    grid->setSpacing(gap);
++    grid->setColumnStretch(0, 3);
++    grid->setColumnStretch(1, 2);
++
++    grid->addWidget(this->hero(), 0, 0, 2, 1);
++    grid->addWidget(this->now_playing(), 0, 1);
++    grid->addWidget(this->lights(), 1, 1);
++    grid->addWidget(this->alerts(), 2, 0, 1, 2);
++
++    auto tiles = new QHBoxLayout();
++    tiles->setSpacing(gap);
++    this->coolant = this->tile("thermostat", "Coolant");
++    this->battery = this->tile("battery_charging_full", "Battery");
++    this->tires = this->tile("tire_repair", "Tires");
++    tiles->addWidget(this->coolant.card);
++    tiles->addWidget(this->battery.card);
++    tiles->addWidget(this->tires.card);
++    grid->addLayout(tiles, 3, 0, 1, 2);
++    // The cards share the screen's height; the tiles keep theirs
++    grid->setRowStretch(0, 1);
++    grid->setRowStretch(1, 1);
++
++    scroll->setWidget(body);
++    outer->addWidget(scroll, 1);
++
++    auto &vehicle = VehicleClient::instance();
++    connect(&vehicle, &VehicleClient::values_changed, this, &OverviewPage::update_vehicle);
++    connect(&vehicle, &VehicleClient::tires_changed, this, &OverviewPage::update_vehicle);
++    connect(&vehicle, &VehicleClient::dtcs_read, this, &OverviewPage::update_vehicle);
++    connect(&vehicle, &VehicleClient::status_changed, this, &OverviewPage::update_vehicle);
++    connect(&MediaRemote::instance(), &MediaRemote::changed, this, &OverviewPage::update_media);
++
++    auto bus = QDBusConnection::systemBus();
++    bus.connect(kLightService, QString(), kZoneInterface, "LookChanged", this, SLOT(on_look_changed(QDBusMessage)));
++    auto watcher = new QDBusServiceWatcher(kLightService, bus, QDBusServiceWatcher::WatchForRegistration, this);
++    connect(watcher, &QDBusServiceWatcher::serviceRegistered, this, &OverviewPage::load_lights);
++
++    // Light/dark and the accent are painted by hand in places
++    connect(&this->arbiter, &Arbiter::mode_changed, this, [this] {
++        this->update_lights();
++        this->update_media();
++        this->update_vehicle();
++    });
++    connect(&this->arbiter, &Arbiter::color_changed, this, [this] { this->update(); });
++
++    this->clock->setInterval(30000);
++    connect(this->clock, &QTimer::timeout, this, [this] {
++        const QDateTime now = QDateTime::currentDateTime();
++        const int hour = now.time().hour();
++        this->greeting->setText(hour < 5    ? "Late night"
++                                : hour < 12 ? "Good morning"
++                                : hour < 17 ? "Good afternoon"
++                                            : "Good evening");
++        this->date->setText(QLocale(QLocale::English, QLocale::UnitedStates).toString(now.date(), "dddd, MMMM d"));
++    });
++    this->clock->start();
++    QMetaObject::invokeMethod(this->clock, "timeout");
++
++    this->update_vehicle();
++    this->update_media();
++    this->load_lights();
++}
++
++void OverviewPage::showEvent(QShowEvent *event)
++{
++    QWidget::showEvent(event);
++    VehicleClient::instance().refresh();
++    this->update_media();
++}
++
++void OverviewPage::open(const QString &page_name)
++{
++    for (auto page : this->arbiter.layout().pages()) {
++        if (page->enabled() && page->name() == page_name) {
++            this->arbiter.set_curr_page(page);
++            return;
++        }
++    }
++}
++
++QPixmap OverviewPage::icon(const QString &name, const QColor &color, int size) const
++{
++    const int px = int(size * this->arbiter.layout().scale);
++    QPixmap pixmap(px, px);
++    pixmap.fill(Qt::transparent);
++    QPainter p(&pixmap);
++    QSvgRenderer(QString(":/icons/%1.svg").arg(name)).render(&p);
++    p.setCompositionMode(QPainter::CompositionMode_SourceIn);
++    p.fillRect(pixmap.rect(), color);
++    return pixmap;
++}
++
++QFrame *OverviewPage::card(const char *kind)
++{
++    auto frame = new TapCard();
++    frame->setProperty("md", kind);
++    return frame;
++}
++
++QLabel *OverviewPage::caption(const QString &text, QWidget *parent)
++{
++    auto label = new QLabel(text, parent);
++    label->setProperty("ov", "caption");
++    label->setFont(this->arbiter.forge().font(11));
++    return label;
++}
++
++QPushButton *OverviewPage::see_all()
++{
++    auto button = new QPushButton("See all");
++    button->setFlat(true);
++    button->setFont(this->arbiter.forge().font(11));
++    return button;
++}
++
++// Today's greeting and date, like the app's header
++QWidget *OverviewPage::header()
++{
++    auto widget = new QWidget(this);
++    auto layout = new QVBoxLayout(widget);
++    layout->setContentsMargins(int(4 * this->arbiter.layout().scale), 0, 0, int(6 * this->arbiter.layout().scale));
++    layout->setSpacing(0);
++    this->date = this->caption(QString(), widget);
++    layout->addWidget(this->date);
++    this->greeting = new QLabel(widget);
++    this->greeting->setProperty("ov", "title");
++    QFont big = this->arbiter.forge().font(22);
++    big.setWeight(QFont::Bold);
++    this->greeting->setFont(big);
++    layout->addWidget(this->greeting);
++    return widget;
++}
++
++// The big card: speed, driving or parked, fuel, and the truck
++QFrame *OverviewPage::hero()
++{
++    const double s = this->arbiter.layout().scale;
++    auto card = this->card();
++    connect(static_cast<TapCard *>(card), &TapCard::tapped, this, [this] { this->open("Vehicle"); });
++    auto layout = new QHBoxLayout(card);
++    layout->setContentsMargins(int(22 * s), int(20 * s), int(8 * s), int(20 * s));
++
++    auto left = new QVBoxLayout();
++    left->setSpacing(int(4 * s));
++    left->addStretch(2);
++    left->addWidget(this->caption("Speed", card));
++
++    auto speed_row = new QHBoxLayout();
++    speed_row->setSpacing(int(8 * s));
++    this->speed = new QLabel("–", card);
++    this->speed->setProperty("ov", "value");
++    QFont huge = this->arbiter.forge().font(56);
++    huge.setWeight(QFont::Bold);
++    huge.setLetterSpacing(QFont::AbsoluteSpacing, -1.5);
++    this->speed->setFont(huge);
++    speed_row->addWidget(this->speed, 0, Qt::AlignBottom);
++    this->speed_unit = this->caption(QString(), card);
++    this->speed_unit->setFont(this->arbiter.forge().font(14));
++    speed_row->addWidget(this->speed_unit, 0, Qt::AlignBottom);
++    speed_row->addStretch();
++    left->addLayout(speed_row);
++
++    this->drive_pill = new QLabel(card);
++    this->drive_pill->setFont(this->arbiter.forge().font(11));
++    left->addWidget(this->drive_pill, 0, Qt::AlignLeft);
++    left->addStretch(3);
++
++    this->fuel_row = new QWidget(card);
++    auto fuel = new QVBoxLayout(this->fuel_row);
++    fuel->setContentsMargins(0, 0, 0, 0);
++    fuel->setSpacing(int(6 * s));
++    this->fuel_label = this->caption(QString(), this->fuel_row);
++    fuel->addWidget(this->fuel_label);
++    this->fuel_bar = new QProgressBar(this->fuel_row);
++    this->fuel_bar->setProperty("ov", "bar");
++    this->fuel_bar->setTextVisible(false);
++    this->fuel_bar->setRange(0, 100);
++    this->fuel_bar->setFixedHeight(int(6 * s));
++    fuel->addWidget(this->fuel_bar);
++    left->addWidget(this->fuel_row);
++
++    layout->addLayout(left, 1);
++    layout->addWidget(new TruckView(this->arbiter, card));
++    return card;
++}
++
++QFrame *OverviewPage::now_playing()
++{
++    const double s = this->arbiter.layout().scale;
++    auto card = this->card();
++    connect(static_cast<TapCard *>(card), &TapCard::tapped, this, [this] { this->open("Media"); });
++    auto layout = new QVBoxLayout(card);
++    layout->setContentsMargins(int(18 * s), int(8 * s), int(10 * s), int(16 * s));
++    layout->setSpacing(int(6 * s));
++
++    auto head = new QHBoxLayout();
++    auto title = new QLabel("Now playing", card);
++    QFont f = this->arbiter.forge().font(14);
++    f.setWeight(QFont::DemiBold);
++    title->setFont(f);
++    head->addWidget(title, 1);
++    auto all = this->see_all();
++    connect(all, &QPushButton::clicked, this, [this] { this->open("Media"); });
++    head->addWidget(all);
++    layout->addLayout(head);
++
++    auto row = new QHBoxLayout();
++    row->setSpacing(int(14 * s));
++    this->media_art = new QLabel(card);
++    this->media_art->setFixedSize(int(76 * s), int(76 * s));
++    this->media_art->setAlignment(Qt::AlignCenter);
++    row->addWidget(this->media_art);
++
++    auto text = new QVBoxLayout();
++    text->setSpacing(0);
++    this->media_title = new QLabel(card);
++    QFont tf = this->arbiter.forge().font(17);
++    tf.setWeight(QFont::DemiBold);
++    this->media_title->setFont(tf);
++    text->addWidget(this->media_title);
++    this->media_subtitle = this->caption(QString(), card);
++    text->addWidget(this->media_subtitle);
++    row->addLayout(text, 1);
++
++    this->media_play = new QPushButton(card);
++    this->media_play->setProperty("md", "filled");
++    const int b = int(60 * s);
++    this->media_play->setFixedSize(b, b);
++    this->media_play->setStyleSheet(QString("border-radius: %1px; padding: 0px;").arg(b / 2));
++    connect(this->media_play, &QPushButton::clicked, this, [] {
++        auto &media = MediaRemote::instance();
++        emit media.request(media.active(), "toggle", {});
++    });
++    row->addWidget(this->media_play);
++
++    this->media_next = new QPushButton(card);
++    this->media_next->setFixedSize(b, b);
++    this->media_next->setStyleSheet(QString("border-radius: %1px; padding: 0px;").arg(b / 2));
++    connect(this->media_next, &QPushButton::clicked, this, [] {
++        auto &media = MediaRemote::instance();
++        emit media.request(media.active(), "next", {});
++    });
++    row->addWidget(this->media_next);
++    layout->addStretch();
++    layout->addLayout(row);
++    layout->addStretch();
++    return card;
++}
++
++QFrame *OverviewPage::lights()
++{
++    const double s = this->arbiter.layout().scale;
++    auto card = this->card();
++    this->lights_card = card;
++    connect(static_cast<TapCard *>(card), &TapCard::tapped, this, [this] { this->open("Launcher"); });
++    auto layout = new QVBoxLayout(card);
++    layout->setContentsMargins(int(18 * s), int(8 * s), int(10 * s), int(16 * s));
++    layout->setSpacing(int(6 * s));
++
++    auto head = new QHBoxLayout();
++    auto title = new QLabel("Lights", card);
++    QFont f = this->arbiter.forge().font(14);
++    f.setWeight(QFont::DemiBold);
++    title->setFont(f);
++    head->addWidget(title, 1);
++    auto all = this->see_all();
++    connect(all, &QPushButton::clicked, this, [this] { this->open("Launcher"); });
++    head->addWidget(all);
++    layout->addLayout(head);
++
++    auto row = new QHBoxLayout();
++    for (const auto &zone : kZones) {
++        auto column = new QVBoxLayout();
++        column->setSpacing(int(6 * s));
++        auto button = new QPushButton(card);
++        const int d = int(72 * s);
++        button->setFixedSize(d, d);
++        const QString id = zone.first;
++        connect(button, &QPushButton::clicked, this, [this, id] {
++            // On or off: off is pattern 0, on the zone's first pattern
++            const bool on = this->looks.value(id).value("pattern").toInt() != 0;
++            QDBusMessage message = QDBusMessage::createMethodCall(
++                kLightService, QString("%1/%2").arg(kLightPath).arg(id), kZoneInterface, "SetLook");
++            message << QVariantMap {{"pattern", on ? 0 : 1}};
++            QDBusConnection::systemBus().asyncCall(message);
++        });
++        this->zone_buttons[id] = button;
++        column->addWidget(button, 0, Qt::AlignHCenter);
++        auto name = this->caption(zone.second, card);
++        name->setAlignment(Qt::AlignHCenter);
++        column->addWidget(name);
++        row->addLayout(column);
++    }
++    layout->addStretch();
++    layout->addLayout(row);
++    layout->addStretch();
++    card->hide();  // until the lighting service answers
++    return card;
++}
++
++OverviewPage::Tile OverviewPage::tile(const QString &icon_name, const QString &label)
++{
++    const double s = this->arbiter.layout().scale;
++    Tile t;
++    t.card = this->card();
++    connect(static_cast<TapCard *>(t.card), &TapCard::tapped, this, [this] { this->open("Vehicle"); });
++    auto layout = new QHBoxLayout(t.card);
++    layout->setContentsMargins(int(16 * s), int(16 * s), int(16 * s), int(16 * s));
++    layout->setSpacing(int(14 * s));
++
++    auto icon = new QLabel(t.card);
++    icon->setProperty("ov", "icon");
++    const int box = int(46 * s);
++    icon->setFixedSize(box, box);
++    icon->setAlignment(Qt::AlignCenter);
++    icon->setProperty("icon_name", icon_name);
++    layout->addWidget(icon);
++
++    auto text = new QVBoxLayout();
++    text->setSpacing(0);
++    t.value = new QLabel("–", t.card);
++    t.value->setProperty("ov", "value");
++    QFont f = this->arbiter.forge().font(18);
++    f.setWeight(QFont::Bold);
++    t.value->setFont(f);
++    text->addWidget(t.value);
++    text->addWidget(this->caption(label, t.card));
++    layout->addLayout(text, 1);
++    return t;
++}
++
++// Anything that needs looking at: low or hot tires, trouble codes
++QWidget *OverviewPage::alerts()
++{
++    const double s = this->arbiter.layout().scale;
++    this->alert_row = new QWidget(this);
++    auto layout = new QHBoxLayout(this->alert_row);
++    layout->setContentsMargins(0, 0, 0, 0);
++    layout->setSpacing(int(12 * s));
++
++    auto make = [&](const char *kind, const QString &icon_name, const QColor &color, QLabel *&text) {
++        auto frame = new TapCard();
++        frame->setProperty("ov", kind);
++        connect(frame, &TapCard::tapped, this, [this] { this->open("Vehicle"); });
++        auto row = new QHBoxLayout(frame);
++        row->setContentsMargins(int(16 * s), int(14 * s), int(16 * s), int(14 * s));
++        row->setSpacing(int(10 * s));
++        auto icon = new QLabel(frame);
++        icon->setPixmap(this->icon(icon_name, color, 24));
++        row->addWidget(icon);
++        text = new QLabel(frame);
++        QFont f = this->arbiter.forge().font(13);
++        f.setWeight(QFont::Bold);
++        text->setFont(f);
++        text->setStyleSheet(QString("color: %1;").arg(color.name()));
++        row->addWidget(text, 1);
++        auto chevron = new QLabel(frame);
++        chevron->setPixmap(this->icon("chevron_right", color, 22));
++        row->addWidget(chevron);
++        return frame;
++    };
++    this->tire_alert = make("alert-danger", "tire_repair", QColor("#f04848"), this->tire_alert_text);
++    this->code_alert = make("alert-warning", "warning", QColor("#f2a51a"), this->code_alert_text);
++    layout->addWidget(this->tire_alert);
++    layout->addWidget(this->code_alert);
++    this->alert_row->hide();
++    return this->alert_row;
++}
++
++void OverviewPage::update_vehicle()
++{
++    const auto &vehicle = VehicleClient::instance();
++    const QVariantMap &v = vehicle.values;
++    const bool si = Config::get_instance()->get_si_units();
++    const Md3 m = this->arbiter.theme().scheme();
++
++    // Speed, and driving or parked
++    if (v.contains("speed_kmh")) {
++        const double kmh = v.value("speed_kmh").toDouble();
++        this->speed->setText(QString::number(qRound(si ? kmh : kmh * 0.621371)));
++        this->speed_unit->setText(si ? "km/h" : "mph");
++        const bool parked = kmh < 1;
++        this->drive_pill->setText(parked ? "Parked" : "Driving");
++        // The app's Pill: the accent's soft fill while driving, muted parked
++        const double sc = this->arbiter.layout().scale;
++        this->drive_pill->setStyleSheet(
++            QString("color: %1; background-color: %2; border-radius: %3px; padding: %4px %5px; font-weight: 600;")
++                .arg((parked ? m.on_surface_variant : m.on_primary_container).name(),
++                     (parked ? m.surface_container_high : m.primary_container).name())
++                .arg(int(12 * sc)).arg(int(4 * sc)).arg(int(12 * sc)));
++        this->drive_pill->show();
++    } else {
++        this->speed->setText("–");
++        this->speed_unit->setText(vehicle.running ? "No live values yet" : "Vehicle service not running");
++        this->drive_pill->hide();
++    }
++
++    if (v.contains("fuel_pct")) {
++        const int fuel = qBound(0, qRound(v.value("fuel_pct").toDouble()), 100);
++        this->fuel_label->setText(QString("Fuel %1 %").arg(fuel));
++        this->fuel_bar->setValue(fuel);
++        this->fuel_bar->setStyleSheet(fuel < 15 ? "QProgressBar::chunk { background-color: #f2a51a; }" : QString());
++        this->fuel_row->show();
++    } else {
++        this->fuel_row->hide();
++    }
++
++    // Tiles
++    this->coolant.value->setText(v.contains("coolant_c") ? vehicle_units::temp(v.value("coolant_c").toDouble(), si)
++                                                         : QString("–"));
++    this->battery.value->setText(
++        v.contains("voltage_v") ? QString("%1 V").arg(v.value("voltage_v").toDouble(), 0, 'f', 1) : QString("–"));
++
++    QStringList low;
++    double lowest = -1;
++    for (auto it = vehicle.tires.begin(); it != vehicle.tires.end(); ++it) {
++        const QVariantMap t = it.value().toMap();
++        if (t.value("low").toBool() || t.value("hot").toBool() || t.value("alarm").toBool())
++            low << it.key();
++        if (t.contains("pressure_kpa")) {
++            const double kpa = t.value("pressure_kpa").toDouble();
++            if (lowest < 0 || kpa < lowest)
++                lowest = kpa;
++        }
++    }
++    if (vehicle.tires.isEmpty())
++        this->tires.value->setText("–");
++    else if (!low.isEmpty())
++        this->tires.value->setText(low.size() == 1 ? "1 low" : QString("%1 low").arg(low.size()));
++    else
++        this->tires.value->setText(lowest < 0 ? "OK"
++                                              : QString("%1 %2").arg(vehicle_units::pressure(lowest, si),
++                                                                    vehicle_units::pressure_unit(si)));
++
++    // The tiles' icons follow the mode
++    for (const Tile &t : {this->coolant, this->battery, this->tires}) {
++        for (auto label : t.card->findChildren<QLabel *>()) {
++            const QString name = label->property("icon_name").toString();
++            if (!name.isEmpty())
++                label->setPixmap(this->icon(name, m.on_surface, 26));
++        }
++    }
++
++    // Alerts
++    QVariantList codes;
++    for (const auto &list : kCodeLists)
++        codes += vehicle.dtcs.value(list).toList();
++    this->tire_alert->setVisible(!low.isEmpty());
++    if (!low.isEmpty())
++        this->tire_alert_text->setText(low.size() == 1 ? QString("Check %1").arg(tire_name(low.first()))
++                                                       : QString("Check %1 tires").arg(low.size()));
++    this->code_alert->setVisible(!codes.isEmpty());
++    if (!codes.isEmpty())
++        this->code_alert_text->setText(codes.size() == 1 ? codes.first().toMap().value("code").toString()
++                                                         : QString("%1 trouble codes").arg(codes.size()));
++    this->alert_row->setVisible(!low.isEmpty() || !codes.isEmpty());
++}
++
++void OverviewPage::update_media()
++{
++    const Md3 m = this->arbiter.theme().scheme();
++    auto &media = MediaRemote::instance();
++    const QString source = media.active();
++    const QVariantMap st = media.state(source);
++    const bool available = st.value("available").toBool();
++    const bool playing = st.value("playing").toBool();
++    const bool radio = source == "radio";
++
++    QString title, subtitle;
++    if (radio) {
++        title = QString("%1 %2").arg(st.value("label").toString(), st.value("unit").toString()).trimmed();
++        if (title.isEmpty())
++            title = "Radio";
++        subtitle = st.value("band").toString() == "am" ? "AM radio" : "FM radio";
++    } else {
++        title = st.value("title").toString();
++        if (title.isEmpty())
++            title = "Nothing playing";
++        QStringList parts;
++        if (!st.value("artist").toString().isEmpty())
++            parts << st.value("artist").toString();
++        if (source == "bluetooth" && !st.value("device").toString().isEmpty())
++            parts << st.value("device").toString();
++        subtitle = parts.isEmpty() ? (source == "bluetooth" ? "Bluetooth" : "Local music") : parts.join(" · ");
++    }
++    this->media_title->setText(this->media_title->fontMetrics().elidedText(title, Qt::ElideRight, this->media_title->width() > 40 ? this->media_title->width() : 260));
++    this->media_subtitle->setText(subtitle);
++
++    // The art square: an icon on the accent fading into the raised card colour
++    const int r = int(16 * this->arbiter.layout().scale);
++    QColor a = m.primary;
++    a.setAlphaF(0.35);
++    this->media_art->setStyleSheet(
++        QString("background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(%1, %2, %3, %4), stop:1 %5);"
++                "border-radius: %6px;")
++            .arg(a.red()).arg(a.green()).arg(a.blue()).arg(a.alpha()).arg(m.surface_container_high.name()).arg(r));
++    this->media_art->setPixmap(this->icon(radio ? "music_note" : (source == "bluetooth" ? "bluetooth" : "music_note"), m.on_surface, 34));
++
++    this->media_play->setEnabled(available);
++    this->media_play->setIcon(QIcon(this->icon(playing ? (radio ? "stop" : "pause") : "play", available ? m.on_primary : m.on_surface_variant, 26)));
++    this->media_play->setIconSize(QSize(int(26 * this->arbiter.layout().scale), int(26 * this->arbiter.layout().scale)));
++    this->media_next->setEnabled(available);
++    this->media_next->setIcon(QIcon(this->icon("skip_next", available ? m.on_surface : m.on_surface_variant, 26)));
++    this->media_next->setIconSize(this->media_play->iconSize());
++}
++
++void OverviewPage::load_lights()
++{
++    for (const auto &zone : kZones) {
++        const QString id = zone.first;
++        QDBusMessage message = QDBusMessage::createMethodCall(kLightService, QString("%1/%2").arg(kLightPath).arg(id),
++                                                              kZoneInterface, "GetLook");
++        auto watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(message), this);
++        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id](QDBusPendingCallWatcher *w) {
++            w->deleteLater();
++            QDBusPendingReply<QVariantMap> reply = *w;
++            if (reply.isError())
++                return;
++            this->looks[id] = reply.value();
++            this->update_lights();
++        });
++    }
++}
++
++void OverviewPage::on_look_changed(const QDBusMessage &message)
++{
++    // From a zone's path: /org/ozark/Lighting1/<zone>
++    const QString id = message.path().section('/', -1);
++    if (!this->zone_buttons.contains(id) || message.arguments().isEmpty())
++        return;
++    const QVariantMap changed = qdbus_cast<QVariantMap>(message.arguments().first());
++    for (auto it = changed.begin(); it != changed.end(); ++it)
++        this->looks[id][it.key()] = it.value();
++    this->update_lights();
++}
++
++void OverviewPage::update_lights()
++{
++    const Md3 m = this->arbiter.theme().scheme();
++    bool any = false;
++    for (auto it = this->zone_buttons.begin(); it != this->zone_buttons.end(); ++it) {
++        QPushButton *button = it.value();
++        const bool known = this->looks.contains(it.key());
++        button->setVisible(known);
++        if (!known)
++            continue;
++        any = true;
++        const QVariantMap look = this->looks.value(it.key());
++        const bool on = look.value("pattern").toInt() != 0;
++        QColor color(look.value("color").toString());
++        if (!color.isValid())
++            color = m.primary;
++        const int d = button->width();
++        // On: the zone's colour, a dark bulb on light colours; off: the raised card colour
++        const QColor fill = on ? color : m.surface_container_high;
++        const QColor glyph = on ? (color.lightnessF() > 0.6 ? QColor("#07150f") : QColor("#ffffff")) : m.on_surface_variant;
++        button->setStyleSheet(QString("QPushButton { background-color: %1; border-radius: %2px; padding: 0px; }"
++                                      "QPushButton:pressed { background-color: %3; }")
++                                  .arg(fill.name()).arg(d / 2).arg(fill.darker(120).name()));
++        button->setIcon(QIcon(this->icon(on ? "lightbulb" : "lightbulb_outline", glyph, 30)));
++        button->setIconSize(QSize(int(30 * this->arbiter.layout().scale), int(30 * this->arbiter.layout().scale)));
++    }
++    this->lights_card->setVisible(any);
++}
+diff --git a/src/app/session.cpp b/src/app/session.cpp
+index 1a87ca1..fdc770d 100644
+--- a/src/app/session.cpp
++++ b/src/app/session.cpp
+@@ -19,6 +19,7 @@
+ #include "app/pages/launcher.hpp"
+ #include "app/pages/media.hpp"
+ #include "app/pages/settings.hpp"
++#include "app/pages/overview.hpp"
+ #include "app/quick_views/android_auto.hpp"
+ #include "app/quick_views/combo.hpp"
+ #include "app/utilities/icon_engine.hpp"
+@@ -67,7 +68,7 @@ QString Session::Theme::to_str(Session::Theme::Mode mode)
+ }
+ 
+ Session::Theme::Theme(QSettings &settings)
+-    : mode(static_cast<Theme::Mode>(settings.value("Theme/mode", Session::Theme::Light).toUInt()))
++    : mode(static_cast<Theme::Mode>(settings.value("Theme/mode", Session::Theme::Dark).toUInt()))
+ {
+     this->colors_[Session::Theme::Light] = QColor(settings.value("Theme/Color/light", "#000000").toString());
+     this->colors_[Session::Theme::Dark] = QColor(settings.value("Theme/Color/dark", "#ffffff").toString());
+@@ -149,7 +150,10 @@ Session::Layout::Layout(QSettings &settings, Arbiter &arbiter)
+         new VehiclePage(arbiter),
+         new CameraPage(arbiter),
+         new LauncherPage(arbiter),
+-        new SettingsPage(arbiter)
++        new SettingsPage(arbiter),
++        // Last in the list so the pages' saved settings and actions keep their
++        // numbers; shown first and opened at start (window.cpp)
++        new OverviewPage(arbiter)
+     };
+ 
+     settings.beginGroup("Layout");
+@@ -164,11 +168,14 @@ Session::Layout::Layout(QSettings &settings, Arbiter &arbiter)
+     settings.endGroup();
+     settings.endGroup();
+ 
++    // Start on the Overview, as the app does
++    if (this->pages_.last()->enabled())
++        this->curr_page = this->pages_.last();
+     for (auto page : this->pages_) {
+-        if (page->enabled()) {
+-            this->curr_page = page;
++        if (this->curr_page)
+             break;
+-        }
++        if (page->enabled())
++            this->curr_page = page;
+     }
+ }
+ 
+@@ -343,7 +350,8 @@ void Session::Forge::iconize(QIcon &icon, QAbstractButton *button, uint8_t size)
+ 
+ QFont Session::Forge::font(int size, bool mono) const
+ {
+-    auto name = mono ? "Titillium Web" : "Montserrat";
++    // Roboto, the app's typeface (ttf-roboto in the image); headings set their weight
++    auto name = mono ? "Titillium Web" : "Roboto";
+     auto scaled = size * this->scale_;
+ 
+     return QFont(name, scaled);
+@@ -471,7 +479,21 @@ Session::Core::Core(QSettings &settings, Arbiter &arbiter)
+         new Action("Toggle Fullscreen", [&arbiter](Action::ActionState actionState){ if(actionState == Action::ActionState::Triggered || actionState == Action::ActionState::Activated) arbiter.toggle_fullscreen(); }, arbiter.window())
+     };
+ 
++    // Every page but the Overview here; its action goes last (below), so
++    // saved bindings keep their numbers
++    auto overview = arbiter.layout().pages().last();
++    auto show_page = [&arbiter](Page *page) {
++        return [&arbiter, page](Action::ActionState actionState){
++            if (actionState == Action::ActionState::Triggered || actionState == Action::ActionState::Activated) {
++                QMetaObject::invokeMethod(&arbiter, [&arbiter, page]{
++                    arbiter.set_curr_page(page);
++                }, Qt::QueuedConnection);
++            }
++        };
++    };
+     for (auto page : arbiter.layout().pages()) {
++        if (page == overview)
++            continue;
+         auto callback = [&arbiter, page](Action::ActionState actionState){
+             if (actionState == Action::ActionState::Triggered || actionState == Action::ActionState::Activated) {
+                 QMetaObject::invokeMethod(&arbiter, [&arbiter, page]{
+@@ -492,6 +514,7 @@ Session::Core::Core(QSettings &settings, Arbiter &arbiter)
+         };
+         this->actions_.append(new Action("Cycle Page", callback, arbiter.window()));
+     }
++    this->actions_.append(new Action(QString("Show %1 Page").arg(overview->name()), show_page(overview), arbiter.window()));
+ 
+ 
+     settings.beginGroup("Core");
+diff --git a/src/app/utilities/icon_engine.cpp b/src/app/utilities/icon_engine.cpp
+index 2c0c0c9..7b279dc 100644
+--- a/src/app/utilities/icon_engine.cpp
++++ b/src/app/utilities/icon_engine.cpp
+@@ -1,6 +1,7 @@
+ #include <QSvgRenderer>
+ 
+ #include "app/arbiter.hpp"
++#include "app/md3.hpp"
+ 
+ #include "app/utilities/icon_engine.hpp"
+ 
+@@ -21,19 +22,16 @@ void IconEngine::init_painter(QPainter *painter, QIcon::Mode mode, QIcon::State
+         painter->setOpacity(((this->arbiter.theme().mode == Session::Theme::Light) ? 97 : 128) / 255.0);
+     }
+     else {
+-        if (state == QIcon::On) {
+-            if (this->colorize)
+-                painter->setBrush(this->arbiter.theme().color());
+-            else
+-                painter->setBrush(this->arbiter.theme().base_color());
+-            painter->setOpacity(((this->arbiter.theme().mode == Session::Theme::Light) ? 255 : 222) / 255.0);
++        if (this->colorize) {
++            // The app's navigation: the chosen item in the accent (on its soft
++            // pill), the others muted
++            const Md3 m = this->arbiter.theme().scheme();
++            painter->setBrush(state == QIcon::On ? m.on_primary_container : m.on_surface_variant);
++            painter->setOpacity(1.0);
+         }
+         else {
+             painter->setBrush(this->arbiter.theme().base_color());
+-            if (this->colorize)
+-                painter->setOpacity(((this->arbiter.theme().mode == Session::Theme::Light) ? 162 : 134) / 255.0);
+-            else
+-                painter->setOpacity(((this->arbiter.theme().mode == Session::Theme::Light) ? 255 : 222) / 255.0);
++            painter->setOpacity(((this->arbiter.theme().mode == Session::Theme::Light) ? 255 : 222) / 255.0);
+         }
+     }
+ }
+diff --git a/src/app/window.cpp b/src/app/window.cpp
+index c774fde..730ec98 100644
+--- a/src/app/window.cpp
++++ b/src/app/window.cpp
+@@ -1,4 +1,5 @@
+ #include <QHBoxLayout>
++#include <QLabel>
+ #include <QLocale>
+ #include <QPushButton>
+ 
+@@ -11,15 +12,26 @@
+ #include "app/window.hpp"
+ #include "app/services/dash_remote.hpp"
+ 
++// The app's floating rounded bar, standing on the left edge: #NavRail is the
++// margin around it, #NavBar the bar. Each page is its icon, with its name
++// under it while it's the one shown.
+ Dash::NavRail::NavRail()
+     : group()
+     , timer()
+     , widget(new QWidget())
+-    , layout(new QVBoxLayout(widget))
++    , layout(nullptr)
+ {
+     this->widget->setObjectName("NavRail");
+-    this->layout->setContentsMargins(0, 0, 0, 0);
+-    this->layout->setSpacing(0);
++    auto outer = new QVBoxLayout(this->widget);
++    outer->setContentsMargins(8, 8, 0, 8);
++    outer->setSpacing(0);
++    auto bar = new QFrame();
++    bar->setObjectName("NavBar");
++    outer->addWidget(bar);
++    this->layout = new QVBoxLayout(bar);
++    this->layout->setContentsMargins(0, 10, 0, 10);
++    this->layout->setSpacing(2);
++    this->layout->addStretch();
+ }
+ 
+ Dash::Body::Body()
+@@ -67,7 +79,7 @@ Dash::Dash(Arbiter &arbiter)
+     });
+     connect(&this->arbiter, &Arbiter::page_changed, [this](Page *page, bool enabled){
+         int id = this->arbiter.layout().page_id(page);
+-        this->rail.group.button(id)->setVisible(enabled);
++        this->rail.group.button(id)->parentWidget()->setVisible(enabled);
+ 
+         if ((this->arbiter.layout().curr_page == page) && !enabled)
+             this->arbiter.set_curr_page(this->arbiter.layout().next_enabled_page(page));
+@@ -76,7 +88,10 @@ Dash::Dash(Arbiter &arbiter)
+ 
+ void Dash::init()
+ {
+-    for (auto page : this->arbiter.layout().pages()) {
++    // The Overview (last in the list) at the top, then the rest in order
++    auto pages = this->arbiter.layout().pages();
++    pages.move(pages.size() - 1, 0);
++    for (auto page : pages) {
+         auto button = page->button();
+         button->setCheckable(true);
+         button->setFlat(true);
+@@ -87,12 +102,25 @@ void Dash::init()
+         }
+ 
+         this->rail.group.addButton(button, this->arbiter.layout().page_id(page));
+-        this->rail.layout->addWidget(button);
++        // The icon, and the page's name under it while it's chosen
++        auto item = new QWidget();
++        auto column = new QVBoxLayout(item);
++        column->setContentsMargins(0, 0, 0, 0);
++        column->setSpacing(0);
++        column->addWidget(button);
++        auto name = new QLabel(page->name() == "Android Auto" ? "Auto" : page->name());
++        name->setAlignment(Qt::AlignHCenter);
++        name->setFont(this->arbiter.forge().font(9));
++        name->setVisible(false);
++        column->addWidget(name);
++        connect(button, &QPushButton::toggled, name, &QLabel::setVisible);
++        this->rail.layout->addWidget(item);
+         this->body.frame->addWidget(page->container());
+ 
+         page->init();
+-        button->setVisible(page->enabled());
++        item->setVisible(page->enabled());
+     }
++    this->rail.layout->addStretch();
+     this->set_page(this->arbiter.layout().curr_page);
+ 
+     this->body.control_bar->addWidget(this->control_bar());
+@@ -123,7 +151,8 @@ void Dash::set_page(Page *page)
+ 
+ QWidget *Dash::control_bar() const
+ {
+-    auto widget = new QWidget();
++    // A frame, so the stylesheet can round it (a floating card, as the app's bars)
++    auto widget = new QFrame();
+     widget->setObjectName("ControlBar");
+     auto layout = new QHBoxLayout(widget);
+     layout->setContentsMargins(0, 0, 0, 0);
+-- 
+2.43.0
+

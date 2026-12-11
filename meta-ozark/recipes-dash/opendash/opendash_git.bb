@@ -65,6 +65,9 @@ SRC_URI = " \
     file://0047-The-phone-s-calls-and-notifications-a-banner-over-an.patch \
     file://0048-Overview-direction-full-width-control-bar-floating-nav.patch \
     file://0049-Android-Auto-open-when-connected.patch \
+    file://0050-Radio-the-Minimal-design.patch \
+    file://0051-Media-Bluetooth-and-Local-players.patch \
+    file://0052-Equalizer-curve-and-sliders.patch \
     file://trailcommand;subdir=git/plugins/vehicle \
     file://lighting/common \
     file://lighting/interior_lighting \

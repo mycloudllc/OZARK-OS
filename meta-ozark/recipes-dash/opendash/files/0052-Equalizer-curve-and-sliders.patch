@@ -1,0 +1,407 @@
+From 44384ef39f860e617fe08eac4a14cb7b9ce4f4db Mon Sep 17 00:00:00 2001
+From: Ozark OS <dev@ozark.local>
+Date: Thu, 10 Dec 2026 23:39:10 -0600
+Subject: [PATCH] Equalizer: the curve the bands make drawn through their
+ sliders on a dB grid, the presets as chips that swipe, the preset's name on
+ the card
+
+---
+ include/app/pages/equalizer.hpp |  29 +++-
+ src/app/pages/equalizer.cpp     | 228 +++++++++++++++++++++++++++-----
+ 2 files changed, 220 insertions(+), 37 deletions(-)
+
+diff --git a/include/app/pages/equalizer.hpp b/include/app/pages/equalizer.hpp
+index f845755..7081d4c 100644
+--- a/include/app/pages/equalizer.hpp
++++ b/include/app/pages/equalizer.hpp
+@@ -9,9 +9,25 @@ class Arbiter;
+ class QLabel;
+ class QSlider;
+ class QTimer;
+-class Selector;
++class QButtonGroup;
+ 
+-// Media > Equalizer: ten bands from 31 Hz to 16 kHz with presets. The bands
++// The curve the bands make, drawn under their sliders (and the dB grid)
++class EqGraph : public QWidget {
++    Q_OBJECT
++
++   public:
++    EqGraph(Arbiter &arbiter, QWidget *parent = nullptr);
++    QList<QSlider *> sliders;
++
++   protected:
++    void paintEvent(QPaintEvent *event) override;
++
++   private:
++    Arbiter &arbiter;
++};
++
++// Media > Equalizer: ten bands from 31 Hz to 16 kHz with presets, the curve
++// they make drawn through the sliders. The bands
+ // drive the ozark_eq10 LADSPA filter that PulseAudio runs in front of the
+ // output (sink "ozark_eq"), set live over PulseAudio's D-Bus interface.
+ class EqualizerTab : public QWidget {
+@@ -20,9 +36,13 @@ class EqualizerTab : public QWidget {
+    public:
+     EqualizerTab(Arbiter &arbiter, QWidget *parent = nullptr);
+ 
++   protected:
++    bool eventFilter(QObject *object, QEvent *event) override;
++
+    private:
+     QWidget *band_widget(int band);
+     void load_preset(const QString &name);
++    void show_preset(const QString &name);
+     void band_moved();
+     void apply();
+     bool send(const QVector<int> &gains, QString &error) const;
+@@ -31,7 +51,10 @@ class EqualizerTab : public QWidget {
+     Arbiter &arbiter;
+     QList<QSlider *> sliders;
+     QList<QLabel *> values;
+-    Selector *preset = nullptr;
++    QButtonGroup *chips = nullptr;
++    QLabel *title = nullptr;
++    EqGraph *graph = nullptr;
++    QString current;
+     QLabel *status = nullptr;
+     QTimer *apply_timer = nullptr;
+     QTimer *retry_timer = nullptr;
+diff --git a/src/app/pages/equalizer.cpp b/src/app/pages/equalizer.cpp
+index 8aa75ee..d967b8c 100644
+--- a/src/app/pages/equalizer.cpp
++++ b/src/app/pages/equalizer.cpp
+@@ -6,8 +6,14 @@
+ #include <QDBusObjectPath>
+ #include <QDBusVariant>
+ #include <QHBoxLayout>
++#include <QButtonGroup>
+ #include <QLabel>
++#include <QPainter>
++#include <QPainterPath>
++#include <QStyle>
++#include <QStyleOptionSlider>
+ #include <QPushButton>
++#include <QScrollArea>
+ #include <QSlider>
+ #include <QTimer>
+ #include <QVBoxLayout>
+@@ -15,7 +21,8 @@
+ #include "DashLog.hpp"
+ 
+ #include "app/arbiter.hpp"
+-#include "app/widgets/selector.hpp"
++#include "app/md3.hpp"
++#include "app/session.hpp"
+ 
+ #include "app/pages/equalizer.hpp"
+ 
+@@ -58,30 +65,54 @@ QString signed_db(int value)
+ }
+ }  // namespace
+ 
++// E1 + E2: the bands' sliders with the curve they make drawn through their
++// handles, on a grid of dB lines; the presets as chips across the top
+ EqualizerTab::EqualizerTab(Arbiter &arbiter, QWidget *parent)
+     : QWidget(parent)
+     , arbiter(arbiter)
+ {
++    const double scale = this->arbiter.layout().scale;
+     auto layout = new QVBoxLayout(this);
++    layout->setSpacing(int(14 * scale));
+ 
+-    // preset selector, reset, status
++    // The presets, in a row that swipes sideways, and reset
+     auto header = new QHBoxLayout();
++    header->setSpacing(int(12 * scale));
++    auto strip = new QScrollArea(this);
++    strip->setFrameShape(QFrame::NoFrame);
++    strip->setWidgetResizable(true);
++    strip->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
++    strip->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
++    Session::Forge::to_touch_scroller(strip);
++    auto strip_body = new QWidget(strip);
++    auto chip_row = new QHBoxLayout(strip_body);
++    chip_row->setContentsMargins(0, 0, 0, 0);
++    chip_row->setSpacing(int(8 * scale));
++    this->chips = new QButtonGroup(this);
++    this->chips->setExclusive(true);
+     QStringList names;
+     for (const auto &preset : kPresets)
+         names.append(preset.first);
+     names.append(kCustom);
+-    const QString saved = this->arbiter.settings().value("Audio/Equalizer/preset", "Flat").toString();
+-    this->preset = new Selector(names, saved, this->arbiter.forge().font(14), this->arbiter, this);
+-    connect(this->preset, &Selector::item_changed, [this](QString name){
+-        if (!this->loading)
+-            this->load_preset(name);
+-    });
+-    header->addWidget(this->preset, 1);
+-
+-    auto reset = new QPushButton("reset", this);
+-    reset->setFlat(true);
+-    reset->setFont(this->arbiter.forge().font(14));
+-    connect(reset, &QPushButton::clicked, [this]{ this->preset->set_current("Flat"); });
++    for (const QString &name : names) {
++        auto chip = new QPushButton(name, this);
++        chip->setCheckable(true);
++        chip->setProperty("md", "chip");
++        chip->setFont(this->arbiter.forge().font(12));
++        chip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
++        this->chips->addButton(chip);
++        chip_row->addWidget(chip);
++        connect(chip, &QPushButton::clicked, [this, name]{ this->load_preset(name); });
++    }
++    chip_row->addStretch(1);
++    strip->setWidget(strip_body);
++    strip->setFixedHeight(int(48 * scale));
++    header->addWidget(strip, 1);
++    auto reset = new QPushButton("Reset to flat", this);
++    reset->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
++    reset->setProperty("md", "chip");
++    reset->setFont(this->arbiter.forge().font(12));
++    connect(reset, &QPushButton::clicked, [this]{ this->load_preset("Flat"); });
+     header->addWidget(reset);
+     layout->addLayout(header);
+ 
+@@ -91,13 +122,33 @@ EqualizerTab::EqualizerTab(Arbiter &arbiter, QWidget *parent)
+     this->status->hide();
+     layout->addWidget(this->status);
+ 
+-    // The bands on a Material 3 card
++    // The card: the preset's name, then the curve and its sliders
+     auto card = new QFrame(this);
+     card->setProperty("md", "card");
+-    auto bands = new QHBoxLayout(card);
+-    bands->setContentsMargins(8, 12, 8, 12);
++    auto card_layout = new QVBoxLayout(card);
++    card_layout->setContentsMargins(int(26 * scale), int(18 * scale), int(26 * scale), int(14 * scale));
++    card_layout->setSpacing(int(4 * scale));
++    auto title_row = new QHBoxLayout();
++    this->title = new QLabel(card);
++    QFont title_font = this->arbiter.forge().font(24);
++    title_font.setWeight(QFont::Bold);
++    this->title->setFont(title_font);
++    title_row->addWidget(this->title);
++    title_row->addSpacing(int(12 * scale));
++    auto hint = new QLabel("Drag a band up or down · ±12 dB", card);
++    hint->setFont(this->arbiter.forge().font(12));
++    hint->setProperty("muted", true);
++    title_row->addWidget(hint, 0, Qt::AlignBottom);
++    title_row->addStretch(1);
++    card_layout->addLayout(title_row);
++
++    this->graph = new EqGraph(this->arbiter, card);
++    auto bands = new QHBoxLayout(this->graph);
++    bands->setContentsMargins(int(40 * scale), 0, 0, 0);  // room for the dB numbers
++    bands->setSpacing(0);
+     for (int band = 0; band < kBands; band++)
+         bands->addWidget(this->band_widget(band), 1);
++    card_layout->addWidget(this->graph, 1);
+     layout->addWidget(card, 1);
+ 
+     // Coalesce slider drags into a few updates a second
+@@ -112,7 +163,7 @@ EqualizerTab::EqualizerTab(Arbiter &arbiter, QWidget *parent)
+     this->retry_timer->setInterval(3000);
+     connect(this->retry_timer, &QTimer::timeout, [this]{ this->apply(); });
+ 
+-    this->load_preset(saved);
++    this->load_preset(this->arbiter.settings().value("Audio/Equalizer/preset", "Flat").toString());
+ }
+ 
+ QWidget *EqualizerTab::band_widget(int band)
+@@ -122,42 +173,57 @@ QWidget *EqualizerTab::band_widget(int band)
+     layout->setContentsMargins(0, 0, 0, 0);
+ 
+     auto value = new QLabel("0", widget);
+-    value->setFont(this->arbiter.forge().font(11));
++    QFont value_font = this->arbiter.forge().font(13);
++    value_font.setBold(true);
++    value->setFont(value_font);
+     value->setAlignment(Qt::AlignCenter);
+     layout->addWidget(value);
+ 
+     const double scale = this->arbiter.layout().scale;
+     const int width = int(34 * scale);
+-    const int height = int(190 * scale);
+     // In the style of Dash's horizontal sliders. Dash's stylesheet is written
+     // for horizontal ones (30 px tall, 5 px tall groove, vertical handle
+     // margins) and Qt merges rules property by property, so every size that
+     // would leak in is set again here.
+     auto slider = new QSlider(Qt::Vertical, widget);
++    slider->installEventFilter(this);
++    slider->setProperty("eq_width", width);
+     slider->setStyleSheet(QString(
+-        "QSlider { width: %1px; height: %2px; }"
++        "QSlider { width: %1px; }"
+         // Material 3: a thick rounded track (secondary container), a round primary handle
+-        "QSlider::groove:vertical { background-color: palette(alternate-base); width: 12px; height: %2px; border-radius: 6px; }"
++        "QSlider::groove:vertical { background-color: palette(alternate-base); width: 6px; border-radius: 3px; }"
+         "QSlider::add-page:vertical, QSlider::sub-page:vertical { background: transparent; }"
+-        "QSlider::handle:vertical { background-color: palette(base); width: 24px; height: 24px; margin: 0px -6px; border-radius: 12px; }")
+-        .arg(width)
+-        .arg(height));
+-    slider->setFixedSize(width, height);
++        "QSlider::handle:vertical { background-color: palette(base); width: 24px; height: 24px; margin: 0px -9px; border-radius: 12px; }")
++        .arg(width));
++    slider->setMinimumHeight(int(180 * scale));
++    slider->setFixedWidth(width);
+     slider->setRange(-kRange, kRange);
+     slider->setPageStep(1);
+     connect(slider, &QSlider::valueChanged, [this, value](int db){
+         value->setText(signed_db(db));
++        value->setProperty("muted", db == 0);
++        value->style()->unpolish(value);
++        value->style()->polish(value);
++        this->graph->update();
+         this->band_moved();
+     });
+-    layout->addWidget(slider, 1, Qt::AlignHCenter);
++    // Centred across, the full height down (an alignment would shrink it)
++    slider->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
++    auto column = new QHBoxLayout();
++    column->addStretch(1);
++    column->addWidget(slider);
++    column->addStretch(1);
++    layout->addLayout(column, 1);
+ 
+     auto name = new QLabel(kBandNames[band], widget);
+-    name->setFont(this->arbiter.forge().font(11));
++    name->setFont(this->arbiter.forge().font(12));
++    name->setProperty("muted", true);
+     name->setAlignment(Qt::AlignCenter);
+     layout->addWidget(name);
+ 
+     this->sliders.append(slider);
+     this->values.append(value);
++    this->graph->sliders.append(slider);
+     return widget;
+ }
+ 
+@@ -174,7 +240,7 @@ void EqualizerTab::load_preset(const QString &name)
+     }
+ 
+     this->loading = true;
+-    this->preset->set_current(name);
++    this->show_preset(name);
+     for (int band = 0; band < kBands; band++)
+         this->sliders[band]->setValue(gains[band]);
+     this->loading = false;
+@@ -195,14 +261,108 @@ void EqualizerTab::band_moved()
+     this->arbiter.settings().setValue("Audio/Equalizer/custom", custom);
+     this->arbiter.settings().setValue("Audio/Equalizer/preset", kCustom);
+ 
+-    if (this->preset->get_current() != kCustom) {
+-        this->loading = true;
+-        this->preset->set_current(kCustom);
+-        this->loading = false;
+-    }
++    if (this->current != kCustom)
++        this->show_preset(kCustom);
+     this->apply_timer->start();
+ }
+ 
++// The chosen chip and the card's title
++void EqualizerTab::show_preset(const QString &name)
++{
++    this->current = name;
++    for (auto chip : this->chips->buttons())
++        chip->setChecked(chip->text() == name);
++    this->title->setText(name);
++}
++
++// The grid of dB lines and the curve through the sliders' handles, under the
++// sliders themselves
++EqGraph::EqGraph(Arbiter &arbiter, QWidget *parent)
++    : QWidget(parent)
++    , arbiter(arbiter)
++{
++}
++
++void EqGraph::paintEvent(QPaintEvent *)
++{
++    if (this->sliders.isEmpty())
++        return;
++    const Md3 m = this->arbiter.theme().scheme();
++    const double s = this->arbiter.layout().scale;
++    QPainter p(this);
++    p.setRenderHint(QPainter::Antialiasing);
++
++    // Where a value sits on the first slider, in this widget
++    QSlider *first = this->sliders.first();
++    QStyleOptionSlider opt;
++    opt.initFrom(first);
++    opt.orientation = Qt::Vertical;
++    opt.minimum = first->minimum();
++    opt.maximum = first->maximum();
++    const QRect handle = first->style()->subControlRect(QStyle::CC_Slider, &opt, QStyle::SC_SliderHandle, first);
++    const int span = first->height() - handle.height();
++    auto y_for = [&](QSlider *slider, int value) {
++        const int offset = QStyle::sliderPositionFromValue(slider->minimum(), slider->maximum(), value, span, true);
++        return slider->mapTo(this, QPoint(0, offset + handle.height() / 2)).y();
++    };
++    const double left = 40 * s, right = this->width();
++
++    // dB lines: 0 solid, ±6 and ±12 dashed, numbered on the left
++    p.setFont(this->arbiter.forge().font(10));
++    for (int db : {12, 6, 0, -6, -12}) {
++        const double y = y_for(first, db);
++        QPen pen(m.outline_variant, db == 0 ? 1.5 : 1.0, db == 0 ? Qt::SolidLine : Qt::DashLine);
++        p.setPen(pen);
++        p.drawLine(QPointF(left, y), QPointF(right, y));
++        p.setPen(m.on_surface_variant);
++        p.drawText(QRectF(0, y - 10 * s, left - 8 * s, 20 * s), Qt::AlignRight | Qt::AlignVCenter,
++                   db > 0 ? QString("+%1").arg(db) : QString::number(db));
++    }
++
++    // The curve through the handles (Catmull-Rom), filled down to 0 dB
++    QVector<QPointF> pts;
++    for (QSlider *slider : this->sliders)
++        pts.append(QPointF(slider->mapTo(this, QPoint(slider->width() / 2, 0)).x(), y_for(slider, slider->value())));
++    QPainterPath curve(pts.first());
++    for (int i = 0; i + 1 < pts.size(); i++) {
++        const QPointF p0 = pts[std::max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[std::min(int(pts.size()) - 1, i + 2)];
++        curve.cubicTo(p1 + (p2 - p0) / 6.0, p2 - (p3 - p1) / 6.0, p2);
++    }
++    const double zero = y_for(first, 0);
++    QPainterPath fill = curve;
++    fill.lineTo(pts.last().x(), zero);
++    fill.lineTo(pts.first().x(), zero);
++    fill.closeSubpath();
++    QColor soft = m.primary;
++    soft.setAlphaF(0.14);
++    p.fillPath(fill, soft);
++    p.setPen(QPen(m.primary, 3 * s, Qt::SolidLine, Qt::RoundCap));
++    p.setBrush(Qt::NoBrush);
++    p.drawPath(curve);
++}
++
++// Dash's stylesheet gives sliders a 5 px groove (written for horizontal
++// ones): give each band's groove its slider's whole height whenever it resizes
++bool EqualizerTab::eventFilter(QObject *object, QEvent *event)
++{
++    auto slider = qobject_cast<QSlider *>(object);
++    if (slider && event->type() == QEvent::Resize) {
++        const int height = slider->height();
++        if (slider->property("eq_height").toInt() != height) {
++            slider->setProperty("eq_height", height);
++            slider->setStyleSheet(QString(
++                "QSlider { width: %1px; }"
++                "QSlider::groove:vertical { background-color: palette(alternate-base); width: 6px; height: %2px; border-radius: 3px; }"
++                "QSlider::add-page:vertical, QSlider::sub-page:vertical { background: transparent; }"
++                "QSlider::handle:vertical { background-color: palette(base); width: 24px; height: 24px; margin: 0px -9px; border-radius: 12px; }")
++                .arg(slider->property("eq_width").toInt())
++                .arg(height));
++            this->graph->update();
++        }
++    }
++    return QWidget::eventFilter(object, event);
++}
++
+ QVector<int> EqualizerTab::gains() const
+ {
+     QVector<int> gains;
+-- 
+2.43.0
+

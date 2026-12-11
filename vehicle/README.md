@@ -26,6 +26,9 @@ Qt Core, DBus and Network only: serial, CAN, RFCOMM and GPIO go through the kern
 - Battery voltage comes from the car's computer (PID 42) when it reports it. Most cars before about 2005 don't, so
   with an ELM327 the daemon reads the adapter's own measurement at the port (`ATRV`) instead. Direct CAN has no
   such reading, so those cars show no battery voltage there
+- Fuel level comes from PID 2F when the car has it. GM trucks on Class 2 (J1850 VPW) without it, like the
+  2004 Trailblazer, broadcast it from the PCM to the fuel system (message `83 10 12`, first data byte x 100 / 255):
+  with an ELM327 the daemon listens for that message (monitor mode, `ATMR83`) every 30 s or so, between polls
   in turn. No answers for a while: "ignition off", and it asks `0100` every 4 s until the car wakes.
 - **Trouble codes:** `01 01` (MIL, count), `03` stored, `07` pending, `0A` permanent, with names for the common
   generic codes. **Clear:** `04`; "conditions not correct" (engine running) is reported as such.
@@ -55,7 +58,7 @@ the headlights and the BLE tires. The hub address and PIN are the ones Dash's Tr
 
 | Method | |
 |---|---|
-| `GetStatus() → a{sv}` | `obd` {state: off, connecting, no-car, connected, error; link, protocol, vin, message, ecus, supported, voltage_source: car, adapter or empty}, `illumination` {line, ok, on, message}, `tpms` {ble, hub, message, seen}, `hub` {state: off, ok, no-hub, unreachable, pin; message, url, forwarding, last_sent} |
+| `GetStatus() → a{sv}` | `obd` {state: off, connecting, no-car, connected, error; link, protocol, vin, message, ecus, supported, voltage_source: car, adapter or empty, fuel_source: car, class2 or empty}, `illumination` {line, ok, on, message}, `tpms` {ble, hub, message, seen}, `hub` {state: off, ok, no-hub, unreachable, pin; message, url, forwarding, last_sent} |
 | `GetValues() → a{sv}` | SI units: `rpm`, `speed_kmh`, `coolant_c`, `intake_c`, `oil_c`, `ambient_c`, `load_pct`, `throttle_pct`, `fuel_pct`, `voltage_v`, `map_kpa`, `maf_gs`, `baro_kpa`, `fuel_rate_lph`, `run_time_s`, `odometer_km`, `mil`, `dtc_count` (what the car supports) |
 | `ReadDtcs()`, `GetDtcs() → a{sv}` | Answer in `DtcsRead`: {ok, message, mil, count, stored/pending/permanent: [{code, description, ecu}], read_at} |
 | `ClearDtcs()` | Answer in `DtcsCleared(b ok, s message)`, then a fresh read |

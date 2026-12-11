@@ -158,6 +158,7 @@ QVariantMap Obd::status() const
         {"state", state_name(state_)},
         {"link", link_description},
         {"protocol", transport ? transport->protocol() : QString()},
+        {"adapter", transport ? transport->identity() : QString()},
         {"vin", vin},
         {"message", message},
         {"ecus", ecu_list},

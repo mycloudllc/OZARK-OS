@@ -35,6 +35,8 @@ class ObdTransport : public QObject {
     virtual void request(const QByteArray &service, int timeout_ms, Done done) = 0;
     // What the adapter says the car speaks, e.g. "ISO 15765-4 CAN (11 bit, 500 kbaud)"
     virtual QString protocol() const = 0;
+    // What the adapter says it is (an ELM327's ATI reply), if it says
+    virtual QString identity() const { return QString(); }
 
     // The battery voltage as the adapter measures it on the port's pin 16,
     // for cars whose computer doesn't report it (PID 42). Same one-at-a-time

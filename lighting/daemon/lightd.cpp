@@ -233,6 +233,7 @@ QVariantMap Lighting::GetStatus() const
                        {"pins", pins},
                        {"orders", info.value("orders").toStringList()},
                        {"port", settings.value("port", "auto").toString()},
+                       {"device", controller->devicePath()},
                        {"sensitivity", settings.value("sensitivity", 100).toInt()},
                        {"type", wled() ? "wled" : "ozark"}};
     if (wled()) {

@@ -173,6 +173,7 @@ void Elm327::try_next_baud()
         command("ATI", 1000, [this, baud](const QString &text) {
             if (text.contains("ELM", Qt::CaseInsensitive)) {
                 qInfo().noquote() << "[elm327]" << where << "at" << baud << "baud:" << text.simplified();
+                identity_text = text.simplified();
                 start_session();
             } else {
                 try_next_baud();

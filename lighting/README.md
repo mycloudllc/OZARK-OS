@@ -6,7 +6,7 @@ The head unit talks to it over one serial link. The ESP32 runs either the Ozark
 firmware here, or [WLED](#wled).
 
 ```
-Dash: Interior Lighting tab ─┐                           ┌─ GPIO 16 → interior front (F)
+Dash: Lighting tab ─────────┐                           ┌─ GPIO 16 → interior front (F)
 Dash: Exterior Lighting tab ─┼─ D-Bus ── ozark-lightd ── serial ── ESP32 ─┼─ GPIO 17 → interior rear  (R)
 scripts, CAN, ignition…     ─┘ (system bus)   (one port)                  └─ GPIO 18 → exterior       (E)
 ```
@@ -16,7 +16,7 @@ scripts, CAN, ignition…     ─┘ (system bus)   (one port)                  
 | `firmware/` | ESP32 firmware (PlatformIO, Arduino). Protocol: [PROTOCOL.md](PROTOCOL.md) |
 | `daemon/` | `ozark-lightd`: owns the serial link, keeps each zone's look, runs the music analysis, serves D-Bus |
 | `common/` | `LightingWidget`: a lighting tab's look controls (pattern, colours, speed, brightness), a D-Bus client of ozark-lightd |
-| `interior_lighting/` | Dash plugin: tab **Interior Lighting** (zones F and R, with Front / Rear / Both) |
+| `interior_lighting/` | Dash plugin: tab **Lighting** (zones F, R and E, on a picture of the truck, each with on/off) |
 | `exterior_lighting/` | Dash plugin: tab **Exterior Lighting** (zone E) |
 
 Ozark OS builds and installs the daemon (`meta-ozark/recipes-ozark/ozark-lightd`) and both
@@ -74,7 +74,7 @@ Over the network and USB (JSON), the tabs' patterns map to WLED effects:
 | Rainbow | Rainbow | VU Meter | Gravimeter |
 | Chase | Chase | Spectrum | Freqmatrix |
 | Breathe | Breathe | Beat Pulse | Puddlepeak |
-| Gradient | Gradient | | |
+| Gradient | Gradient | Candy Cane | Chase 2, in red and white |
 
 Music: ozark-lightd's analysis of what's playing goes to WLED as **audio sync** packets
 (UDP port 11988), which WLED's sound-reactive effects follow. That needs the

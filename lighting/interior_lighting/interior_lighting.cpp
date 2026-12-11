@@ -8,7 +8,7 @@ QList<QWidget *> InteriorLighting::widgets()
     if (!this->loaded_widgets.isEmpty())
         return QList<QWidget *>{};
 
-    this->loaded_widgets.append(new LightingWidget(*this->arbiter, "Interior Lighting", "FR"));
+    this->loaded_widgets.append(new LightingWidget(*this->arbiter, "Lighting", "FRE"));
     return this->loaded_widgets;
 }
 

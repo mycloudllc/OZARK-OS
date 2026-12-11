@@ -8,7 +8,7 @@ import 'theme.dart';
 const patterns = [
   'Off', 'Solid', 'Rainbow', 'Chase', 'Breathe', 'Gradient', 'Twinkle', 'Comet', 'VU Meter (music)',
   'Spectrum (music)', 'Beat Pulse (music)', 'Fire', 'Sparkle', 'Scanner', 'Wipe', 'Wave', 'Fade', 'Strobe',
-  'Theater', 'Rainbow Runner',
+  'Theater', 'Rainbow Runner', 'Candy Cane',
 ];
 
 const zones = {'F': 'Interior front', 'R': 'Interior rear', 'E': 'Exterior'};

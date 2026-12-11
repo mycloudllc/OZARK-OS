@@ -53,7 +53,10 @@ Patterns (ids are fixed; the UI lists them in this order):
 | 2 | Rainbow | 8 | VU Meter *(music)* |
 | 3 | Chase | 9 | Spectrum *(music)* |
 | 4 | Breathe | 10 | Beat Pulse *(music)* |
-| 5 | Gradient | | |
+| 5 | Gradient | 20 | Candy Cane: red and white stripes moving along |
+
+11–19 are reserved for the patterns on the orange-pi-3b branch (Fire, Sparkle, Scanner, Wipe, Wave, Fade,
+Strobe, Theater, Rainbow Runner); until they're here a zone set to one shows Solid.
 
 ### Hardware config (staged, then applied)
 

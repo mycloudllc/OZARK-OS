@@ -9,10 +9,10 @@ namespace {
 constexpr qint64 kTestStepMs = 1000;
 constexpr qint64 kMusicTimeoutMs = 1000;
 constexpr int kBands = 8;
-constexpr int kPatterns = 11;
+constexpr int kPatterns = 21;  // ids 11-19 are the orange-pi-3b branch's: drawn as Solid here
 constexpr double kFirmwareFrameMs = 16;  // the firmware's frame time, which its fades count in
 
-enum Pattern { Off, Solid, Rainbow, Chase, Breathe, Gradient, Twinkle, Comet, Vu, Spectrum, Beat };
+enum Pattern { Off, Solid, Rainbow, Chase, Breathe, Gradient, Twinkle, Comet, Vu, Spectrum, Beat, Candy = 20 };
 
 int lerp(int a, int b, int t)  // t 0..256
 {
@@ -195,8 +195,21 @@ void PixelRenderer::render(qint64 now, const Look& l, const Music& music, int ma
             break;
         }
 
+        case Candy: {
+            // Candy cane: red and white stripes, 4 LEDs each, moving along
+            const int offset = phase(now, l.speed, 8000, 400) * 8 >> 16;
+            for (int i = 0; i < n; i++) {
+                const bool red = (i + offset) % 8 < 4;
+                set(rgb, i, 255, red ? 0 : 255, red ? 0 : 255, scale);
+            }
+            break;
+        }
+
         case Off:
-        default:
+            break;
+
+        default:  // 11-19 (another branch's patterns): Solid until they're here
+            for (int i = 0; i < n; i++) set(rgb, i, r, g, b, scale);
             break;
     }
 }

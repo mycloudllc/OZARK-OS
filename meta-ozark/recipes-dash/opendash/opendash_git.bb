@@ -82,6 +82,7 @@ SRC_URI = " \
     file://0062-Side-bar-page-names-at-the-side-bar-s-scale.patch \
     file://0063-Settings-Restart-on-the-home-s-last-tile-not-in-Gene.patch \
     file://0064-Settings-Network-Wi-Fi-joining-networks-with-a-secon.patch \
+    file://0065-Text-fields-a-long-value-is-shortened-not-the-page-w.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \

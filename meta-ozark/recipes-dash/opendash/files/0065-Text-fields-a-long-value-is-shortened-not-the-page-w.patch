@@ -1,0 +1,112 @@
+From ddd57dc4d15eefd49eb85d56a94da9a07385ed48 Mon Sep 17 00:00:00 2001
+From: Ozark-OS <dev@ozark.local>
+Date: Sat, 12 Dec 2026 12:34:24 -0600
+Subject: [PATCH] Text fields: a long value is shortened, not the page widened
+
+A TextEntry asked for its whole value's width, so a long one (the update
+address, a GitHub releases URL) widened its settings page past the screen:
+the page looked zoomed in, its right side cut off. It's at most 420 px
+(scaled) wide now and shows the value shortened in the middle, start and
+end kept. & shows as itself.
+---
+ include/app/widgets/text_entry.hpp |  9 ++++++
+ src/app/widgets/text_entry.cpp     | 47 ++++++++++++++++++++++++++++--
+ 2 files changed, 53 insertions(+), 3 deletions(-)
+
+diff --git a/include/app/widgets/text_entry.hpp b/include/app/widgets/text_entry.hpp
+index 0004378..b365111 100644
+--- a/include/app/widgets/text_entry.hpp
++++ b/include/app/widgets/text_entry.hpp
+@@ -39,6 +39,9 @@ class TextEntry : public QPushButton {
+     void set_value(const QString &value);
+     void set_placeholder(const QString &placeholder);
+ 
++    QSize sizeHint() const override;
++    QSize minimumSizeHint() const override;
++
+     // Opens the keyboard dialog (deleted when closed): done(text) when the user
+     // taps "done". owner keeps it in front of a modal dialog; it's laid out
+     // over the main window.
+@@ -48,13 +51,19 @@ class TextEntry : public QPushButton {
+    signals:
+     void edited(const QString &value);
+ 
++   protected:
++    void resizeEvent(QResizeEvent *event) override;
++
+    private:
+     void open_editor();
+     void update_text();
++    void fit_text();
++    int padding() const;
+ 
+     Arbiter &arbiter;
+     QString title;
+     Kind kind;
+     QString value_;
+     QString placeholder;
++    QString shown;  // the text before it's shortened to fit
+ };
+diff --git a/src/app/widgets/text_entry.cpp b/src/app/widgets/text_entry.cpp
+index fcdd23a..91f6b65 100644
+--- a/src/app/widgets/text_entry.cpp
++++ b/src/app/widgets/text_entry.cpp
+@@ -104,11 +104,52 @@ void TextEntry::set_placeholder(const QString &placeholder)
+ void TextEntry::update_text()
+ {
+     if (this->value_.isEmpty())
+-        this->setText(this->placeholder.isEmpty() ? "tap to set" : this->placeholder);
++        this->shown = this->placeholder.isEmpty() ? "tap to set" : this->placeholder;
+     else if (this->kind == Password)
+-        this->setText(QString(this->value_.size(), QChar(0x2022)));
++        this->shown = QString(this->value_.size(), QChar(0x2022));
+     else
+-        this->setText(this->value_);
++        this->shown = this->value_;
++    this->fit_text();
++    this->updateGeometry();
++}
++
++// What fits, shortened in the middle (an address keeps its start and end)
++void TextEntry::fit_text()
++{
++    const int room = this->width() - this->padding();
++    QString text = this->shown;
++    if (room > 0)
++        text = this->fontMetrics().elidedText(this->shown, Qt::ElideMiddle, room);
++    text.replace("&", "&&");  // not a shortcut
++    this->setText(text);
++}
++
++int TextEntry::padding() const
++{
++    return int(32 * this->arbiter.layout().scale);
++}
++
++// No wider than a long value needs, so one (an update address) can't widen
++// the page past the screen; it's shortened to fit instead
++QSize TextEntry::sizeHint() const
++{
++    QSize hint = QPushButton::sizeHint();
++    const int text = this->fontMetrics().horizontalAdvance(this->shown) + this->padding();
++    hint.setWidth(std::min(std::max(hint.width(), text), int(420 * this->arbiter.layout().scale)));
++    return hint;
++}
++
++QSize TextEntry::minimumSizeHint() const
++{
++    QSize hint = QPushButton::minimumSizeHint();
++    hint.setWidth(int(120 * this->arbiter.layout().scale));
++    return hint;
++}
++
++void TextEntry::resizeEvent(QResizeEvent *event)
++{
++    QPushButton::resizeEvent(event);
++    this->fit_text();
+ }
+ 
+ void TextEntry::open_editor()
+-- 
+2.43.0
+

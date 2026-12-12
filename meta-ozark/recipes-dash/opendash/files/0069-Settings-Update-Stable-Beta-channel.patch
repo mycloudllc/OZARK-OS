@@ -1,0 +1,75 @@
+From 716d960dcc9b710965d0f25c09020b8d02baa41a Mon Sep 17 00:00:00 2001
+From: Ozark-OS <dev@ozark.local>
+Date: Sat, 12 Dec 2026 13:15:30 -0600
+Subject: [PATCH] Settings > Update: Stable / Beta channel
+
+Above the update address: Stable (the releases) or Beta (builds to try
+first), through ozark-update channel; Custom shows when the address is
+neither. A change checks the new feed.
+---
+ include/app/pages/update_settings.hpp |  1 +
+ src/app/pages/update_settings.cpp     | 24 ++++++++++++++++++++++++
+ 2 files changed, 25 insertions(+)
+
+diff --git a/include/app/pages/update_settings.hpp b/include/app/pages/update_settings.hpp
+index 4b8e669..22e1c3d 100644
+--- a/include/app/pages/update_settings.hpp
++++ b/include/app/pages/update_settings.hpp
+@@ -77,6 +77,7 @@ class UpdateSettingsTab : public QWidget {
+     QLabel *restart_question;
+ 
+     TextEntry *feed;
++    Selector *channel;
+     Switch *auto_check;
+     QLabel *available;
+     QLabel *notes;
+diff --git a/src/app/pages/update_settings.cpp b/src/app/pages/update_settings.cpp
+index d8adb9c..de01be4 100644
+--- a/src/app/pages/update_settings.cpp
++++ b/src/app/pages/update_settings.cpp
+@@ -161,11 +161,29 @@ QWidget *UpdateSettingsTab::settings_widget()
+     // Online
+     layout->addWidget(Session::Forge::br());
+     layout->addWidget(this->heading("OTA update"));
++    // Stable (releases) or Beta (builds to try first): each sets the address
++    // built into the image for it. Custom: an address typed in below.
++    this->channel = new Selector({"Stable", "Beta"}, "Stable", this->arbiter.forge().font(14), this->arbiter, widget);
++    connect(this->channel, &Selector::item_changed, [this](const QString &item) {
++        if (this->loading || item == "Custom")
++            return;
++        this->run({"channel", item.toLower()}, nullptr, [this, item](bool ok, const QString &message) {
++            this->report(ok, !ok ? message
++                             : item == "Stable" ? QString("On the Stable channel. A beta that's installed stays until a newer release is out.")
++                                                : QString("On the Beta channel: builds to try before they're released."));
++            this->filled = false;  // the new address
++            this->refresh();
++            if (ok)
++                this->check();
++        });
++    });
++    layout->addWidget(this->row("Channel", this->channel));
+     this->feed = new TextEntry(this->arbiter, "Update address (https://...)", TextEntry::Text, widget);
+     this->feed->set_placeholder("None");
+     connect(this->feed, &TextEntry::edited, [this](const QString &url) {
+         this->run({"feed", url.trimmed()}, nullptr, [this](bool ok, const QString &message) {
+             this->report(ok, ok ? QString() : message);
++            this->filled = false;  // the channel it is now
+             this->refresh();
+         });
+     });
+@@ -343,6 +361,12 @@ void UpdateSettingsTab::show_status(const QMap<QString, QString> &s)
+     if (!this->filled) {
+         this->loading = true;
+         this->feed->set_value(s.value("feed"));
++        const QString channel = s.value("channel", "custom");
++        QStringList channels{"Stable", "Beta"};
++        if (channel == "custom")
++            channels << "Custom";
++        this->channel->set_options(channels);
++        this->channel->set_current(channel.left(1).toUpper() + channel.mid(1));
+         this->auto_check->setChecked(s.value("auto") != "no");
+         this->loading = false;
+         this->filled = true;
+-- 
+2.43.0
+

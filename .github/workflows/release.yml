@@ -1,13 +1,17 @@
-# Builds Ozark OS for the Raspberry Pi 4 and publishes it as a GitHub Release.
-# Two ways to start it:
+# Builds Ozark OS for the Raspberry Pi 4 and the Orange Pi 3B and publishes it
+# as a GitHub Release. Branches: work lands on testing, goes to beta to try in
+# the truck, then main (docs/RELEASING.md). Run workflow on:
 #
-#   - Actions > Release > Run workflow: type a one-line summary (and, for a
-#     pre-release, a suffix such as rc1). It tags the chosen branch's commit
-#     v<DISTRO_VERSION> itself, then builds.
-#   - Push a version tag yourself: git tag -a v0.3.0 -m "Summary"; git push origin v0.3.0
+#   main     v0.3.0: a release, the newest radios on the Stable channel get
+#            (and those on Beta, until the next beta)
+#   beta     v0.3.0-beta.N (N counts up by itself): a pre-release, and the
+#            beta-channel release's feeds point at it, so radios on the Beta
+#            channel get it
+#   testing  v0.3.0-test.N: a pre-release offered to no radio (install it
+#            from a USB drive)
 #
-#   v0.3.0        a release: radios on the default update feed are offered it
-#   v0.3.0-rc1    a pre-release: published, but never "latest", so radios skip it
+# Or push a version tag yourself (git tag -a v0.3.0 -m "Summary"; git push
+# origin v0.3.0): a tag with a suffix (v0.3.0-rc1) is a pre-release radios skip.
 #
 # The version must match DISTRO_VERSION in meta-ozark/conf/distro/ozark.conf.
 # Runs on the self-hosted runner labelled "ozark-build" (a full build needs
@@ -27,7 +31,7 @@ on:
         required: true
         type: string
       suffix:
-        description: "Pre-release suffix, e.g. rc1 (empty for a release)"
+        description: "main only: a pre-release suffix, e.g. rc1 (empty for a release; beta and testing number theirs)"
         required: false
         type: string
         default: ""
@@ -70,6 +74,28 @@ jobs:
         run: |
           version=$(sed -n 's/^DISTRO_VERSION = "\(.*\)"/\1/p' meta-ozark/conf/distro/ozark.conf)
           suffix="${SUFFIX#-}"
+          case "$GITHUB_REF_NAME" in
+            main) ;;
+            beta|testing)
+              # The next number for this version: v0.3.0-beta.1, -beta.2, ...
+              kind=$([ "$GITHUB_REF_NAME" = beta ] && echo beta || echo test)
+              last=$(git ls-remote --tags origin "refs/tags/v$version-$kind.*" | sed -n "s|.*refs/tags/v$version-$kind\.\([0-9]*\)\$|\1|p" | sort -n | tail -n 1)
+              n=$((${last:-0} + 1))
+              # A run that failed after tagging this commit reuses its tag
+              if [ -n "$last" ]; then
+                prev="v$version-$kind.$last"
+                on=$(git ls-remote --tags origin "refs/tags/$prev^{}" | cut -f1)
+                if [ "$on" = "$GITHUB_SHA" ] && ! gh release view "$prev" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+                  n=$last
+                fi
+              fi
+              suffix="$kind.$n"
+              ;;
+            *)
+              echo "::error::Releases are built from main, beta or testing, not $GITHUB_REF_NAME."
+              exit 1
+              ;;
+          esac
           if [ -n "$suffix" ] && ! printf '%s\n' "$suffix" | grep -Eq '^[A-Za-z0-9.]+$'; then
             echo "::error::The suffix may only have letters, digits and dots (e.g. rc1)."
             exit 1
@@ -193,7 +219,12 @@ jobs:
           # The annotated tag's message, then the commits since the last tag
           {
             git tag -l --format='%(contents)' "$TAG" | sed '/-----BEGIN PGP/,$d'
-            prev=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+            # A release's changes since the last release; a pre-release's since
+            # the last tag of any kind
+            case "$TAG" in
+              *-*) prev=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true) ;;
+              *) prev=$(git describe --tags --abbrev=0 --match 'v*' --exclude 'v*-*' "$TAG^" 2>/dev/null || true) ;;
+            esac
             echo
             echo "### Changes"
             if [ -n "$prev" ]; then
@@ -229,6 +260,36 @@ jobs:
             --notes-file release-notes.md \
             "${flags[@]}"
 
+      # Radios on the Beta channel read their feed from the beta-channel
+      # release (fixed addresses): it's updated to point at this one's files,
+      # for a beta and for a release (newer than the betas before it)
+      - name: Point the Beta channel at it
+        if: contains(env.TAG, '-beta.') || !contains(env.TAG, '-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p channel-out
+          for feed in release-out/ozark-update*.json; do
+            python3 - "$feed" "channel-out/$(basename "$feed")" \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" <<'PY'
+          import json, sys
+          src, dst, base = sys.argv[1:]
+          d = json.load(open(src))
+          if "://" not in d["url"]:
+              d["url"] = base + "/" + d["url"]
+          json.dump(d, open(dst, "w"), indent=2)
+          PY
+          done
+          notes="The Beta channel's update feeds: radios set to Beta in Settings > Update read them. Now: $TAG."
+          if gh release view beta-channel --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit beta-channel --repo "$GITHUB_REPOSITORY" --notes "$notes" --prerelease --latest=false
+          else
+            gh release create beta-channel --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Beta channel" --notes "$notes" --prerelease --latest=false
+          fi
+          gh release upload beta-channel channel-out/* --repo "$GITHUB_REPOSITORY" --clobber
+          cat channel-out/*.json
+
       - name: Remove the signing key
         if: always()
-        run: rm -rf keys release-out release-notes.md release-summary.txt
+        run: rm -rf keys release-out channel-out release-notes.md release-summary.txt

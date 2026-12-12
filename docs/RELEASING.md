@@ -22,21 +22,40 @@ newest release. Those are the default update addresses in images built from now 
 Pi's from 0.2.5); Settings > Update can change them. Radios built before have an empty address:
 type it into Settings > Update once.
 
-## Making a release
+## Branches
 
-First raise `DISTRO_VERSION` in `meta-ozark/conf/distro/ozark.conf` (each version is released
-once), and get that onto `main`:
+| Branch | What it's for | Run workflow on it builds |
+|---|---|---|
+| `testing` | Day-to-day work: every change lands here first | `v0.3.0-test.N`, a pre-release no radio is offered (install it from a USB drive) |
+| `beta` | What's ready to try in the truck | `v0.3.0-beta.N`, a pre-release radios on the **Beta** channel get |
+| `main` | Released | `v0.3.0`, the release radios on the **Stable** channel get (and Beta ones, until the next beta) |
+
+Work moves one way, `testing` → `beta` → `main`, by merging (no feature branches):
 
 ```sh
-sed -i 's/^DISTRO_VERSION = .*/DISTRO_VERSION = "0.3.0"/' meta-ozark/conf/distro/ozark.conf
-git commit -am "Ozark OS 0.3.0"
-git push
+git checkout beta && git merge --ff-only testing && git push   # testing is ready to try
+git checkout main && git merge --ff-only beta && git push      # beta is ready to release
 ```
 
+**Channels.** Settings > Update > **Channel**: **Stable** reads the newest release's feed
+(`.../releases/latest/download/ozark-update.json`, or `ozark-update-orangepi-3b.json` on the
+Orange Pi); **Beta** reads the feeds on the `beta-channel` release
+(`.../releases/download/beta-channel/...`), which each beta (and each release) build points at its
+own files. Both addresses are built into the image (`OZARK_UPDATE_FEED`,
+`OZARK_UPDATE_BETA_FEED` in `ozark-update_1.0.bb`). Going back to Stable keeps the beta that's
+installed until a newer release comes out: radios never install an older version.
+
+## Making a release
+
+`DISTRO_VERSION` in `meta-ozark/conf/distro/ozark.conf` is the version all three branches build:
+raise it on `testing` when work for the next version starts (each version is released once; its
+betas share it: `v0.3.0-beta.1`, `-beta.2`, then `v0.3.0`).
+
 **With the button** (from the browser, or your phone): the repository's **Actions > Release >
-Run workflow**. Keep the branch at `main`, type what's new in one line (radios show it as the
-update's notes), and leave the suffix empty for a release, or type e.g. `rc1` for a pre-release.
-It tags the commit `v0.3.0` (or `v0.3.0-rc1`) and builds. It stops if that tag already exists.
+Run workflow**. Pick the branch (`main`, `beta` or `testing`) and type what's new in one line
+(radios show it as the update's notes). It tags the commit (`v0.3.0`, `v0.3.0-beta.N` or
+`v0.3.0-test.N`, numbered by itself) and builds. On `main` it stops if the version is already
+released. Other branches are refused.
 
 **With a tag**, from a clone:
 
@@ -46,15 +65,15 @@ git tag -a v0.3.0 -m "Camera page, Accessories and Settings tiles"
 git push origin v0.3.0
 ```
 
-Either way, the release page also lists the commits since the last tag.
+The release page also lists the commits since the last release (for a pre-release, since the
+last tag of any kind).
 
 Follow the build under the repository's **Actions** tab. A first build on a new runner takes
 several hours. Later builds reuse the runner's cache and are much quicker.
 
-**Pre-releases.** A tag with a suffix (`v0.3.0-rc1`, `v0.3.0-beta2`) is published as a
-pre-release. It's never "latest", so radios aren't offered it. To try one on a radio, point
-Settings > Update at that release's own feed:
-`https://github.com/mycloudllc/ozark-os/releases/download/v0.3.0-rc1/ozark-update.json`.
+**Other pre-releases.** A tag with another suffix (`v0.3.0-rc1`) is a pre-release no channel
+points at. To try one on a radio, point Settings > Update at that release's own feed:
+`https://github.com/mycloudllc/OZARK-OS/releases/download/v0.3.0-rc1/ozark-update.json`.
 
 **Versions.** A radio offers an update when the feed's version is higher than its own, or when
 the version is the same and the build is newer. Release each version once, and raise the version

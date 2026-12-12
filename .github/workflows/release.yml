@@ -122,6 +122,43 @@ jobs:
           # Its fingerprint, to compare with what's on the radios
           echo "Signing key: $(openssl rsa -in keys/swupdate-private.pem -pubout -outform DER 2>/dev/null | sha256sum | cut -c1-16)"
 
+      - name: Build the module firmware (bundled in the image)
+        run: |
+          # PlatformIO in the cache, with its ESP32 toolchains (kept between builds)
+          venv="$OZARK_CACHE/platformio"
+          if [ ! -x "$venv/bin/pio" ]; then
+            if ! python3 -m venv "$venv"; then
+              echo "::error::Couldn't make a Python environment for PlatformIO: on the build machine, run sudo apt install python3-venv"
+              exit 1
+            fi
+            "$venv/bin/pip" install -q --upgrade pip
+            "$venv/bin/pip" install -q platformio "esptool==4.7.0"
+          fi
+          export PATH="$venv/bin:$PATH"
+          export PLATFORMIO_CORE_DIR="$OZARK_CACHE/platformio-core"
+          # The lighting controller (lighting/firmware); add other modules here
+          ./scripts/build-module-firmware.sh
+
+      - name: Check every bundled module has its images
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, sys
+          missing = []
+          for manifest in sorted(glob.glob("modules/firmware/*/manifest.json")):
+              folder = os.path.dirname(manifest)
+              m = json.load(open(manifest))
+              files = [f["file"] for f in m.get("flash", [])] + ([m["ota"]] if m.get("ota") else [])
+              for f in files:
+                  path = os.path.join(folder, f)
+                  if os.path.isfile(path):
+                      print(f"{m['id']} {m['version']}: {f} ({os.path.getsize(path)} bytes)")
+                  else:
+                      missing.append(path)
+          if missing:
+              print("::error::Bundled firmware without its images (build it in the step above): " + ", ".join(missing))
+              sys.exit(1)
+          PY
+
       - name: Build (release image, no SSH or serial console)
         run: |
           export OZARK_DL_DIR="$OZARK_CACHE/downloads"

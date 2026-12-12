@@ -1,0 +1,30 @@
+From 9f15b7501ce568b7c78e25b68741b98cc7836668 Mon Sep 17 00:00:00 2001
+From: Ozark-OS <dev@ozark.local>
+Date: Sat, 12 Dec 2026 12:40:43 -0600
+Subject: [PATCH] Accessories: the Overview's margins
+
+The switcher touched the side bar and the accessory ran to the screen's
+right edge and the bottom bar. 16 from the bar and the edge, 12 above,
+below and between the cards (scaled), as on the Overview.
+---
+ src/app/pages/launcher.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/app/pages/launcher.cpp b/src/app/pages/launcher.cpp
+index 32c8d04..943cac4 100644
+--- a/src/app/pages/launcher.cpp
++++ b/src/app/pages/launcher.cpp
+@@ -121,7 +121,9 @@ void LauncherPage::init()
+     // The switcher, then the chosen accessory
+     QWidget *page = new QWidget(this);
+     QHBoxLayout *row = new QHBoxLayout(page);
+-    row->setContentsMargins(0, int(8 * scale), 0, 0);
++    // The Overview's margins: 16 from the side bar and the screen's edge,
++    // 12 above, below and between the cards
++    row->setContentsMargins(int(16 * scale), int(12 * scale), int(16 * scale), int(12 * scale));
+     row->setSpacing(int(12 * scale));
+     this->switcher = new QFrame(page);
+     this->switcher->setProperty("md", "card");
+-- 
+2.43.0
+

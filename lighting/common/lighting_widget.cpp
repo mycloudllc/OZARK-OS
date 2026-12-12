@@ -128,14 +128,14 @@ void LightingWidget::build_ui()
 
     auto outer = new QHBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
-    outer->setSpacing(int(14 * scale));
+    outer->setSpacing(int(12 * scale));  // as between the Accessories page's cards
 
     // ---- left: the truck and the zone list
     auto left = new QFrame(this);
     left->setProperty("md", "card");
     left->setFixedWidth(int(250 * scale));  // beside the Accessories switcher
     auto left_layout = new QVBoxLayout(left);
-    left_layout->setContentsMargins(int(16 * scale), int(14 * scale), int(16 * scale), int(16 * scale));
+    left_layout->setContentsMargins(int(16 * scale), int(16 * scale), int(16 * scale), int(16 * scale));
     left_layout->setSpacing(int(8 * scale));
     this->truck = new ZoneTruck(this->arbiter, this->zones, left);
     connect(this->truck, &ZoneTruck::picked, this, [this](int index) { this->set_target(index); });
@@ -185,14 +185,14 @@ void LightingWidget::build_ui()
     right->setProperty("md", "card");
     auto content = right;
     auto layout = new QVBoxLayout(content);
-    layout->setContentsMargins(int(20 * scale), int(16 * scale), int(20 * scale), int(14 * scale));
+    layout->setContentsMargins(int(16 * scale), int(16 * scale), int(16 * scale), int(16 * scale));
     layout->setSpacing(int(10 * scale));
 
     // the wheel beside the zone's name and the two colours
     auto top = new QHBoxLayout();
     top->setSpacing(int(22 * scale));
     this->wheel = new ColorWheel(content);
-    this->wheel->setFixedSize(int(176 * scale), int(176 * scale));
+    this->wheel->setFixedSize(int(146 * scale), int(146 * scale));
     top->addWidget(this->wheel);
     auto beside = new QVBoxLayout();
     beside->setSpacing(int(10 * scale));

@@ -107,7 +107,8 @@ QLayout *LightingWidget::row(const QString &label, QWidget *control)
     auto layout = new QHBoxLayout();
     auto name = new QLabel(label);
     name->setProperty("muted", true);
-    name->setFixedWidth(int(110 * this->arbiter.layout().scale));
+    name->setFont(this->arbiter.forge().font(11));
+    name->setFixedWidth(name->fontMetrics().horizontalAdvance("Brightness") + int(16 * this->arbiter.layout().scale));
     layout->addWidget(name);
     layout->addWidget(control, 1);
     return layout;
@@ -119,7 +120,7 @@ QLayout *LightingWidget::row(const QString &label, QWidget *control)
 void LightingWidget::build_ui()
 {
     const double scale = this->arbiter.layout().scale;
-    const QFont font14 = this->arbiter.forge().font(14);
+    const QFont font14 = this->arbiter.forge().font(12);
 
     auto outer = new QHBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -128,7 +129,7 @@ void LightingWidget::build_ui()
     // ---- left: the truck and the zone list
     auto left = new QFrame(this);
     left->setProperty("md", "card");
-    left->setFixedWidth(int(340 * scale));
+    left->setFixedWidth(int(250 * scale));  // beside the Accessories switcher
     auto left_layout = new QVBoxLayout(left);
     left_layout->setContentsMargins(int(16 * scale), int(14 * scale), int(16 * scale), int(16 * scale));
     left_layout->setSpacing(int(8 * scale));
@@ -151,12 +152,12 @@ void LightingWidget::build_ui()
         auto words = new QVBoxLayout();
         words->setSpacing(0);
         auto name = new QLabel(zone_name(this->zones[i]), row);
-        QFont bold = this->arbiter.forge().font(14);
+        QFont bold = this->arbiter.forge().font(11);
         bold.setBold(true);
         name->setFont(bold);
         name->setAttribute(Qt::WA_TransparentForMouseEvents);
         auto pattern = new QLabel(row);
-        pattern->setFont(this->arbiter.forge().font(11));
+        pattern->setFont(this->arbiter.forge().font(9));
         pattern->setProperty("muted", true);
         pattern->setAttribute(Qt::WA_TransparentForMouseEvents);
         words->addWidget(name);
@@ -178,36 +179,27 @@ void LightingWidget::build_ui()
     // ---- right: the chosen zone's look
     auto right = new QFrame(this);
     right->setProperty("md", "card");
-    auto right_outer = new QVBoxLayout(right);
-    right_outer->setContentsMargins(0, 0, 0, 0);
-    auto scroll = new QScrollArea(right);
-    Session::Forge::to_touch_scroller(scroll);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }");
-    right_outer->addWidget(scroll);
-    auto content = new QWidget(scroll);
+    auto content = right;
     auto layout = new QVBoxLayout(content);
-    layout->setContentsMargins(int(24 * scale), int(20 * scale), int(24 * scale), int(18 * scale));
-    layout->setSpacing(int(14 * scale));
-    scroll->setWidget(content);
+    layout->setContentsMargins(int(20 * scale), int(16 * scale), int(20 * scale), int(14 * scale));
+    layout->setSpacing(int(10 * scale));
 
     // the wheel beside the zone's name and the two colours
     auto top = new QHBoxLayout();
     top->setSpacing(int(22 * scale));
     this->wheel = new ColorWheel(content);
-    this->wheel->setFixedSize(int(210 * scale), int(210 * scale));
+    this->wheel->setFixedSize(int(176 * scale), int(176 * scale));
     top->addWidget(this->wheel);
     auto beside = new QVBoxLayout();
     beside->setSpacing(int(10 * scale));
     beside->addStretch();
     this->title = new QLabel(content);
-    QFont title_font = this->arbiter.forge().font(24);
+    QFont title_font = this->arbiter.forge().font(18);
     title_font.setBold(true);
     this->title->setFont(title_font);
     beside->addWidget(this->title);
-    auto hint = new QLabel("Tap a zone on the truck or in the list", content);
-    hint->setFont(this->arbiter.forge().font(12));
+    auto hint = new QLabel("Tap a zone to edit it", content);
+    hint->setFont(this->arbiter.forge().font(10));
     hint->setProperty("muted", true);
     beside->addWidget(hint);
     auto swatch_row = new QHBoxLayout();
@@ -231,7 +223,7 @@ void LightingWidget::build_ui()
 
     // the patterns as chips, four across
     auto heading = new QLabel("Pattern", content);
-    QFont heading_font = this->arbiter.forge().font(14);
+    QFont heading_font = this->arbiter.forge().font(12);
     heading_font.setBold(true);
     heading->setFont(heading_font);
     layout->addWidget(heading);
@@ -243,7 +235,10 @@ void LightingWidget::build_ui()
         auto chip = new QPushButton(p.name, content);
         chip->setCheckable(true);
         chip->setProperty("md", "chip");
-        chip->setFont(this->arbiter.forge().font(13));
+        chip->setFont(this->arbiter.forge().font(9));
+        // Narrow side padding: four across beside the zones and the switcher
+        chip->setStyleSheet(QString("QPushButton { padding: %1px %2px; }")
+                                .arg(int(8 * this->arbiter.layout().scale)).arg(int(4 * this->arbiter.layout().scale)));
         this->pattern_group->addButton(chip, p.id);
         grid->addWidget(chip, n / 4, n % 4);
         n++;
@@ -294,7 +289,7 @@ void LightingWidget::build_ui()
 
     auto music_hint = new QLabel("VU Meter, Spectrum and Beat Pulse react to the music playing on this unit.", content);
     music_hint->setWordWrap(true);
-    music_hint->setFont(this->arbiter.forge().font(11));
+    music_hint->setFont(this->arbiter.forge().font(9));
     music_hint->setProperty("muted", true);
     layout->addWidget(music_hint);
 
@@ -519,6 +514,10 @@ void LightingWidget::show_zones()
     }
     this->loading = was_loading;
     this->truck->set_state(lit, this->target);
+    // The line under Lighting in the Accessories switcher
+    this->setProperty("accessory_status", this->rows.size() > 1
+        ? QString("%1 of %2 on").arg(lit.size()).arg(this->rows.size())
+        : QString(lit.isEmpty() ? "Off" : "On"));
 }
 
 // The wheel now edits Color (0) or Color 2 (1)

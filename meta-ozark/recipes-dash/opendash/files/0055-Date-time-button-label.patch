@@ -1,0 +1,26 @@
+From 648700e819493ae0c8e20edd24084dd83eb336f1 Mon Sep 17 00:00:00 2001
+From: Ozark OS <dev@ozark.local>
+Date: Fri, 11 Dec 2026 08:12:34 -0600
+Subject: [PATCH] Settings > Date & Time: the button reads "set date & time"
+
+A single & in a button's text marks a shortcut, so it showed "set date _time".
+---
+ src/app/pages/date_time_settings.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/app/pages/date_time_settings.cpp b/src/app/pages/date_time_settings.cpp
+index 4f4d9a0..63282e1 100644
+--- a/src/app/pages/date_time_settings.cpp
++++ b/src/app/pages/date_time_settings.cpp
+@@ -125,7 +125,7 @@ QWidget *DateTimeSettingsTab::settings_widget()
+     layout->addWidget(this->row("Time Zone", this->zone_selector));
+     layout->addWidget(Session::Forge::br());
+ 
+-    this->set_button = new QPushButton("set date & time", widget);
++    this->set_button = new QPushButton("set date && time", widget);
+     this->set_button->setFont(font14);
+     connect(this->set_button, &QPushButton::clicked, this, &DateTimeSettingsTab::open_set_dialog);
+     layout->addWidget(this->row("Set Manually", this->set_button));
+-- 
+2.43.0
+

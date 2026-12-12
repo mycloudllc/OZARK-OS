@@ -23,6 +23,7 @@ class Elm327 : public ObdTransport {
     void close() override;
     void request(const QByteArray &service, int timeout_ms, Done done) override;
     QString protocol() const override { return protocol_name; }
+    QString identity() const override { return identity_text; }
     bool can_read_voltage() const override { return true; }
     void read_voltage(int timeout_ms, VoltageDone done) override;  // ATRV
     bool can_listen_class2() const override { return protocol_name.contains("VPW"); }
@@ -64,5 +65,6 @@ class Elm327 : public ObdTransport {
     bool can = false;      // the car speaks CAN (headers are CAN ids)
     bool can29 = false;    // ... with 29-bit ids
     QString protocol_name;
+    QString identity_text;  // the ATI reply: "ELM327 v1.5"
     IsoTpAssembler assembler;
 };

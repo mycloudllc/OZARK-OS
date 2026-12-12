@@ -1,0 +1,127 @@
+# Builds Ozark OS for the Raspberry Pi 4 and publishes it as a GitHub Release
+# when a version tag is pushed:
+#
+#   v0.3.0        a release: radios on the default update feed are offered it
+#   v0.3.0-rc1    a pre-release: published, but never "latest", so radios skip it
+#
+# The tag must match DISTRO_VERSION in meta-ozark/conf/distro/ozark.conf.
+# Runs on the self-hosted runner labelled "ozark-build" (a full build needs
+# 100+ GB and hours; the runner keeps its caches, so later builds are quicker).
+# Setting up the runner and the signing key: docs/RELEASING.md.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+# One release build at a time; a second tag waits for the first
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # create the release and upload its files
+
+jobs:
+  release:
+    runs-on: [self-hosted, linux, ozark-build]
+    timeout-minutes: 1440
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tags and history, for the notes
+
+      - name: Find the build cache
+        env:
+          OZARK_CACHE_DIR: ${{ vars.OZARK_CACHE_DIR }}
+        run: |
+          # Outside the checkout (which is cleaned for each run), so downloads,
+          # shared state and the build tree carry over to the next release
+          cache="${OZARK_CACHE_DIR:-$HOME/ozark-cache}"
+          mkdir -p "$cache"
+          echo "OZARK_CACHE=$cache" >> "$GITHUB_ENV"
+          echo "Cache: $cache ($(df -Ph "$cache" | awk 'NR==2 {print $4}') free)"
+          # The tag itself (checkout can leave an annotated tag lightweight)
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+
+      - name: Check the tag against DISTRO_VERSION
+        id: version
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version=$(sed -n 's/^DISTRO_VERSION = "\(.*\)"/\1/p' meta-ozark/conf/distro/ozark.conf)
+          base="${tag#v}"
+          base="${base%%-*}"
+          if [ "$base" != "$version" ]; then
+            echo "::error::Tag $tag doesn't match DISTRO_VERSION $version in meta-ozark/conf/distro/ozark.conf. Set DISTRO_VERSION to $base, commit, and tag that commit."
+            exit 1
+          fi
+          case "$tag" in *-*) pre=true ;; *) pre=false ;; esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
+
+      - name: Put the signing key in place
+        env:
+          SWUPDATE_PRIVATE_KEY: ${{ secrets.SWUPDATE_PRIVATE_KEY }}
+        run: |
+          if [ -z "$SWUPDATE_PRIVATE_KEY" ]; then
+            echo "::error::The SWUPDATE_PRIVATE_KEY secret isn't set (docs/RELEASING.md)."
+            exit 1
+          fi
+          mkdir -p keys && chmod 700 keys
+          (umask 077 && printf '%s\n' "$SWUPDATE_PRIVATE_KEY" > keys/swupdate-private.pem)
+          openssl rsa -in keys/swupdate-private.pem -pubout -out keys/swupdate-public.pem 2>/dev/null
+          # Its fingerprint, to compare with what's on the radios
+          echo "Signing key: $(openssl rsa -in keys/swupdate-private.pem -pubout -outform DER 2>/dev/null | sha256sum | cut -c1-16)"
+
+      - name: Build (release image, no SSH or serial console)
+        run: |
+          export OZARK_DL_DIR="$OZARK_CACHE/downloads"
+          export OZARK_SSTATE_DIR="$OZARK_CACHE/sstate"
+          export OZARK_WORK_DIR="$OZARK_CACHE/build"
+          ./scripts/build.sh --release
+
+      - name: Write the release notes
+        run: |
+          # The annotated tag's message, then the commits since the last tag
+          {
+            git tag -l --format='%(contents)' "$GITHUB_REF_NAME" | sed '/-----BEGIN PGP/,$d'
+            prev=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+            echo
+            echo "### Changes"
+            if [ -n "$prev" ]; then
+              git log --no-merges --format='- %s' "$prev..$GITHUB_REF_NAME"
+            else
+              git log --no-merges --format='- %s' -n 30 "$GITHUB_REF_NAME"
+            fi
+          } > release-notes.md
+          # The radio shows the first line of the tag's message as the update's notes
+          git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME" > release-summary.txt
+
+      - name: Make the update files
+        run: |
+          export OZARK_WORK_DIR="$OZARK_CACHE/build"
+          ./scripts/make-release.sh --notes "$(cat release-summary.txt)" release-out
+          ls -lh release-out
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          if [ "${{ steps.version.outputs.prerelease }}" = "true" ]; then
+            flags+=(--prerelease --latest=false)
+          else
+            flags+=(--latest)
+          fi
+          gh release create "$GITHUB_REF_NAME" release-out/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Ozark OS ${GITHUB_REF_NAME#v}" \
+            --notes-file release-notes.md \
+            "${flags[@]}"
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -rf keys release-out release-notes.md release-summary.txt

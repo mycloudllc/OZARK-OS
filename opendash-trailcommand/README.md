@@ -46,20 +46,20 @@ tab reconnects by itself; while the hub is unreachable the hub icon in the contr
 OpenDash plugins are built together with Dash, so the plugin goes into a Dash source checkout:
 
 ```sh
-./install.sh /path/to/dash        # copies plugins/vehicle/trailcommand into the checkout
+./install.sh /path/to/dash        # copies plugins/launcher/trailcommand into the checkout
 # rebuild Dash as described in its README
 ```
 
-Then in Dash: **Vehicle** page, tap its settings button, choose the plugin **trailcommand** and press **load**. A
-**TrailCommand** tab appears next to **Data**. Dash loads one vehicle plugin at a time, so choosing this one replaces
-another vehicle plugin you had selected (the built-in Data tab stays).
+Then in Dash: the **Launcher** page (**Accessories** in Ozark OS), tap its settings button, choose the plugin
+**trailcommand** and press **load**. A **TrailCommand** tab appears beside the other launcher plugins' tabs (in Ozark
+OS, **Lighting**). It used to be a vehicle plugin; the hub it was connected to carries over.
 
 Requirements are Dash's own: Qt 5 (the plugin avoids anything newer than Qt 5.11, but has only been built on
 5.15), C++14, and the Qt WebSockets module Dash already uses. It needs no CAN bus or OpenAuto code.
 
 ## How it fits in
 
-- Written as a **vehicle plugin** (`VehiclePlugin`): it adds one tab through `widgets()` and ignores the CAN bus.
+- Written as a **launcher plugin** (`LauncherPlugin`): it adds one tab through `widgets()`.
 - Everything lives in namespace `tc`, so its class names cannot clash with Dash's, which exports its symbols.
 - Colours come from Dash: light or dark mode (`Theme/mode`) and the accent colour stored in the application palette.
   Standard widgets (buttons, dialogs) use Dash's style sheet.
@@ -78,7 +78,7 @@ On the head unit, Ozark OS builds the plugin into Dash (every `.cpp` in its fold
 ## Files
 
 ```
-plugins/vehicle/trailcommand/   the plugin (copy this into Dash)
+plugins/launcher/trailcommand/  the plugin (copy this into Dash)
 install.sh                      copies it into a Dash checkout
 test/                           headless test host and run_tests.sh
 docs/                           screenshots

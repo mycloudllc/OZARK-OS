@@ -1,0 +1,4 @@
+# Labels of the self-hosted runner that builds releases (docs/RELEASING.md)
+self-hosted-runner:
+  labels:
+    - ozark-build

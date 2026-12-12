@@ -19,6 +19,7 @@ public:
     void setPortName(const QString& name) override;
     void start() override;
     void stop() override;
+    QString devicePath() const override;
     bool isConnected() const override { return m_ready; }
 
     // ---- look ----

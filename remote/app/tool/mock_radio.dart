@@ -708,7 +708,7 @@ class MockRadio {
       'mode': 'light',
       'color': '#c8602b',
       'page': 'Media',
-      'pages': ['Android Auto', 'Media', 'Vehicle', 'Camera', 'Launcher', 'Settings'],
+      'pages': ['Android Auto', 'Media', 'Vehicle', 'Camera', 'Accessories', 'Settings'],
     };
     Map<String, dynamic> look(String color, int pattern, int brightness) =>
         {'color': color, 'color2': '#0078ff', 'background': '#000000', 'pattern': pattern, 'speed': 128, 'brightness': brightness};

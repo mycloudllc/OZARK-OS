@@ -87,7 +87,7 @@ its sync mode to *receive* by itself. Settings > Lighting says so if the usermod
 
 | Method / signal | |
 |---|---|
-| `GetStatus() → a{sv}` | `connected`, `firmware`, `max_leds`, `pins` (as), `orders` (as), `port`, `sensitivity`, `type` (`ozark`/`wled`); for WLED also `link` (`network`/`serial`/`adalight`), `host`, `baud`, `fps` (Adalight), `name`, `segments` (as, `"0: name"`), `map` ({`F`,`R`,`E` → segment id, -1 = none}), `audio` (`""`/`on`/`missing`) |
+| `GetStatus() → a{sv}` | `connected`, `firmware`, `max_leds`, `pins` (as), `orders` (as), `port`, `device` (the serial device it has open, "" if none: ozark-modulesd updates the board on it), `sensitivity`, `type` (`ozark`/`wled`); for WLED also `link` (`network`/`serial`/`adalight`), `host`, `baud`, `fps` (Adalight), `name`, `segments` (as, `"0: name"`), `map` ({`F`,`R`,`E` → segment id, -1 = none}), `audio` (`""`/`on`/`missing`) |
 | `GetConfig() → a{sv}` | `F`/`R`/`E` → {`pin`, `count`, `order`, `rgbw`, `khz`, `reverse`}, `G` → {`maxbri`} |
 | `SetConfig(a{sv})` | Same shape, any subset. Result arrives as `ConfigApplied` |
 | `Test(s zone)` | Red, green, blue sweep on `F`, `R` or `E` |

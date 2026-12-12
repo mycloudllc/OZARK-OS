@@ -31,6 +31,9 @@ public:
     virtual void start() = 0;  // begin connect / auto-reconnect loop
     virtual void stop() = 0;
     virtual bool isConnected() const = 0;
+    // The serial device it has open ("" over the network, or not connected):
+    // ozark-modulesd updates the board on it
+    virtual QString devicePath() const { return QString(); }
 
     // ---- look ----
     virtual void setColor(char zone, const QColor& c) = 0;

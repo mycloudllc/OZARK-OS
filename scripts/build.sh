@@ -21,6 +21,7 @@
 # Environment:
 #   OZARK_DL_DIR      Download cache        (default: <repo>/cache/downloads)
 #   OZARK_SSTATE_DIR  Shared-state cache    (default: <repo>/cache/sstate)
+#   OZARK_WORK_DIR    Build tree            (default: <repo>/build)
 #   KAS_CONTAINER_ENGINE  docker or podman  (default: auto-detect)
 
 set -euo pipefail
@@ -116,7 +117,7 @@ fi
 
 export DL_DIR="${OZARK_DL_DIR:-$ROOT/cache/downloads}"
 export SSTATE_DIR="${OZARK_SSTATE_DIR:-$ROOT/cache/sstate}"
-export KAS_WORK_DIR="$ROOT/build"
+export KAS_WORK_DIR="${OZARK_WORK_DIR:-$ROOT/build}"
 mkdir -p "$DL_DIR" "$SSTATE_DIR" "$KAS_WORK_DIR"
 
 echo "==> Config:  $config"

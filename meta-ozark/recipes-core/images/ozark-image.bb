@@ -11,6 +11,7 @@ IMAGE_INSTALL:append = " \
     ozark-lightd \
     ozark-vehicled \
     ozark-remoted \
+    ozark-modulesd \
 "
 
 # Wi-Fi hotspot for wireless Android Auto (the Pi's Wi-Fi; QEMU has none),

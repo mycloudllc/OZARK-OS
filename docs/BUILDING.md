@@ -107,8 +107,8 @@ image, and psplash starts once the kernel is up.
 `ozark-image` starts [OpenDash](https://github.com/openDsh/dash) (`opendash.service`) with
 two plugins built straight from this repo, both on by default
 (`meta-ozark/recipes-dash/opendash/files/dash.conf`):
-**TrailCommand** (`opendash-trailcommand/`, Vehicle page) and **Interior Lighting** +
-**Exterior Lighting** (launcher page). The lighting tabs talk over D-Bus to `ozark-lightd`, which
+**TrailCommand** (`opendash-trailcommand/`) and **Interior Lighting** + **Exterior Lighting**,
+all on the Accessories page (Dash's launcher). The lighting tabs talk over D-Bus to `ozark-lightd`, which
 drives one ESP32 with three LED outputs (interior front/rear, exterior): see [lighting/](../lighting/README.md),
 including the firmware. It can drive a WLED controller instead (Settings > Lighting).
 
@@ -260,7 +260,8 @@ key pair on the first build (`scripts/make-keys.sh`, in `keys/`, which git
 ignores). **Back up `keys/swupdate-private.pem`.** With a different key,
 radios already out there won't take your updates, and you'd have to reflash them.
 
-**Making a release.**
+**Making a release.** GitHub does this for you when you push a version tag:
+see [RELEASING.md](RELEASING.md). By hand:
 
 1. Raise `DISTRO_VERSION` in `meta-ozark/conf/distro/ozark.conf`.
 2. Run `./scripts/build.sh`. Next to the SD card image it builds
@@ -273,10 +274,12 @@ radios already out there won't take your updates, and you'd have to reflash them
    assets of a GitHub release. Radios then use this update address:
    `https://github.com/OWNER/REPO/releases/latest/download/ozark-update.json`
 
-On the radio, enter that address in Settings → Update. With **Check
+New images check this repository's releases by default
+(`https://github.com/mycloudllc/ozark-os/releases/latest/download/ozark-update.json`); on an
+older radio, enter the address in Settings → Update. With **Check
 automatically** on, it checks a few minutes after starting and every 6 hours
 after that. The radio only offers updates, and only installs one when you
-tap **download and install**. To bake an address into new images, set
+tap **download and install**. To bake a different address into new images (or none: `""`), set
 `OZARK_UPDATE_FEED` in `local.conf`.
 
 **From USB.** Copy the `.swu` to a USB drive (top folder), plug it in, then

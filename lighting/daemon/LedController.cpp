@@ -1,5 +1,7 @@
 #include "LedController.h"
 
+#include <QSerialPortInfo>
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -253,3 +255,7 @@ void LedController::revertConfig() { send("CFGREVERT"); }
 void LedController::test(char zone) { send(QString("TEST %1").arg(QChar(zone))); }
 
 void LedController::factoryReset() { send("FACTORY"); }
+
+QString LedController::devicePath() const {
+    return m_port.isOpen() ? QSerialPortInfo(m_port).systemLocation() : QString();
+}

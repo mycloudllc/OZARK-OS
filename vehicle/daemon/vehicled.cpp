@@ -20,7 +20,9 @@ const char *kPath = "/org/ozark/Vehicle1";
 // On the data partition, so it survives software updates
 const char *kSettings = "/etc/ozark/vehicle.conf";
 // Dash's settings: where its TrailCommand tab finds the hub
-const char *kDashSettings = "/root/.config/openDsh/dash.conf";
+// Dash's plugin settings: the TrailCommand tab saves its hub here (a launcher
+// plugin, Launcher/TrailCommand/...; before that a vehicle plugin, Vehicle/...)
+const char *kDashSettings = "/root/.config/openDsh/plugins.conf";
 
 const QStringList kPositions = {"front_left", "front_right", "rear_left", "rear_right",
                                 "spare",      "trailer_left", "trailer_right"};
@@ -294,6 +296,7 @@ HubLink::Hub Vehicle::hub_address() const
     if (url.isEmpty()) {
         // The hub Dash's TrailCommand tab connects to
         QSettings dash(qEnvironmentVariable("OZARK_DASH_CONF", kDashSettings), QSettings::IniFormat);
+        dash.beginGroup(dash.contains("Launcher/TrailCommand/host") ? "Launcher" : "Vehicle");
         const QString host = dash.value("TrailCommand/host").toString().trimmed();
         if (host.isEmpty())
             return h;

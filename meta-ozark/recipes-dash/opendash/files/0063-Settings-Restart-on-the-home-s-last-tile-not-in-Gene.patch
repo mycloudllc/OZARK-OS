@@ -1,0 +1,173 @@
+From a5f37f3f062b5b6f94bd51879f1998325bd97a6d Mon Sep 17 00:00:00 2001
+From: Ozark-OS <dev@ozark.local>
+Date: Sat, 12 Dec 2026 00:13:21 -0600
+Subject: [PATCH] Settings: Restart on the home's last tile, not in General >
+ Controls
+
+The only power control (no minimize, exit or shut down) fills the empty
+twelfth tile and asks first, as before.
+---
+ include/app/pages/settings.hpp |  6 ++-
+ src/app/pages/settings.cpp     | 73 +++++++++++++---------------------
+ src/app/window.cpp             |  2 +-
+ 3 files changed, 33 insertions(+), 48 deletions(-)
+
+diff --git a/include/app/pages/settings.hpp b/include/app/pages/settings.hpp
+index dc00f9c..f827013 100644
+--- a/include/app/pages/settings.hpp
++++ b/include/app/pages/settings.hpp
+@@ -8,6 +8,8 @@
+ 
+ #include "app/pages/page.hpp"
+ 
++class Dialog;
++
+ class Arbiter;
+ 
+ class SettingsPage : public QTabWidget, public Page {
+@@ -37,6 +39,8 @@ class SettingsPage : public QTabWidget, public Page {
+ 
+     QWidget *home();
+     void style_tiles();
++    Dialog *restart_dialog();
++    Dialog *restart = nullptr;
+     void place_tab_strip();
+     void show_tab(int index);
+     QWidget *android_auto_tab();
+@@ -59,8 +63,6 @@ class MainSettingsTab : public QWidget {
+     QWidget *cursor_row_widget();
+     QWidget *volume_row_widget();
+     QWidget *server_row_widget();
+-    QWidget *controls_row_widget();
+-    QWidget *controls_widget();
+ 
+     Arbiter &arbiter;
+     Config *config;
+diff --git a/src/app/pages/settings.cpp b/src/app/pages/settings.cpp
+index c38780a..e6b7dbb 100644
+--- a/src/app/pages/settings.cpp
++++ b/src/app/pages/settings.cpp
+@@ -58,6 +58,7 @@ void SettingsPage::init()
+         {"Actions", "keyboard", "Keys and shortcuts"},
+         {"Update", "save_alt", "Ozark OS, modules"},
+         {"About", "info", "Version and credits"},
++        {"Restart", "power_settings_new", "Restart the radio"},  // not a tab: asks, then restarts
+     };
+     this->addTab(this->home(), "Settings");
+     this->addTab(new MainSettingsTab(this->arbiter), "General");
+@@ -139,7 +140,10 @@ QWidget *SettingsPage::home()
+         column->addStretch();
+         for (auto label : {icon, name, summary})
+             label->setAttribute(Qt::WA_TransparentForMouseEvents);
+-        connect(tile, &QPushButton::clicked, this, [this, i] { this->setCurrentIndex(i + 1); });
++        if (c.name == "Restart")
++            connect(tile, &QPushButton::clicked, this, [this] { this->restart_dialog()->open(); });
++        else
++            connect(tile, &QPushButton::clicked, this, [this, i] { this->setCurrentIndex(i + 1); });
+         this->tiles.append(tile);
+         grid->addWidget(tile, i / columns, i % columns);
+     }
+@@ -185,6 +189,29 @@ void SettingsPage::style_tiles()
+     }
+ }
+ 
++// Head unit: restart is the only power control (no minimize, exit or shut
++// down), on the home's last tile, and it asks first
++Dialog *SettingsPage::restart_dialog()
++{
++    if (this->restart)
++        return this->restart;
++    this->restart = new Dialog(this->arbiter, true, this->arbiter.window());
++    this->restart->set_title("Restart");
++    auto question = new QLabel("Restart the radio now?");
++    question->setFont(this->arbiter.forge().font(14));
++    question->setContentsMargins(0, 8, 0, 8);
++    this->restart->set_body(question);
++    this->restart->set_cancel_text("No");
++    auto yes = new QPushButton("Yes");
++    connect(yes, &QPushButton::clicked, [this] {
++        this->arbiter.settings().sync();
++        sync();
++        system(Session::System::REBOOT_CMD);
++    });
++    this->restart->set_button(yes);
++    return this->restart;
++}
++
+ void SettingsPage::show_tab(int index)
+ {
+     if (!this->tab_header)
+@@ -301,8 +328,6 @@ QWidget *MainSettingsTab::settings_widget()
+     layout->addWidget(this->brightness_row_widget(), 1);
+     layout->addWidget(Session::Forge::br(), 1);
+     layout->addWidget(this->server_row_widget(), 1);
+-    layout->addWidget(Session::Forge::br(), 1);
+-    layout->addWidget(this->controls_row_widget(), 1);
+ 
+     QScrollArea *scroll_area = new QScrollArea(this);
+     Session::Forge::to_touch_scroller(scroll_area);
+@@ -446,48 +471,6 @@ QWidget *MainSettingsTab::server_row_widget()
+     return widget;
+ }
+ 
+-QWidget *MainSettingsTab::controls_row_widget()
+-{
+-    QWidget *widget = new QWidget(this);
+-    QHBoxLayout *layout = new QHBoxLayout(widget);
+-
+-    QLabel *label = new QLabel("Controls", widget);
+-    layout->addWidget(label, 1);
+-
+-    layout->addWidget(this->controls_widget(), 1);
+-
+-    return widget;
+-}
+-
+-QWidget *MainSettingsTab::controls_widget()
+-{
+-    auto widget = new QWidget();
+-    auto layout = new QVBoxLayout(widget);
+-
+-    // Head unit: restart is the only control (no minimize, exit or shut down),
+-    // and it asks first
+-    auto dialog = new Dialog(this->arbiter, true, this->arbiter.window());
+-    dialog->set_title("Restart");
+-    auto question = new QLabel("Restart the radio now?");
+-    question->setFont(this->arbiter.forge().font(14));
+-    question->setContentsMargins(0, 8, 0, 8);
+-    dialog->set_body(question);
+-    dialog->set_cancel_text("No");
+-    auto yes = new QPushButton("Yes");
+-    connect(yes, &QPushButton::clicked, [this]{
+-        this->arbiter.settings().sync();
+-        sync();
+-        system(Session::System::REBOOT_CMD);
+-    });
+-    dialog->set_button(yes);
+-
+-    auto reboot_button = new QPushButton("restart");
+-    connect(reboot_button, &QPushButton::clicked, [dialog]{ dialog->open(); });
+-    layout->addWidget(reboot_button);
+-
+-    return widget;
+-}
+-
+ LayoutSettingsTab::LayoutSettingsTab(Arbiter &arbiter, QWidget *parent)
+     : QWidget(parent)
+     , arbiter(arbiter)
+diff --git a/src/app/window.cpp b/src/app/window.cpp
+index 7a9aec0..ad18285 100644
+--- a/src/app/window.cpp
++++ b/src/app/window.cpp
+@@ -207,7 +207,7 @@ QWidget *Dash::control_bar() const
+ 
+     layout->addStretch();
+ 
+-    // Head unit: no exit or power buttons here (Settings > Main > Controls restarts)
++    // Head unit: no exit or power buttons here (the Settings home's Restart tile restarts)
+ 
+     widget->setVisible(this->arbiter.layout().control_bar.enabled);
+     connect(&this->arbiter, &Arbiter::control_bar_changed, [widget](bool enabled){
+-- 
+2.43.0
+

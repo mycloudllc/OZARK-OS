@@ -1,0 +1,29 @@
+# What each Wi-Fi radio does, by driver. Sourced by ozark-hotspot and ozark-net.
+#
+# main_drivers    the hotspot's main radio (Android Auto), the preferred first:
+#                 the Pi's own Wi-Fi and the Orange Pi 3B's onboard BCM43456
+#                 (both brcmfmac)
+# client_drivers  radios that join Wi-Fi networks for internet (ozark-net wifi)
+#                 and are never part of the hotspot: the Orange Pi 3B's
+#                 RTL8822CE card in the M.2 slot
+#
+# Any other adapter (USB) can be the hotspot's second radio (IFACE2=auto).
+
+main_drivers="brcmfmac"
+client_drivers="rtw_8822ce"
+
+# The driver of a network interface
+driver() {
+    d=$(readlink "/sys/class/net/$1/device/driver")
+    echo "${d##*/}"
+}
+
+builtin() {
+    case " $main_drivers " in *" $(driver "$1") "*) return 0 ;; esac
+    return 1
+}
+
+client_radio() {
+    case " $client_drivers " in *" $(driver "$1") "*) return 0 ;; esac
+    return 1
+}

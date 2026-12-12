@@ -328,6 +328,14 @@ adapter (`auto`, a name, or `none` to turn it off) and `CHANNEL2` its channel
 (empty: 6, or 36 if the main radio is moved to 2.4 GHz). Settings → Network
 shows which bands are up.
 
+**Joining Wi-Fi:** on the Orange Pi 3B, the RTL8822CE card in the M.2 slot
+joins Wi-Fi networks (home, a phone's hotspot) for internet while the onboard
+radio keeps the Android Auto hotspot: Settings → Network → Wi-Fi finds,
+joins and forgets them, and the radio rejoins saved ones by itself, ahead of
+LTE. Which radio does what is in `/usr/share/ozark/wifi-radios`; the client
+is `ozark-wifi.service` (wpa_supplicant), its networks in
+`/etc/ozark/wpa_supplicant.conf`.
+
 ```bash
 systemctl status ozark-hotspot      # access point (hostapd), built-in radio
 systemctl status 'ozark-hotspot-radio@*'   # the USB adapter's access point

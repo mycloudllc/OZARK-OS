@@ -1,0 +1,12 @@
+[Unit]
+Description=Wi-Fi client: joins saved networks on the radio that isn't the hotspot's
+After=systemd-networkd.service ozark-hotspot-setup.service
+
+[Service]
+# Exits quietly when Wi-Fi is off or there's no client radio (the Pi)
+ExecStart=/usr/sbin/ozark-net wifi run
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

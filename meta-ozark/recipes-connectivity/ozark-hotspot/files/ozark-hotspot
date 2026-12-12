@@ -6,8 +6,10 @@
 # the phone joins it and connects back to Dash. Unless SHARE is on, there is
 # no internet behind it, and the phone keeps using mobile data.
 #
-# The main radio (the Pi's own Wi-Fi, or on the Orange Pi 3B the RTL8822CE
-# card in the M.2 slot) runs one access point, on one band. A USB Wi-Fi adapter
+# The main radio (the Pi's own Wi-Fi, or the Orange Pi 3B's onboard BCM43456)
+# runs one access point, on one band. The Orange Pi's RTL8822CE card (M.2)
+# joins Wi-Fi networks instead (ozark-net wifi) and is never used here; which
+# radio does what is in /usr/share/ozark/wifi-radios. A USB Wi-Fi adapter
 # adds the other band at the same time: same name and key, same network
 # (both radios are ports of the bridge ozarkap, which has the address and the
 # DHCP server). The built-in radio stays on 5 GHz for Android Auto; the
@@ -21,10 +23,10 @@
 #
 # Settings live in /etc/ozark/hotspot.conf, created on first boot with a name
 # from the Pi's serial number and a random key unique to this unit:
-#   IFACE     main radio: auto (the built-in Wi-Fi, see main_drivers) or an
-#             interface name
+#   IFACE     main radio: auto (the built-in Wi-Fi, main_drivers in
+#             wifi-radios) or an interface name
 #   IFACE2    second radio: auto (any other Wi-Fi adapter that can be an
-#             access point), an interface name, or none
+#             access point, except client radios), an interface name, or none
 #   SSID, PASSWORD
 #   COUNTRY   regulatory country code; decides the allowed channels
 #   CHANNEL   36-48 or 149-165 = 5 GHz (best for video), 1-11 = 2.4 GHz
@@ -152,19 +154,8 @@ load() {
     . "$conf"
 }
 
-# Drivers of the built-in radios, the preferred first: the Orange Pi 3B's
-# RTL8822CE card (M.2, PCIe), then the Pi's own Wi-Fi (brcmfmac)
-main_drivers="rtw_8822ce brcmfmac"
-
-driver() {
-    d=$(readlink "/sys/class/net/$1/device/driver")
-    echo "${d##*/}"
-}
-
-builtin() {
-    case " $main_drivers " in *" $(driver "$1") "*) return 0 ;; esac
-    return 1
-}
+# main_drivers, client_drivers; driver, builtin, client_radio
+. /usr/share/ozark/wifi-radios
 
 # The main radio, once it's there: IFACE, or for auto the first built-in
 # radio found (main_drivers order). Fails if it isn't there (yet).
@@ -283,6 +274,8 @@ radio() {
     case "$IFACE2" in
         none|"") exit 0 ;;
         auto)
+            # A client radio joins Wi-Fi networks (ozark-net wifi)
+            ! client_radio "$iface" || exit 0
             if [ "$IFACE" = auto ]; then
                 ! builtin "$iface" || exit 0
             else

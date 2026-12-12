@@ -13,6 +13,7 @@ SRC_URI = " \
     file://ozark-hotspot.service \
     file://ozark-hotspot-radio@.service \
     file://90-ozark-hotspot-radio.rules \
+    file://wifi-radios \
 "
 S = "${WORKDIR}"
 
@@ -21,6 +22,7 @@ inherit systemd
 do_install() {
     install -D -m 0755 ${S}/ozark-hotspot ${D}${sbindir}/ozark-hotspot
     install -D -m 0755 ${S}/ozark-aa-recover ${D}${sbindir}/ozark-aa-recover
+    install -D -m 0644 ${S}/wifi-radios ${D}${datadir}/ozark/wifi-radios
     install -d ${D}${systemd_system_unitdir}
     install -m 0644 ${S}/ozark-hotspot-setup.service ${S}/ozark-hotspot.service \
         ${S}/ozark-hotspot-radio@.service ${D}${systemd_system_unitdir}/
@@ -29,7 +31,7 @@ do_install() {
 
 SYSTEMD_SERVICE:${PN} = "ozark-hotspot-setup.service ozark-hotspot.service"
 
-FILES:${PN} += "${systemd_system_unitdir}/ozark-hotspot-radio@.service ${nonarch_base_libdir}/udev/rules.d"
+FILES:${PN} += "${systemd_system_unitdir}/ozark-hotspot-radio@.service ${nonarch_base_libdir}/udev/rules.d ${datadir}/ozark/wifi-radios"
 
 # hostapd's own service stays off (its recipe default); this one runs it
 # Drivers for USB adapters are in kernel-modules (ozark-image-base); their

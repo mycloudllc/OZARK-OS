@@ -8,6 +8,16 @@
 #   ozark-net ethernet dhcp
 #   ozark-net ethernet static ADDRESS/PREFIX GATEWAY [DNS]
 #   ozark-net lte yes|no [APN [PIN]]
+#   ozark-net wifi yes|no                 use the Wi-Fi client radio or not
+#   ozark-net wifi scan                   networks in range: SSID, signal %, open|secured
+#   ozark-net wifi join SSID [PASSWORD]   join (and save) a network; no password: open
+#   ozark-net wifi forget SSID            remove a saved network
+#   ozark-net wifi run                    the client (ozark-wifi.service)
+#
+# The Wi-Fi client is a radio that isn't part of the hotspot (client_drivers
+# in /usr/share/ozark/wifi-radios: the Orange Pi 3B's RTL8822CE card). It
+# joins whichever saved network is in range (wpa_supplicant), for internet
+# that's preferred over LTE and that the hotspot can share.
 #
 # status prints key=value lines. The others apply the change and print
 # nothing, or print the reason on stderr and exit 1 if a value is rejected.
@@ -18,6 +28,13 @@ eth_network=/etc/systemd/network/20-ozark-ethernet.network
 lte_conf=/etc/ozark/lte.conf
 lte_state=/run/ozark-lte/state
 eth=eth0
+wifi_conf=/etc/ozark/wifi.conf
+wpa_conf=/etc/ozark/wpa_supplicant.conf
+wpa_run=/run/wpa_supplicant
+wifi_network=/run/systemd/network/30-ozark-wifi.network
+
+# driver, client_radio, client_drivers
+. /usr/share/ozark/wifi-radios
 
 fail() {
     echo "$*" >&2
@@ -141,6 +158,8 @@ status() {
     fi
     [ -n "$LTE_IFACE" ] && echo "lte.address=$(ip -4 -o addr show dev "$LTE_IFACE" 2>/dev/null | awk '{ print $4; exit }')"
 
+    wifi_status
+
     echo "internet.via=$(ip -4 route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')"
 }
 
@@ -233,6 +252,206 @@ set_lte() {
     return 0
 }
 
+# --- Wi-Fi client ------------------------------------------------------------
+
+# The client radio's interface ("" if there's none)
+wifi_radio() {
+    for i in /sys/class/net/*; do
+        [ -d "$i/wireless" ] && client_radio "${i##*/}" && { echo "${i##*/}"; return 0; }
+    done
+    return 1
+}
+
+load_wifi() {
+    WIFI_ENABLED=yes
+    [ -f "$wifi_conf" ] && . "$wifi_conf"
+}
+
+wpa() {
+    wpa_cli -p "$wpa_run" -i "$radio" "$@"
+}
+
+# A string as hex, for wpa_supplicant's ssid (any characters)
+hex() {
+    printf '%s' "$1" | od -An -tx1 | tr -d ' \n'
+}
+
+# The saved network's id for an SSID ("" if not saved). list_networks shows
+# SSIDs as printf-escaped text, as scan_results does.
+network_id() {
+    wpa list_networks | awk -F'\t' -v s="$1" 'NR > 1 && $2 == s { print $1; exit }'
+}
+
+# Needs the client running
+need_wifi() {
+    radio=$(wifi_radio) || fail "No Wi-Fi card for joining networks (the hotspot's radio can't do both)"
+    load_wifi
+    [ "$WIFI_ENABLED" = yes ] || fail "Wi-Fi is off: turn on Use Wi-Fi first"
+    wpa ping >/dev/null 2>&1 || fail "The Wi-Fi client isn't running (systemctl status ozark-wifi)"
+}
+
+wifi_status() {
+    load_wifi
+    radio=$(wifi_radio)
+    echo "wifi.radio=$radio"
+    echo "wifi.enabled=$WIFI_ENABLED"
+    [ -n "$radio" ] || return 0
+    st=$(wpa status 2>/dev/null)
+    echo "wifi.state=$(echo "$st" | sed -n 's/^wpa_state=//p')"
+    echo "wifi.ssid=$(echo "$st" | sed -n 's/^ssid=//p')"
+    echo "wifi.address=$(ip -4 -o addr show dev "$radio" 2>/dev/null | awk '{ print $4; exit }')"
+    dbm=$(wpa signal_poll 2>/dev/null | sed -n 's/^RSSI=//p')
+    [ -n "$dbm" ] && [ "$dbm" -lt 0 ] 2>/dev/null && echo "wifi.signal=$(percent "$dbm")"
+    n=0
+    wpa list_networks 2>/dev/null | awk -F'\t' 'NR > 1 && $2 != "" { print $2 }' | while IFS= read -r s; do
+        echo "wifi.saved.$n=$s"
+        n=$((n + 1))
+    done
+}
+
+# dBm as a rough 0-100 %
+percent() {
+    p=$((2 * ($1 + 100)))
+    [ $p -gt 100 ] && p=100
+    [ $p -lt 0 ] && p=0
+    echo $p
+}
+
+wifi_scan() {
+    need_wifi
+    load_hotspot
+    wpa scan >/dev/null
+    sleep 4
+    # bssid freq signal flags ssid: the strongest of each name, not the
+    # radio's own hotspot (joining it would take it from Android Auto)
+    wpa scan_results | awk -F'\t' -v own="$SSID" 'NR > 1 && $5 != "" && $5 != own && $5 !~ /^\\x00/ {
+            if (!($5 in best) || $3 > best[$5]) { best[$5] = $3; sec[$5] = ($4 ~ /WPA|RSN|WEP|SAE/) ? "secured" : "open" }
+        }
+        END { for (s in best) print best[s] "\t" s "\t" sec[s] }' |
+        sort -t "$(printf '\t')" -k1,1nr | while IFS="$(printf '\t')" read -r dbm s sec; do
+            printf '%s\t%s\t%s\n' "$s" "$(percent "$dbm")" "$sec"
+        done
+}
+
+wifi_join() {
+    [ $# -ge 1 ] || fail "usage: ozark-net wifi join SSID [PASSWORD]"
+    ssid=$1 key=$2
+    [ ${#ssid} -ge 1 ] && [ ${#ssid} -le 32 ] || fail "The network name must be 1-32 characters"
+    [ -z "$key" ] || { [ ${#key} -ge 8 ] && [ ${#key} -le 63 ]; } || fail "Wi-Fi passwords are 8-63 characters (none for an open network)"
+    case "$key" in *\"*) fail "The password can't have double quotes" ;; esac
+    load_hotspot
+    [ "$ssid" != "$SSID" ] || fail "That's this radio's own hotspot"
+    need_wifi
+    id=$(network_id "$ssid") new=
+    if [ -z "$id" ]; then
+        id=$(wpa add_network | tail -n 1)
+        new=1
+    fi
+    wpa set_network "$id" ssid "$(hex "$ssid")" >/dev/null
+    if [ -n "$key" ]; then
+        wpa set_network "$id" key_mgmt WPA-PSK >/dev/null
+        wpa set_network "$id" psk "\"$key\"" >/dev/null || fail "The password wasn't accepted"
+    else
+        wpa set_network "$id" key_mgmt NONE >/dev/null
+    fi
+    # This one now, then the others back on for later (select disables them)
+    wpa select_network "$id" >/dev/null
+    i=0
+    while [ $i -lt 20 ]; do
+        sleep 1
+        i=$((i + 1))
+        [ "$(wpa status | sed -n 's/^wpa_state=//p')" = COMPLETED ] && break
+    done
+    wpa enable_network all >/dev/null
+    if [ "$(wpa status | sed -n 's/^wpa_state=//p')" != COMPLETED ]; then
+        [ -n "$new" ] && wpa remove_network "$id" >/dev/null
+        wpa save_config >/dev/null
+        wpa reassociate >/dev/null
+        fail "Couldn't join $ssid: check the password, and that it's in range"
+    fi
+    wpa save_config >/dev/null || fail "Joined, but couldn't save it"
+    return 0
+}
+
+wifi_forget() {
+    [ $# -eq 1 ] || fail "usage: ozark-net wifi forget SSID"
+    need_wifi
+    id=$(network_id "$1")
+    [ -n "$id" ] || fail "$1 isn't saved"
+    wpa remove_network "$id" >/dev/null
+    wpa save_config >/dev/null
+    wpa reassociate >/dev/null
+    return 0
+}
+
+wifi_enable() {
+    case "$1" in yes|no) ;; *) fail "usage: ozark-net wifi yes|no" ;; esac
+    mkdir -p "$(dirname "$wifi_conf")"
+    printf "WIFI_ENABLED='%s'\n" "$1" > "$wifi_conf"
+    if [ "$1" = yes ]; then
+        systemctl restart ozark-wifi.service
+    else
+        systemctl stop ozark-wifi.service
+    fi
+    return 0
+}
+
+# ozark-wifi.service: wpa_supplicant on the client radio, DHCP on it through
+# systemd-networkd
+wifi_run() {
+    load_wifi
+    [ "$WIFI_ENABLED" = yes ] || { echo "Wi-Fi is off (ozark-net wifi yes)"; exit 0; }
+    i=0
+    until radio=$(wifi_radio); do
+        # The card's driver loads a few seconds into boot
+        [ $i -lt 30 ] || { echo "no Wi-Fi client radio (client_drivers: $client_drivers)"; exit 0; }
+        sleep 1
+        i=$((i + 1))
+    done
+    load_hotspot
+    if [ ! -f "$wpa_conf" ]; then
+        mkdir -p "$(dirname "$wpa_conf")"
+        printf 'ctrl_interface=DIR=%s GROUP=0\nupdate_config=1\ncountry=%s\n' "$wpa_run" "$COUNTRY" > "$wpa_conf"
+        chmod 600 "$wpa_conf"
+    fi
+    sed -i "s/^country=.*/country=$COUNTRY/" "$wpa_conf"
+    mkdir -p "$(dirname "$wifi_network")"
+    cat > "$wifi_network" <<NET
+# Written by ozark-net wifi run: the Wi-Fi client radio
+[Match]
+Name=$radio
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+DHCP=yes
+
+[DHCP]
+# Ethernet is 10, LTE 700: Wi-Fi in range saves mobile data
+RouteMetric=600
+UseMTU=yes
+NET
+    networkctl reload
+    for r in /sys/class/rfkill/*; do
+        [ "$(cat "$r/type" 2>/dev/null)" = wlan ] && echo 0 > "$r/soft"
+    done
+    exec wpa_supplicant -i "$radio" -D nl80211 -c "$wpa_conf"
+}
+
+wifi() {
+    sub=$1
+    [ $# -gt 0 ] && shift
+    case "$sub" in
+        yes|no) wifi_enable "$sub" ;;
+        scan) wifi_scan ;;
+        join) wifi_join "$@" ;;
+        forget) wifi_forget "$@" ;;
+        run) wifi_run ;;
+        *) fail "usage: ozark-net wifi yes|no | scan | join SSID [PASSWORD] | forget SSID" ;;
+    esac
+}
+
 cmd=$1
 [ $# -gt 0 ] && shift
 case "$cmd" in
@@ -241,5 +460,6 @@ case "$cmd" in
     share) set_share "$@" ;;
     ethernet) set_ethernet "$@" ;;
     lte) set_lte "$@" ;;
-    *) fail "usage: ozark-net status | hotspot | share | ethernet | lte (see /usr/sbin/ozark-net)" ;;
+    wifi) wifi "$@" ;;
+    *) fail "usage: ozark-net status | hotspot | share | ethernet | lte | wifi (see /usr/sbin/ozark-net)" ;;
 esac

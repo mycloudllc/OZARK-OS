@@ -1,10 +1,15 @@
-# Builds Ozark OS for the Raspberry Pi 4 and publishes it as a GitHub Release
-# when a version tag is pushed:
+# Builds Ozark OS for the Raspberry Pi 4 and publishes it as a GitHub Release.
+# Two ways to start it:
+#
+#   - Actions > Release > Run workflow: type a one-line summary (and, for a
+#     pre-release, a suffix such as rc1). It tags the chosen branch's commit
+#     v<DISTRO_VERSION> itself, then builds.
+#   - Push a version tag yourself: git tag -a v0.3.0 -m "Summary"; git push origin v0.3.0
 #
 #   v0.3.0        a release: radios on the default update feed are offered it
 #   v0.3.0-rc1    a pre-release: published, but never "latest", so radios skip it
 #
-# The tag must match DISTRO_VERSION in meta-ozark/conf/distro/ozark.conf.
+# The version must match DISTRO_VERSION in meta-ozark/conf/distro/ozark.conf.
 # Runs on the self-hosted runner labelled "ozark-build" (a full build needs
 # 100+ GB and hours; the runner keeps its caches, so later builds are quicker).
 # Setting up the runner and the signing key: docs/RELEASING.md.
@@ -15,6 +20,17 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      summary:
+        description: "What's new, in one line (radios show it as the update's notes)"
+        required: true
+        type: string
+      suffix:
+        description: "Pre-release suffix, e.g. rc1 (empty for a release)"
+        required: false
+        type: string
+        default: ""
 
 # One release build at a time; a second tag waits for the first
 concurrency:
@@ -44,13 +60,43 @@ jobs:
           mkdir -p "$cache"
           echo "OZARK_CACHE=$cache" >> "$GITHUB_ENV"
           echo "Cache: $cache ($(df -Ph "$cache" | awk 'NR==2 {print $4}') free)"
+
+      - name: Tag the commit (Run workflow)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SUMMARY: ${{ inputs.summary }}
+          SUFFIX: ${{ inputs.suffix }}
+        run: |
+          version=$(sed -n 's/^DISTRO_VERSION = "\(.*\)"/\1/p' meta-ozark/conf/distro/ozark.conf)
+          suffix="${SUFFIX#-}"
+          if [ -n "$suffix" ] && ! printf '%s\n' "$suffix" | grep -Eq '^[A-Za-z0-9.]+$'; then
+            echo "::error::The suffix may only have letters, digits and dots (e.g. rc1)."
+            exit 1
+          fi
+          tag="v$version${suffix:+-$suffix}"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+            echo "::error::$tag already exists. Raise DISTRO_VERSION (meta-ozark/conf/distro/ozark.conf) for a new release, or use a pre-release suffix."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "$SUMMARY" "$GITHUB_SHA"
+          # (A tag pushed with the workflow's own token doesn't start this workflow again)
+          git push origin "refs/tags/$tag"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "Tagged $GITHUB_SHA as $tag"
+
+      - name: Fetch the tag (tag pushed)
+        if: github.event_name == 'push'
+        run: |
           # The tag itself (checkout can leave an annotated tag lightweight)
           git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          echo "TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
 
       - name: Check the tag against DISTRO_VERSION
         id: version
         run: |
-          tag="${GITHUB_REF_NAME}"
+          tag="$TAG"
           version=$(sed -n 's/^DISTRO_VERSION = "\(.*\)"/\1/p' meta-ozark/conf/distro/ozark.conf)
           base="${tag#v}"
           base="${base%%-*}"
@@ -87,18 +133,18 @@ jobs:
         run: |
           # The annotated tag's message, then the commits since the last tag
           {
-            git tag -l --format='%(contents)' "$GITHUB_REF_NAME" | sed '/-----BEGIN PGP/,$d'
-            prev=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+            git tag -l --format='%(contents)' "$TAG" | sed '/-----BEGIN PGP/,$d'
+            prev=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
             echo
             echo "### Changes"
             if [ -n "$prev" ]; then
-              git log --no-merges --format='- %s' "$prev..$GITHUB_REF_NAME"
+              git log --no-merges --format='- %s' "$prev..$TAG"
             else
-              git log --no-merges --format='- %s' -n 30 "$GITHUB_REF_NAME"
+              git log --no-merges --format='- %s' -n 30 "$TAG"
             fi
           } > release-notes.md
           # The radio shows the first line of the tag's message as the update's notes
-          git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME" > release-summary.txt
+          git tag -l --format='%(contents:subject)' "$TAG" > release-summary.txt
 
       - name: Make the update files
         run: |
@@ -116,9 +162,9 @@ jobs:
           else
             flags+=(--latest)
           fi
-          gh release create "$GITHUB_REF_NAME" release-out/* \
+          gh release create "$TAG" release-out/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Ozark OS ${GITHUB_REF_NAME#v}" \
+            --title "Ozark OS ${TAG#v}" \
             --notes-file release-notes.md \
             "${flags[@]}"
 

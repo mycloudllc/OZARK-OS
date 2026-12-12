@@ -1,10 +1,10 @@
 # Releasing Ozark OS
 
 GitHub builds each release and publishes it, and radios update from there.
-Pushing a version tag runs [.github/workflows/release.yml](../.github/workflows/release.yml)
-on your own build machine (a self-hosted runner). The workflow:
+[.github/workflows/release.yml](../.github/workflows/release.yml) runs on your own build machine
+(a self-hosted runner), started by the **Run workflow** button or by pushing a version tag. It:
 
-1. Checks that the tag matches `DISTRO_VERSION` in `meta-ozark/conf/distro/ozark.conf`.
+1. Tags the commit (when started with the button), and checks that the tag matches `DISTRO_VERSION` in `meta-ozark/conf/distro/ozark.conf`.
 2. Builds the release image (`./scripts/build.sh --release`: no SSH, no serial console, no empty
    root password), signed with the key stored in the repository's secrets.
 3. Publishes a GitHub Release with these files:
@@ -19,17 +19,30 @@ type it into Settings > Update once.
 
 ## Making a release
 
+First raise `DISTRO_VERSION` in `meta-ozark/conf/distro/ozark.conf` (each version is released
+once), and get that onto `main`:
+
 ```sh
-# 1. Raise the version
 sed -i 's/^DISTRO_VERSION = .*/DISTRO_VERSION = "0.3.0"/' meta-ozark/conf/distro/ozark.conf
 git commit -am "Ozark OS 0.3.0"
 git push
+```
 
-# 2. Tag it. The first line of the message is what radios show as the update's notes;
+**With the button** (from the browser, or your phone): the repository's **Actions > Release >
+Run workflow**. Keep the branch at `main`, type what's new in one line (radios show it as the
+update's notes), and leave the suffix empty for a release, or type e.g. `rc1` for a pre-release.
+It tags the commit `v0.3.0` (or `v0.3.0-rc1`) and builds. It stops if that tag already exists.
+
+**With a tag**, from a clone:
+
+```sh
+# The first line of the message is what radios show as the update's notes; The first line of the message is what radios show as the update's notes;
 #    the release page also lists the commits since the last tag.
 git tag -a v0.3.0 -m "Camera page, Accessories and Settings tiles"
 git push origin v0.3.0
 ```
+
+Either way, the release page also lists the commits since the last tag.
 
 Follow the build under the repository's **Actions** tab. A first build on a new runner takes
 several hours. Later builds reuse the runner's cache and are much quicker.
@@ -130,6 +143,9 @@ release workflow only runs for tags, and only people with write access can push 
 that way:
 
 - Don't add `pull_request` triggers to workflows that run on the self-hosted runner.
+- Only people with write access see the Run workflow button.
+- If you add a tag ruleset that limits who can create `v*` tags, the button's run creates the
+  tag as **GitHub Actions**: add it to the ruleset's bypass list (or keep to tagging by hand).
 - Under **Settings > Actions > General > Approval for running fork pull request workflows from
   contributors**, choose **Require approval for all external contributors**. GitHub's default
   only asks for first-time contributors.

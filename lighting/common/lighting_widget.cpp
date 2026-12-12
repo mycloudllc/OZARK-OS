@@ -1,6 +1,7 @@
 #include "app/arbiter.hpp"
 #include "app/md3.hpp"
 #include "app/session.hpp"
+#include "app/widgets/dialog.hpp"
 #include "app/widgets/switch.hpp"
 
 #include "color_wheel.hpp"
@@ -188,79 +189,65 @@ void LightingWidget::build_ui()
     layout->setContentsMargins(int(16 * scale), int(16 * scale), int(16 * scale), int(16 * scale));
     layout->setSpacing(int(10 * scale));
 
-    // the wheel beside the zone's name and the two colours
+    // the zone's name, and its pattern (a pop-up of them all)
     auto top = new QHBoxLayout();
-    top->setSpacing(int(22 * scale));
-    this->wheel = new ColorWheel(content);
-    this->wheel->setFixedSize(int(146 * scale), int(146 * scale));
-    top->addWidget(this->wheel);
-    auto beside = new QVBoxLayout();
-    beside->setSpacing(int(10 * scale));
-    beside->addStretch();
+    top->setSpacing(int(12 * scale));
+    auto names = new QVBoxLayout();
+    names->setSpacing(int(2 * scale));
     this->title = new QLabel(content);
     QFont title_font = this->arbiter.forge().font(18);
     title_font.setBold(true);
     this->title->setFont(title_font);
-    beside->addWidget(this->title);
+    names->addWidget(this->title);
     auto hint = new QLabel("Tap a zone to edit it", content);
     hint->setFont(this->arbiter.forge().font(10));
     hint->setProperty("muted", true);
-    beside->addWidget(hint);
-    auto swatch_row = new QHBoxLayout();
-    swatch_row->setSpacing(int(10 * scale));
+    names->addWidget(hint);
+    top->addLayout(names, 1);
+    auto pattern_column = new QVBoxLayout();
+    pattern_column->setSpacing(int(4 * scale));
+    auto pattern_label = new QLabel("Pattern", content);
+    pattern_label->setFont(this->arbiter.forge().font(10));
+    pattern_label->setProperty("muted", true);
+    pattern_column->addWidget(pattern_label);
+    this->pattern_button = new QPushButton(content);
+    this->pattern_button->setProperty("md", "chip");
+    this->pattern_button->setCheckable(true);
+    this->pattern_button->setChecked(true);
+    this->pattern_button->setFont(this->arbiter.forge().font(12));
+    this->pattern_button->setMinimumSize(int(170 * scale), int(52 * scale));
+    connect(this->pattern_button, &QPushButton::clicked, this, [this] {
+        this->pattern_button->setChecked(true);  // it's always "on": it shows the pattern
+        this->choose_pattern();
+    });
+    pattern_column->addWidget(this->pattern_button);
+    top->addLayout(pattern_column);
+    layout->addLayout(top);
+
+    // the wheel, as big as there's room for, beside the colours it edits
+    auto middle = new QHBoxLayout();
+    middle->setSpacing(int(20 * scale));
+    this->wheel = new ColorWheel(content);
+    this->wheel->setFixedSize(int(236 * scale), int(236 * scale));
+    middle->addWidget(this->wheel);
+    auto swatch_column = new QVBoxLayout();
+    swatch_column->setSpacing(int(10 * scale));
+    swatch_column->addStretch();
     auto swatch_group = new QButtonGroup(this);
     const char *labels[kColors] = {"Colour", "Colour 2", "Background"};
     for (int i = 0; i < kColors; ++i) {
         this->swatches[i] = new QPushButton(labels[i], content);
         this->swatches[i]->setCheckable(true);
-        this->swatches[i]->setFont(this->arbiter.forge().font(10));
+        this->swatches[i]->setFont(this->arbiter.forge().font(11));
         this->swatches[i]->setMinimumHeight(int(56 * scale));
         swatch_group->addButton(this->swatches[i], i);
-        swatch_row->addWidget(this->swatches[i], 1);
+        swatch_column->addWidget(this->swatches[i]);
     }
+    swatch_column->addStretch();
     this->swatches[0]->setChecked(true);
     connect(swatch_group, &QButtonGroup::idClicked, this, [this](int id) { this->select_color(id); });
-    beside->addLayout(swatch_row);
-    beside->addStretch();
-    top->addLayout(beside, 1);
-    layout->addLayout(top);
-
-    // the patterns as chips, four across, in the room left above the sliders:
-    // the rows that don't fit are a swipe away
-    auto heading = new QLabel("Pattern", content);
-    QFont heading_font = this->arbiter.forge().font(12);
-    heading_font.setBold(true);
-    heading->setFont(heading_font);
-    layout->addWidget(heading);
-    this->pattern_scroll = new QScrollArea(content);
-    Session::Forge::to_touch_scroller(this->pattern_scroll);
-    this->pattern_scroll->setWidgetResizable(true);
-    this->pattern_scroll->setFrameShape(QFrame::NoFrame);
-    this->pattern_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    auto chips = new QWidget(this->pattern_scroll);
-    auto grid = new QGridLayout(chips);
-    grid->setContentsMargins(0, 0, 0, 0);
-    grid->setSpacing(int(8 * scale));
-    this->pattern_group = new QButtonGroup(this);
-    int n = 0;
-    for (const auto &p : kPatterns) {
-        auto chip = new QPushButton(p.name, chips);
-        chip->setCheckable(true);
-        chip->setProperty("md", "chip");
-        chip->setFont(this->arbiter.forge().font(9));
-        // Narrow side padding: four across beside the zones and the switcher
-        chip->setStyleSheet(QString("QPushButton { padding: %1px %2px; }")
-                                .arg(int(8 * this->arbiter.layout().scale)).arg(int(4 * this->arbiter.layout().scale)));
-        this->pattern_group->addButton(chip, p.id);
-        grid->addWidget(chip, n / 4, n % 4);
-        n++;
-    }
-    connect(this->pattern_group, &QButtonGroup::idClicked, this, [this](int id) {
-        if (!this->loading)
-            this->set_look({{"pattern", id}});
-    });
-    this->pattern_scroll->setWidget(chips);
-    layout->addWidget(this->pattern_scroll, 1);
+    middle->addLayout(swatch_column, 1);
+    layout->addLayout(middle, 1);
 
     // Send the wheel's colour at most every 50 ms while dragging, and on release
     this->send_timer = new QTimer(this);
@@ -472,11 +459,8 @@ void LightingWidget::load_controls()
 
     this->loading = true;
     const int pattern = look.value("pattern").toInt();
-    if (auto chip = this->pattern_group->button(pattern)) {
-        chip->setChecked(true);
-        // Once laid out: the page may not have been shown yet
-        QTimer::singleShot(0, this, [this] { this->reveal_pattern(); });
-    }
+    this->pattern = pattern;
+    this->pattern_button->setText(pattern_name(pattern));
     this->title->setText(zone_name(this->zones[qBound(0, this->target, int(this->zones.size()) - 1)]));
     // The colour being dragged, and for a moment after the finger lifts, is the
     // wheel's: ozark-lightd's echoes of earlier positions would snap it back
@@ -584,15 +568,43 @@ void LightingWidget::on_look_changed(const QDBusMessage &message)
         this->show_zones();
 }
 
-// Scroll the chosen pattern's chip into view
-void LightingWidget::reveal_pattern()
+// Every pattern, four across, the zone's own checked: tapping one sets it
+void LightingWidget::choose_pattern()
 {
-    if (auto chip = this->pattern_group->checkedButton())
-        this->pattern_scroll->ensureWidgetVisible(chip, 0, 0);
-}
-
-void LightingWidget::showEvent(QShowEvent *event)
-{
-    QWidget::showEvent(event);
-    QTimer::singleShot(0, this, [this] { this->reveal_pattern(); });
+    const double scale = this->arbiter.layout().scale;
+    auto dialog = new Dialog(this->arbiter, true, this->arbiter.window());
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->set_title("Pattern");
+    auto body = new QWidget(dialog);
+    auto grid = new QGridLayout(body);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setSpacing(int(8 * scale));
+    // Every column as wide as the longest name (Rainbow Runner) needs
+    const QFont font = this->arbiter.forge().font(11);
+    int widest = 0;
+    for (const auto &p : kPatterns)
+        widest = std::max(widest, QFontMetrics(font).horizontalAdvance(p.name));
+    int n = 0;
+    for (const auto &p : kPatterns) {
+        auto chip = new QPushButton(p.name, body);
+        chip->setCheckable(true);
+        chip->setChecked(p.id == this->pattern);
+        chip->setProperty("md", "chip");
+        chip->setFont(font);
+        chip->setMinimumSize(widest + int(40 * scale), int(48 * scale));
+        const int id = p.id;
+        connect(chip, &QPushButton::clicked, dialog, [this, dialog, id] {
+            this->pattern = id;
+            this->pattern_button->setText(pattern_name(id));
+            this->set_look({{"pattern", id}});
+            dialog->close();
+        });
+        grid->addWidget(chip, n / 4, n % 4);
+        n++;
+    }
+    for (int c = 0; c < 4; ++c)
+        grid->setColumnStretch(c, 1);  // even columns
+    dialog->set_body(body);
+    dialog->set_cancel_text("close");
+    dialog->open();
 }

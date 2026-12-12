@@ -48,9 +48,6 @@ class LightingWidget : public QWidget {
    public:
     LightingWidget(Arbiter &arbiter, const QString &title, const QString &zones, QWidget *parent = nullptr);
 
-   protected:
-    void showEvent(QShowEvent *event) override;
-
    private slots:
     void on_look_changed(const QDBusMessage &message);
 
@@ -70,7 +67,7 @@ class LightingWidget : public QWidget {
     void set_look(const QVariantMap &changes);
     void select_color(int which);
     void show_swatch(int which, const QColor &color);
-    void reveal_pattern();
+    void choose_pattern();
     void show_zones();
     void set_power(int index, bool on);
 
@@ -90,8 +87,8 @@ class LightingWidget : public QWidget {
     QList<ZoneRow> rows;
     ZoneTruck *truck;
     QLabel *title;
-    QButtonGroup *pattern_group;
-    QScrollArea *pattern_scroll;
+    QPushButton *pattern_button;
+    int pattern = 1;  // the selected zone's
     ColorWheel *wheel;
     QPushButton *swatches[3];  // "Color", "Color 2", "Background": which one the wheel edits
     int editing = 0;

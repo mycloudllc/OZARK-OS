@@ -31,7 +31,10 @@ do_install:append() {
         install -d ${D}${datadir}/ozark/modules/$id
         install -m 0644 "$dir"/manifest.json ${D}${datadir}/ozark/modules/$id/
         for image in "$dir"/*.bin; do
-            [ -f "$image" ] && install -m 0644 "$image" ${D}${datadir}/ozark/modules/$id/
+            # (no images: the glob stays as written; an "if" so that isn't an error)
+            if [ -f "$image" ]; then
+                install -m 0644 "$image" ${D}${datadir}/ozark/modules/$id/
+            fi
         done
     done
 }

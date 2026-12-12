@@ -66,6 +66,7 @@ jobs:
         env:
           SUMMARY: ${{ inputs.summary }}
           SUFFIX: ${{ inputs.suffix }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -n 's/^DISTRO_VERSION = "\(.*\)"/\1/p' meta-ozark/conf/distro/ozark.conf)
           suffix="${SUFFIX#-}"
@@ -75,7 +76,17 @@ jobs:
           fi
           tag="v$version${suffix:+-$suffix}"
           if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
-            echo "::error::$tag already exists. Raise DISTRO_VERSION (meta-ozark/conf/distro/ozark.conf) for a new release, or use a pre-release suffix."
+            # A run that failed after tagging this same commit can be run again:
+            # the tag is reused as long as nothing was released under it
+            tagged=$(git ls-remote --tags origin "refs/tags/$tag^{}" | cut -f1)
+            [ -n "$tagged" ] || tagged=$(git ls-remote --tags origin "refs/tags/$tag" | cut -f1)
+            if [ "$tagged" = "$GITHUB_SHA" ] && ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "$tag is already on this commit, with no release yet: building it again"
+              git fetch --force origin "refs/tags/$tag:refs/tags/$tag"
+              echo "TAG=$tag" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "::error::$tag already exists (on ${tagged:0:7}; this is ${GITHUB_SHA:0:7}). Raise DISTRO_VERSION in meta-ozark/conf/distro/ozark.conf for a new release, or use a pre-release suffix."
             exit 1
           fi
           git config user.name "github-actions[bot]"

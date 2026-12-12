@@ -17,10 +17,16 @@
 #
 # The SD card has two system slots, A and B (classes/ozark-slots.bbclass in
 # meta-ozark). An update is written into the one not running, by SWUpdate,
-# which checks it was signed with the build's key. The Pi then boots it once
-# (tryboot): only when Dash has run for a while does "boot" make it the
-# system for good (os_prefix in /boot/config.txt). If it doesn't get that far,
-# the next start is the old system again, as if nothing happened.
+# which checks it was signed with the build's key. The board then starts it
+# once (tryboot.txt): only when Dash has run for a while does "boot" make it
+# the system for good. If it doesn't get that far, the next start is the old
+# system again, as if nothing happened. /etc/ozark/slots.conf says how:
+#   LOADER=rpi    the Pi firmware: os_prefix= in config.txt, reboot "0 tryboot"
+#   LOADER=uboot  U-Boot's boot.scr (ozark-boot): slot.txt; tryboot.txt is
+#                 only read without a tried.txt, which the install writes
+#                 and "reboot" removes (boot.scr writes it back as it starts
+#                 the update)
+#   DISK          the SD card (slots are partitions 2 and 3)
 #
 # check, download and install print progress lines while they work:
 #   step TEXT, progress N (percent), and done / available=yes|no at the end.
@@ -37,6 +43,10 @@ else
     state_dir=/var/lib/ozark-update
 fi
 state_file=$state_dir/state
+
+# Without slots.conf (0.2.0 on the Pi): the Pi
+LOADER=rpi DISK=/dev/mmcblk0
+[ -f /etc/ozark/slots.conf ] && . /etc/ozark/slots.conf
 available_file=$state_dir/available
 download=$state_dir/download.swu
 
@@ -107,8 +117,8 @@ this_build() {
 # Slot running now: a, b, or "" (not booted from a slot: QEMU, an old card)
 this_slot() {
     case " $(cat /proc/cmdline) " in
-        *" root=/dev/mmcblk0p2 "*) echo a ;;
-        *" root=/dev/mmcblk0p3 "*) echo b ;;
+        *" root=${DISK}p2 "*) echo a ;;
+        *" root=${DISK}p3 "*) echo b ;;
     esac
 }
 
@@ -117,16 +127,22 @@ other_slot() {
 }
 
 slot_device() {
-    case "$1" in a) echo /dev/mmcblk0p2 ;; b) echo /dev/mmcblk0p3 ;; esac
+    case "$1" in a) echo "${DISK}p2" ;; b) echo "${DISK}p3" ;; esac
 }
 
-# Slot config.txt boots (the committed one)
-committed_slot() {
-    sed -n 's|^os_prefix=\([ab]\)/.*|\1|p' "$boot/config.txt" 2>/dev/null | tail -n 1
+# The boot partition file that says which slot starts
+loader_file() {
+    case "$LOADER" in uboot) echo "$boot/slot.txt" ;; *) echo "$boot/config.txt" ;; esac
 }
 
 supported() {
-    [ -n "$(this_slot)" ] && [ -f "$boot/config.txt" ] && [ -b "$(slot_device b)" ]
+    [ -n "$(this_slot)" ] && [ -f "$(loader_file)" ] && [ -b "$(slot_device b)" ]
+}
+
+# No trial start waiting (any more)
+clear_try() {
+    rm -f "$boot/tryboot.txt" "$boot/tried.txt"
+    sync
 }
 
 lock() {
@@ -293,22 +309,34 @@ install() {
     kill "$progress_pid" 2>/dev/null
 
     if [ "$rc" -ne 0 ] || [ ! -f "$boot/tryboot.txt" ]; then
+        # Keep the whole log where it outlives a restart
+        mkdir -p "$state_dir" && cp "$run/install.log" "$state_dir/last-install.log" 2>/dev/null
         log=$run/errors
-        grep -F '[ERROR]' "$run/install.log" > "$log"
-        if grep -q 'rsa_verify\|verify_final\|DigestVerify' "$log"; then
+        # SWUpdate ends every failure with the same line ("Image invalid or
+        # corrupted. Not installing ..." or, newer, "Error happened. Not
+        # installing ..."), whatever went wrong: look past it for the cause
+        grep -F '[ERROR]' "$run/install.log" | grep -v 'Not installing' > "$log"
+        if grep -q 'rsa_verify\|verify_final\|DigestVerify\|Signature verification' "$log"; then
             why="This update isn't signed with this radio's key"
-        elif grep -q 'orrupt\|HASH mismatch\|hash mismatch\|invalid or corrupted' "$log"; then
+        elif grep -q 'HASH mismatch\|hash mismatch\|Checksum WRONG' "$log"; then
             why="The update file is damaged"
-        elif grep -q 'ardware\|hwrevision' "$log"; then
+        elif grep -q 'ardware\|hwrevision\|HW compatib\|Compatible SW not found\|Found nothing to install' "$log"; then
             why="This update is for different hardware"
+        elif grep -q 'Error streaming' "$log"; then
+            # Writing the system image stopped; the reason is a trace line
+            cause=$(grep -m 1 'cannot be opened\|annot write\|No space\|ZSTD\|zstd' "$run/install.log" | sed 's/.*\] : *//')
+            why="Couldn't write the new system${cause:+ ($cause)}"
+        elif grep -q 'scripts failed' "$log"; then
+            # The script's own message, if it gave one
+            msg=$(grep -i "can't install\|No boot partition" "$run/install.log" | head -n 1 | sed 's/.*\] *//; s/^.*: //')
+            why="The install script stopped${msg:+: $msg}"
         else
             why=$(grep -v 'endupdate\|image_write' "$log" | head -n 1 | sed 's/.*ERROR [^:]*: [^:]*: [0-9]* : //; s/.*\[ERROR\][^:]*: *//')
             why=${why:-SWUpdate exit code $rc}
         fi
         STATE=failed REASON=$why
         save_state
-        rm -f "$boot/tryboot.txt"
-        sync
+        clear_try
         fail "$why: not installed. The current system is unchanged."
     fi
     STATE=pending
@@ -427,7 +455,15 @@ do_reboot() {
     if [ "$STATE" = pending ] && [ -f "$boot/tryboot.txt" ]; then
         STATE=trying
         save_state
-        # The firmware reads tryboot.txt for this one boot only
+        # rpi: the firmware reads tryboot.txt for this one boot only.
+        # uboot: boot.scr reads it unless there's a tried.txt, which the
+        # install leaves so that only this restart (not any power-on)
+        # starts the update.
+        if [ "$LOADER" = uboot ]; then
+            rm -f "$boot/tried.txt"
+            sync
+            exec systemctl reboot
+        fi
         exec systemctl reboot --reboot-argument="0 tryboot"
     fi
     exec systemctl reboot
@@ -454,15 +490,21 @@ set_auto() {
     save_conf
 }
 
-# Writes config.txt to boot this slot from now on
+# Starts this slot from now on: config.txt (rpi) or slot.txt (uboot)
 commit() {
     slot=$1
-    [ -f "$boot/$slot/config.txt" ] || fail "No $boot/$slot/config.txt"
-    { grep -v '^os_prefix=' "$boot/$slot/config.txt"; printf '[all]\nos_prefix=%s/\n' "$slot"; } > "$boot/config.txt.new"
-    sync
-    mv "$boot/config.txt.new" "$boot/config.txt"
-    rm -f "$boot/tryboot.txt"
-    sync
+    if [ "$LOADER" = uboot ]; then
+        [ -f "$boot/$slot/Image" ] || fail "No $boot/$slot/Image"
+        printf 'slot=%s\n' "$slot" > "$boot/slot.txt.new"
+        sync
+        mv "$boot/slot.txt.new" "$boot/slot.txt"
+    else
+        [ -f "$boot/$slot/config.txt" ] || fail "No $boot/$slot/config.txt"
+        { grep -v '^os_prefix=' "$boot/$slot/config.txt"; printf '[all]\nos_prefix=%s/\n' "$slot"; } > "$boot/config.txt.new"
+        sync
+        mv "$boot/config.txt.new" "$boot/config.txt"
+    fi
+    clear_try
 }
 
 # Dash up for health_secs without restarting, within health_timeout
@@ -506,14 +548,13 @@ on_boot() {
                     STATE=failed
                     save_state
                     echo "Update to $VERSION failed ($REASON): back to the old system" >&2
-                    rm -f "$boot/tryboot.txt"
-                    sync
+                    clear_try
                     systemctl reboot
                 fi
             elif [ "$STATE" = trying ]; then
                 # Restarted into the update, but came back up in the old system
                 STATE=failed REASON="The new system didn't start"
-                rm -f "$boot/tryboot.txt"
+                clear_try
                 save_state
                 echo "Update to $VERSION failed: still on slot $current" >&2
             fi
@@ -521,7 +562,7 @@ on_boot() {
         installing)
             # Power lost while installing: the other slot is unusable, the update not there
             STATE=failed REASON="Installing was interrupted"
-            rm -f "$boot/tryboot.txt"
+            clear_try
             save_state
             ;;
     esac

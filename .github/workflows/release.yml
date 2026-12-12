@@ -170,12 +170,23 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Build (release image, no SSH or serial console)
+      # Release images: no SSH or serial console. Each board has its own build
+      # tree; the downloads and shared state are one cache, so what the boards
+      # have in common (most packages: both use the Cortex-A72 tuning) is
+      # built once
+      - name: Build for the Raspberry Pi 4
         run: |
           export OZARK_DL_DIR="$OZARK_CACHE/downloads"
           export OZARK_SSTATE_DIR="$OZARK_CACHE/sstate"
           export OZARK_WORK_DIR="$OZARK_CACHE/build"
           ./scripts/build.sh --release
+
+      - name: Build for the Orange Pi 3B
+        run: |
+          export OZARK_DL_DIR="$OZARK_CACHE/downloads"
+          export OZARK_SSTATE_DIR="$OZARK_CACHE/sstate"
+          export OZARK_WORK_DIR="$OZARK_CACHE/build-opi3b"
+          ./scripts/build.sh --release --opi3b
 
       - name: Write the release notes
         run: |
@@ -196,8 +207,10 @@ jobs:
 
       - name: Make the update files
         run: |
-          export OZARK_WORK_DIR="$OZARK_CACHE/build"
-          ./scripts/make-release.sh --notes "$(cat release-summary.txt)" release-out
+          OZARK_WORK_DIR="$OZARK_CACHE/build" \
+            ./scripts/make-release.sh --notes "$(cat release-summary.txt)" release-out
+          OZARK_WORK_DIR="$OZARK_CACHE/build-opi3b" \
+            ./scripts/make-release.sh --opi3b --notes "$(cat release-summary.txt)" release-out
           ls -lh release-out
 
       - name: Publish the release

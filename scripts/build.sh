@@ -8,7 +8,8 @@
 #   build      Build the image (default)
 #   shell      Open a BitBake shell inside the container (bitbake, devtool, ...)
 #   sdk        Build the cross-SDK installer for app development
-#   lock       Pin every layer to its current commit (writes kas/ozark-rpi4.lock.yml)
+#   lock       Pin every layer to its current commit (writes kas/ozark-rpi4.lock.yml;
+#              then copy the shared commits into kas/ozark-opi3b.yml)
 #
 # Options:
 #   --base     Build ozark-image-base (splash + login prompt, no Qt) instead of ozark-image
@@ -16,6 +17,7 @@
 #   --rpi7     Official 7" DSI touchscreen instead of the Waveshare 8" panel
 #   --mirrors  Use the Yocto Project public sstate mirror to speed up the first build
 #   --qemu     Build for QEMU (qemuarm64) instead of the Pi; boot it with scripts/run-qemu.sh
+#   --opi3b    Build for the Orange Pi 3B (v2.1) instead of the Pi (kas/ozark-opi3b.yml)
 #   -h|--help  Show this help
 #
 # Environment:
@@ -38,6 +40,7 @@ target=""
 dev=1
 fragments=()
 machine="raspberrypi4-64"
+base="kas/ozark-rpi4.yml"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -47,6 +50,7 @@ while [ $# -gt 0 ]; do
         --rpi7)    fragments+=("kas/display-rpi7.yml") ;;
         --mirrors) fragments+=("kas/mirrors.yml") ;;
         --qemu)    fragments+=("kas/qemu.yml"); machine="qemuarm64" ;;
+        --opi3b)   base="kas/ozark-opi3b.yml"; machine="orangepi-3b" ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -55,7 +59,7 @@ done
 
 [ "$dev" -eq 1 ] && fragments=("kas/dev.yml" "${fragments[@]}")
 
-config="kas/ozark-rpi4.yml"
+config="$base"
 for f in "${fragments[@]}"; do
     config="${config}:${f}"
 done

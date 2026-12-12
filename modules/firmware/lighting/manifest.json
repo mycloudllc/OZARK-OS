@@ -1,9 +1,9 @@
 {
   "id": "lighting",
   "name": "Lighting controller",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "chip": "esp32",
-  "flash": [{"offset": "0x0", "file": "lighting-3.1.0.bin"}],
-  "ota": "lighting-3.1.0-app.bin",
+  "flash": [{"offset": "0x0", "file": "lighting-3.2.0.bin"}],
+  "ota": "lighting-3.2.0-app.bin",
   "match": {"service": "lighting"}
 }

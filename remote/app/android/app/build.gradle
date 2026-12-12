@@ -5,6 +5,16 @@ plugins {
     id "dev.flutter.flutter-gradle-plugin"
 }
 
+// The release key, when android/key.properties names it (the build machine
+// writes one from the repository's secrets: docs/RELEASING.md). Without it
+// a release build is signed with this machine's debug key, which can't
+// update an app signed with another key.
+def keyProperties = new Properties()
+def keyFile = rootProject.file("key.properties")
+if (keyFile.exists()) {
+    keyFile.withReader("UTF-8") { keyProperties.load(it) }
+}
+
 android {
     namespace = "com.ozarkmountain.ozark_remote"
     compileSdk = flutter.compileSdkVersion
@@ -30,11 +40,20 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (keyFile.exists()) {
+            release {
+                storeFile = rootProject.file(keyProperties["storeFile"])
+                storePassword = keyProperties["storePassword"]
+                keyAlias = keyProperties["keyAlias"]
+                keyPassword = keyProperties["keyPassword"]
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.debug
+            signingConfig = keyFile.exists() ? signingConfigs.release : signingConfigs.debug
         }
     }
 }

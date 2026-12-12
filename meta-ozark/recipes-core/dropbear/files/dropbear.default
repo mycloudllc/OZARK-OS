@@ -1,0 +1,4 @@
+# Ozark OS: root logs in with the password set in Settings > Network > SSH
+# (Poky's default, -w, refuses root). The host keys are in /etc/dropbear,
+# which points at /etc/ozark/dropbear on the data partition.
+DROPBEAR_EXTRA_ARGS=""

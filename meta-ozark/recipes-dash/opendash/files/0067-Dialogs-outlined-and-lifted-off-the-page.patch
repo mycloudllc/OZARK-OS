@@ -1,0 +1,77 @@
+From 4c15ab0135ae121074d91782d0f59c2b0f4bea82 Mon Sep 17 00:00:00 2001
+From: Ozark-OS <dev@ozark.local>
+Date: Sat, 12 Dec 2026 13:00:46 -0600
+Subject: [PATCH] Dialogs: outlined, and lifted off the page
+
+A dialog was the cards' colour with no border, so its edge blended into the
+cards under it. Every dialog now has a 1px outline. In the dark theme it's a
+shade lighter than the cards (surface-container-high), and the chips and
+cards in it a shade further (highest) to keep their shape; in the light
+theme it stays white, as the cards are, which reads as lifted there.
+---
+ assets/stylesheets/dark.qss  | 20 ++++++++++++++++----
+ assets/stylesheets/light.qss | 12 +++++++++---
+ 2 files changed, 25 insertions(+), 7 deletions(-)
+
+diff --git a/assets/stylesheets/dark.qss b/assets/stylesheets/dark.qss
+index eea3fcb..1e2d5ab 100644
+--- a/assets/stylesheets/dark.qss
++++ b/assets/stylesheets/dark.qss
+@@ -571,12 +571,24 @@ VehicleState {
+     qproperty-warning_color: @md-error;
+ }
+ 
+-/* Dialogs: a card */
+-QDialog,
++/* Dialogs: a card lifted off the page, a shade lighter than the cards
++   under it and outlined, so its edge never blends into them */
++QDialog {
++    background-color: transparent;
++    border: none;
++}
++
+ QDialog > QFrame {
+-    background-color: @md-surface-container-low;
++    background-color: @md-surface-container-high;
+     border-radius: 22px;
+-    border: none;
++    border: 1px solid @md-outline-variant;
++}
++
++/* What's normally on that shade (chips, cards) goes a shade further, to
++   keep its shape */
++QDialog QPushButton[md="chip"]:!checked,
++QDialog QFrame[md="card"] {
++    background-color: @md-surface-container-highest;
+ }
+ 
+ /* The bottom bar (quick view, clock, status): docked along the screen's
+diff --git a/assets/stylesheets/light.qss b/assets/stylesheets/light.qss
+index 212cb17..12cc34b 100644
+--- a/assets/stylesheets/light.qss
++++ b/assets/stylesheets/light.qss
+@@ -571,12 +571,18 @@ VehicleState {
+     qproperty-warning_color: @md-error;
+ }
+ 
+-/* Dialogs: a card */
+-QDialog,
++/* Dialogs: a card outlined, so its edge never blends into the cards under
++   it. White, as the cards are: lifted in the light theme (the dark theme's
++   is a shade lighter instead) */
++QDialog {
++    background-color: transparent;
++    border: none;
++}
++
+ QDialog > QFrame {
+     background-color: @md-surface-container-low;
+     border-radius: 22px;
+-    border: none;
++    border: 1px solid @md-outline-variant;
+ }
+ 
+ /* The bottom bar (quick view, clock, status): docked along the screen's
+-- 
+2.43.0
+

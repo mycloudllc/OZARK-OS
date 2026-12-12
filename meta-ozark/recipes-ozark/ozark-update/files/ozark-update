@@ -12,6 +12,9 @@
 #   ozark-update usb-release         unmount the USB drives usb mounted
 #   ozark-update reboot              restart; into the new system once installed
 #   ozark-update feed URL            set the update feed ("" for none)
+#   ozark-update channel stable|beta the feed of the stable releases (main) or
+#                                    of the betas (the beta branch), as built
+#                                    into the image (/usr/share/ozark/update-channels)
 #   ozark-update auto yes|no         check the feed by itself (ozark-update-check.timer)
 #   ozark-update boot                at boot: keep the new system once it runs, or go back
 #
@@ -70,6 +73,24 @@ plain() {
 load_conf() {
     FEED= AUTO=yes
     [ -f "$conf" ] && . "$conf"
+}
+
+# The channels' feeds: STABLE_FEED, BETA_FEED
+channels=/usr/share/ozark/update-channels
+
+# Which channel FEED is: stable, beta, or custom (another address, or none).
+# GitHub's addresses aren't case-sensitive (the repository was ozark-os).
+channel_of() {
+    STABLE_FEED= BETA_FEED=
+    [ -f "$channels" ] && . "$channels"
+    feed=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
+    if [ -n "$STABLE_FEED" ] && [ "$feed" = "$(printf '%s' "$STABLE_FEED" | tr 'A-Z' 'a-z')" ]; then
+        echo stable
+    elif [ -n "$BETA_FEED" ] && [ "$feed" = "$(printf '%s' "$BETA_FEED" | tr 'A-Z' 'a-z')" ]; then
+        echo beta
+    else
+        echo custom
+    fi
 }
 
 save_conf() {
@@ -164,6 +185,7 @@ status() {
     supported && echo "supported=yes" || echo "supported=no"
     busy && echo "busy=yes" || echo "busy=no"
     echo "feed=$FEED"
+    echo "channel=$(channel_of "$FEED")"
     echo "auto=$AUTO"
     echo "state=$STATE"
     echo "state.version=$VERSION"
@@ -481,6 +503,18 @@ set_feed() {
     save_conf
 }
 
+set_channel() {
+    STABLE_FEED= BETA_FEED=
+    [ -f "$channels" ] && . "$channels"
+    case "$1" in
+        stable) feed=$STABLE_FEED ;;
+        beta) feed=$BETA_FEED ;;
+        *) fail "channel: stable or beta" ;;
+    esac
+    [ -n "$feed" ] || fail "This image has no $1 channel."
+    set_feed "$feed"
+}
+
 set_auto() {
     load_conf
     case "$1" in
@@ -580,6 +614,7 @@ case "$cmd" in
     usb-release) usb_release ;;
     reboot) do_reboot ;;
     feed) set_feed "$1" ;;
+    channel) set_channel "$1" ;;
     auto) set_auto "$1" ;;
     boot) on_boot ;;
     *) sed -n '2,/^$/{s/^# \{0,1\}//;p}' "$0" >&2; exit 2 ;;

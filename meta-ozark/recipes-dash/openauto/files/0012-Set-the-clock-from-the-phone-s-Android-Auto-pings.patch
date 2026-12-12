@@ -1,0 +1,204 @@
+From 78f5afd203635375232ca2da82c7b478da733b02 Mon Sep 17 00:00:00 2001
+From: Ozark <ozark@localhost>
+Date: Tue, 8 Dec 2026 23:55:41 -0600
+Subject: [PATCH] Set the clock from the phone's Android Auto pings
+
+Ozark heads have no battery-backed clock, so without internet they run
+from the time saved at the last shutdown. The phone's ping requests carry
+a timestamp; when it reads as Unix time (ns, us or ms) in a sensible year
+and two pings in a row agree with our monotonic clock, and network time
+isn't in use, set the system clock from it (once per connection, if it's
+2 s or more off).
+---
+ .../openauto/Service/AndroidAutoEntity.hpp    |  4 ++
+ include/openauto/Service/PhoneClock.hpp       | 71 +++++++++++++++++++
+ openauto/Service/AndroidAutoEntity.cpp        | 51 +++++++++++++
+ 3 files changed, 126 insertions(+)
+ create mode 100644 include/openauto/Service/PhoneClock.hpp
+
+diff --git a/include/openauto/Service/AndroidAutoEntity.hpp b/include/openauto/Service/AndroidAutoEntity.hpp
+index 2d0ee3a..552b184 100644
+--- a/include/openauto/Service/AndroidAutoEntity.hpp
++++ b/include/openauto/Service/AndroidAutoEntity.hpp
+@@ -27,6 +27,7 @@
+ #include "IAndroidAutoEntity.hpp"
+ #include "IService.hpp"
+ #include "IPinger.hpp"
++#include "PhoneClock.hpp"
+ 
+ namespace openauto
+ {
+@@ -60,6 +61,7 @@ public:
+     void onVoiceSessionRequest(const aasdk::proto::messages::VoiceSessionRequest& request) override;
+ 
+ private:
++    void syncClockFromPhone(int64_t stamp);
+     using std::enable_shared_from_this<AndroidAutoEntity>::shared_from_this;
+     void triggerQuit();
+     void schedulePing();
+@@ -73,6 +75,8 @@ private:
+     configuration::IConfiguration::Pointer configuration_;
+     ServiceList serviceList_;
+     IPinger::Pointer pinger_;
++    PhoneClock phoneClock_;          // the phone's time, from its pings
++    bool phoneClockChecked_ = false;  // once per connection
+     IAndroidAutoEntityEventHandler* eventHandler_;
+ };
+ 
+diff --git a/include/openauto/Service/PhoneClock.hpp b/include/openauto/Service/PhoneClock.hpp
+new file mode 100644
+index 0000000..7997200
+--- /dev/null
++++ b/include/openauto/Service/PhoneClock.hpp
+@@ -0,0 +1,71 @@
++#pragma once
++
++#include <cstdint>
++#include <cstdlib>
++
++namespace openauto
++{
++namespace service
++{
++
++// The phone's wall clock, from the timestamps in the ping requests it sends
++// over Android Auto. The protocol doesn't say what they count, so a stamp
++// is only believed when, read as Unix time in ns, us or ms, it lands in a
++// sensible year AND the next ping moved on by as much as the head unit's
++// own monotonic clock did (that rules out an uptime counter that happens to
++// fall in range). Ozark heads have no RTC: this sets the time when there's
++// no network time.
++class PhoneClock
++{
++public:
++    static constexpr int64_t kMinEpochUs = 1735689600LL * 1000000;  // 2025-01-01
++    static constexpr int64_t kMaxEpochUs = 4102444800LL * 1000000;  // 2100-01-01
++
++    // stamp as Unix time in us, or -1 if it isn't one in any unit
++    static int64_t asEpochUs(int64_t stamp)
++    {
++        const int64_t candidates[] = {stamp / 1000, stamp, stamp <= INT64_MAX / 1000 ? stamp * 1000 : -1};
++        for(int64_t us : candidates)
++        {
++            if(us >= kMinEpochUs && us < kMaxEpochUs)
++            {
++                return us;
++            }
++        }
++        return -1;
++    }
++
++    // A ping's stamp and when it arrived (head unit monotonic clock, us).
++    // Returns the phone's time at that moment, Unix us, once two pings in a
++    // row agree with each other; -1 until then.
++    int64_t feed(int64_t stamp, int64_t monoUs)
++    {
++        const int64_t epoch = asEpochUs(stamp);
++        const bool had = havePrevious_;
++        const int64_t prevEpoch = prevEpochUs_, prevMono = prevMonoUs_;
++        havePrevious_ = epoch >= 0;
++        prevEpochUs_ = epoch;
++        prevMonoUs_ = monoUs;
++        if(epoch < 0 || !had)
++        {
++            return -1;
++        }
++        const int64_t local = monoUs - prevMono;
++        const int64_t phone = epoch - prevEpoch;
++        // Far enough apart to compare, close enough to trust
++        if(local < 200000 || local > 120000000)
++        {
++            return -1;
++        }
++        const int64_t slack = local / 20 > 250000 ? local / 20 : 250000;
++        return std::llabs(phone - local) <= slack ? epoch : -1;
++    }
++
++private:
++    bool havePrevious_ = false;
++    int64_t prevEpochUs_ = 0;
++    int64_t prevMonoUs_ = 0;
++};
++
++}
++}
+diff --git a/openauto/Service/AndroidAutoEntity.cpp b/openauto/Service/AndroidAutoEntity.cpp
+index f3beebe..48654f2 100644
+--- a/openauto/Service/AndroidAutoEntity.cpp
++++ b/openauto/Service/AndroidAutoEntity.cpp
+@@ -19,7 +19,10 @@
+ #include "aasdk/Channel/Control/ControlServiceChannel.hpp"
+ #include "openauto/Service/AndroidAutoEntity.hpp"
+ #include "OpenautoLog.hpp"
++#include <cerrno>
+ #include <cstdlib>
++#include <cstring>
++#include <ctime>
+ #include <unistd.h>
+ 
+ namespace openauto
+@@ -237,6 +240,7 @@ void AndroidAutoEntity::onVoiceSessionRequest(const aasdk::proto::messages::Voic
+ void AndroidAutoEntity::onPingRequest(const aasdk::proto::messages::PingRequest& request)
+ {
+     OPENAUTO_LOG(info) << "[AndroidAutoEntity] Ping Request";
++    this->syncClockFromPhone(request.timestamp());
+ 
+     aasdk::proto::messages::PingResponse response;
+     response.set_timestamp(request.timestamp());
+@@ -246,6 +250,53 @@ void AndroidAutoEntity::onPingRequest(const aasdk::proto::messages::PingRequest&
+     controlServiceChannel_->receive(this->shared_from_this());
+ }
+ 
++// Ozark heads (Pi 4, Orange Pi) have no battery-backed clock: with no
++// internet they start from the time saved at the last shutdown. Set it from
++// the phone, unless network time is already keeping it right.
++void AndroidAutoEntity::syncClockFromPhone(int64_t stamp)
++{
++    if(phoneClockChecked_)
++    {
++        return;
++    }
++    timespec mono {};
++    clock_gettime(CLOCK_MONOTONIC, &mono);
++    const int64_t monoUs = int64_t(mono.tv_sec) * 1000000 + mono.tv_nsec / 1000;
++    const int64_t phoneUs = phoneClock_.feed(stamp, monoUs);
++    if(phoneUs < 0)
++    {
++        OPENAUTO_LOG(info) << "[AndroidAutoEntity] Phone ping timestamp " << stamp << " (not a usable time yet)";
++        return;
++    }
++    phoneClockChecked_ = true;
++
++    timespec now {};
++    clock_gettime(CLOCK_REALTIME, &now);
++    const int64_t nowUs = int64_t(now.tv_sec) * 1000000 + now.tv_nsec / 1000;
++    const int64_t offsetUs = phoneUs - nowUs;
++    if(access("/run/systemd/timesync/synchronized", F_OK) == 0)
++    {
++        OPENAUTO_LOG(info) << "[AndroidAutoEntity] Phone clock is " << offsetUs / 1000 << " ms off ours; network time is in use, leaving it";
++        return;
++    }
++    if(std::llabs(offsetUs) < 2000000)
++    {
++        OPENAUTO_LOG(info) << "[AndroidAutoEntity] Clock within " << offsetUs / 1000 << " ms of the phone";
++        return;
++    }
++    timespec set {};
++    set.tv_sec = time_t(phoneUs / 1000000);
++    set.tv_nsec = long(phoneUs % 1000000) * 1000;
++    if(clock_settime(CLOCK_REALTIME, &set) == 0)
++    {
++        OPENAUTO_LOG(info) << "[AndroidAutoEntity] Clock set from the phone (was " << offsetUs / 1000000 << " s off)";
++    }
++    else
++    {
++        OPENAUTO_LOG(error) << "[AndroidAutoEntity] Can't set the clock from the phone: " << strerror(errno);
++    }
++}
++
+ void AndroidAutoEntity::onPingResponse(const aasdk::proto::messages::PingResponse&)
+ {
+     pinger_->pong();
+-- 
+2.43.0
+

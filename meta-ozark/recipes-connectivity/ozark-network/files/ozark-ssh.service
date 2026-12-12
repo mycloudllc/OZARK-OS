@@ -1,0 +1,12 @@
+[Unit]
+Description=Root password and SSH from Settings > Network (kept on the data partition)
+RequiresMountsFor=/etc/ozark
+Before=dropbear.socket dropbearkey.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/ozark-net ssh boot
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

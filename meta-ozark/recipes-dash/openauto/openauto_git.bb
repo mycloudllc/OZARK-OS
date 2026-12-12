@@ -19,6 +19,7 @@ SRC_URI = " \
     file://0009-Wireless-AA-start-the-Bluetooth-service-once-the-ada.patch \
     file://0010-Wireless-AA-leave-reconnecting-the-last-phone-to-Das.patch \
     file://0011-Wireless-AA-when-the-phone-stops-answering-pings-hav.patch \
+    file://0012-Set-the-clock-from-the-phone-s-Android-Auto-pings.patch \
 "
 SRCREV = "e7caeb4d49186af867c1d4693c9f3bf9e9ef99e0"
 PV = "2.1.0+git"

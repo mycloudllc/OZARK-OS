@@ -23,7 +23,7 @@ Ready-made images are on the [Releases](https://github.com/mycloudllc/OZARK-OS/r
 | `ozark-update.json`, `ozark-update-orangepi-3b.json` | The update feeds radios check (Pi 4, Orange Pi) |
 | `ozark-remote-<version>.apk` | The Ozark Remote phone app for Android ([remote/](remote/)) |
 
-Release images have no SSH or serial login. To debug, build a dev image yourself (below).
+Release images have no serial login, and SSH is off: Settings → Network → Enable SSH turns it on: it explains the risk, then asks for a root password (both kept through updates); Disable SSH turns it off. Dev images (below) have SSH on, with no password.
 
 ![hello-ozark at 800×480](branding/hello-ozark-preview.png)
 
@@ -217,7 +217,7 @@ Everything is in `meta-ozark/recipes-dash/*/files/`, applied in order.
 | `./scripts/build.sh shell` | BitBake shell in the container (`bitbake`, `devtool`, `bitbake -e`…) |
 | `./scripts/build.sh sdk` | Cross-SDK installer for building apps on your PC |
 | `./scripts/build.sh lock` | Pin every layer to its current commit (`kas/ozark-rpi4.lock.yml`) — do this once a build works |
-| `./scripts/build.sh --release` | Image **without** the dev fragment (no SSH/serial login/empty password) |
+| `./scripts/build.sh --release` | Image **without** the dev fragment (no serial login or empty password; SSH off until Settings → Network → SSH) |
 
 ## Milestones
 

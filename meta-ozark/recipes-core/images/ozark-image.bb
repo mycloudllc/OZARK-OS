@@ -51,6 +51,17 @@ ozark_mask_psplash_systemd() {
 IMAGE_INSTALL:append = " tzdata"
 ROOTFS_POSTPROCESS_COMMAND += "ozark_localtime_link; "
 
+# SSH's host keys on the data partition, so an update doesn't change them
+# (ozark-net ssh makes /etc/ozark/dropbear)
+ROOTFS_POSTPROCESS_COMMAND += "ozark_dropbear_keys_link; "
+
+ozark_dropbear_keys_link() {
+    if [ -d ${IMAGE_ROOTFS}${sysconfdir}/dropbear ]; then
+        rm -rf ${IMAGE_ROOTFS}${sysconfdir}/dropbear
+        ln -s ozark/dropbear ${IMAGE_ROOTFS}${sysconfdir}/dropbear
+    fi
+}
+
 ozark_localtime_link() {
     install -d ${IMAGE_ROOTFS}${sysconfdir}/ozark
     rm -f ${IMAGE_ROOTFS}${sysconfdir}/localtime ${IMAGE_ROOTFS}${sysconfdir}/timezone

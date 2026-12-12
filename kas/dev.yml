@@ -17,5 +17,8 @@ local_conf_header:
         ssh-server-dropbear \
         tools-debug"
 
+    # SSH from boot (release images: off until Settings > Network > SSH)
+    OZARK_SSH_AT_BOOT = "enable"
+
     # Boot-time breakdown: systemd-analyze, systemd-analyze blame
     IMAGE_INSTALL:append = " systemd-analyze"

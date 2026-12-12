@@ -64,9 +64,12 @@ docker run --rm -v $PWD/app:/app -w /app ghcr.io/cirruslabs/flutter:3.27.1 \
 # -> app/build/app/outputs/flutter-apk/app-release.apk
 ```
 
-The release APK is signed with Flutter's debug key: fine for installing it yourself
-(allow "install unknown apps"), not for the Play Store, which needs your own upload key
-(`android/key.properties`). The iPhone build needs a Mac with Xcode: `flutter build ios`,
+The build machine builds it too, signed with the app's release key: each release has
+`ozark-remote-<version>.apk`, and **Actions > App** builds one on its own
+(`scripts/build-app.sh`; the key: docs/RELEASING.md). A build without
+`android/key.properties`, like the one above, is signed with that machine's debug key: it
+installs fresh (allow "install unknown apps") but can't update an app signed with the
+release key. The iPhone build needs a Mac with Xcode: `flutter build ios`,
 then sign and install from Xcode with your Apple developer account.
 
 Icon: the Ozark Mountain Technologies badge (`branding/ozark-badge.svg`), in

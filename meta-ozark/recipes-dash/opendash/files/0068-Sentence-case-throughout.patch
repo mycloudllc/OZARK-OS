@@ -1,0 +1,1057 @@
+From e1f8e9943b6034c7e61fbd2ed8f8a55293659499 Mon Sep 17 00:00:00 2001
+From: Ozark-OS <dev@ozark.local>
+Date: Sat, 12 Dec 2026 13:10:29 -0600
+Subject: [PATCH] Sentence case throughout
+
+Buttons, labels, placeholders and status text start with a capital
+(Check now, Join network, Tap to set, Off, Connected to Home) and the
+rest is lower case (Dark mode, Side bar scale, Time zone), except names:
+Wi-Fi, USB, Ethernet, LTE, OBD, Bluetooth, Android Auto. Keyboard action
+names too (Toggle dark mode, Android Auto Next track). Saved values don't
+change: quick view and fullscreen toggler names are shown capitalized
+only, and the selectors whose labels changed work by position or keep
+their values separately.
+---
+ include/app/widgets/dialog.hpp       |  2 +-
+ src/app/pages/camera.cpp             |  6 +--
+ src/app/pages/date_time_settings.cpp | 10 ++---
+ src/app/pages/launcher.cpp           |  4 +-
+ src/app/pages/lighting_settings.cpp  | 18 ++++----
+ src/app/pages/media.cpp              |  2 +-
+ src/app/pages/network_settings.cpp   | 62 +++++++++++++++-------------
+ src/app/pages/openauto.cpp           | 14 +++----
+ src/app/pages/page.cpp               |  2 +-
+ src/app/pages/phone.cpp              | 26 ++++++------
+ src/app/pages/settings.cpp           | 37 ++++++++++-------
+ src/app/pages/update_settings.cpp    | 20 ++++-----
+ src/app/pages/vehicle.cpp            |  6 +--
+ src/app/pages/vehicle_settings.cpp   | 20 ++++-----
+ src/app/services/dash_remote.cpp     |  4 +-
+ src/app/session.cpp                  | 32 +++++++-------
+ src/app/widgets/color_picker.cpp     |  2 +-
+ src/app/widgets/modules_section.cpp  | 10 ++---
+ src/app/widgets/text_entry.cpp       |  4 +-
+ 19 files changed, 147 insertions(+), 134 deletions(-)
+
+diff --git a/include/app/widgets/dialog.hpp b/include/app/widgets/dialog.hpp
+index 0894c8f..3228d65 100644
+--- a/include/app/widgets/dialog.hpp
++++ b/include/app/widgets/dialog.hpp
+@@ -56,7 +56,7 @@ class Dialog : public QDialog {
+     {
+         this->buttons->addStretch();
+ 
+-        this->cancel = new QPushButton("cancel", this);
++        this->cancel = new QPushButton("Cancel", this);
+         this->cancel->setFlat(true);
+         connect(this->cancel, &QPushButton::clicked, [this]() { this->close(); });
+         this->buttons->addWidget(this->cancel, 0, Qt::AlignRight);
+diff --git a/src/app/pages/camera.cpp b/src/app/pages/camera.cpp
+index fac4cbf..46c3570 100644
+--- a/src/app/pages/camera.cpp
++++ b/src/app/pages/camera.cpp
+@@ -321,7 +321,7 @@ QWidget *CameraPage::Settings::camera_overlay_row_widget()
+     QWidget *widget = new QWidget(this);
+     QHBoxLayout *layout = new QHBoxLayout(widget);
+ 
+-    QLabel *label = new QLabel("Backup Camera Overlay");
++    QLabel *label = new QLabel("Backup camera overlay");
+     layout->addWidget(label, 1);
+ 
+     Switch *toggle = new Switch();
+@@ -338,7 +338,7 @@ QWidget *CameraPage::Settings::camera_overlay_width_row_widget()
+     QWidget *widget = new QWidget(this);
+     QHBoxLayout *layout = new QHBoxLayout(widget);
+ 
+-    QLabel *label = new QLabel("Overlay Width");
++    QLabel *label = new QLabel("Overlay width");
+     layout->addWidget(label, 1);
+ 
+     layout->addWidget(this->camera_overlay_width_widget(), 1);
+@@ -376,7 +376,7 @@ QWidget *CameraPage::Settings::camera_overlay_height_row_widget()
+     QWidget *widget = new QWidget(this);
+     QHBoxLayout *layout = new QHBoxLayout(widget);
+ 
+-    QLabel *label = new QLabel("Overlay Height");
++    QLabel *label = new QLabel("Overlay height");
+     layout->addWidget(label, 1);
+ 
+     layout->addWidget(this->camera_overlay_height_widget(), 1);
+diff --git a/src/app/pages/date_time_settings.cpp b/src/app/pages/date_time_settings.cpp
+index 63282e1..4477f3b 100644
+--- a/src/app/pages/date_time_settings.cpp
++++ b/src/app/pages/date_time_settings.cpp
+@@ -122,13 +122,13 @@ QWidget *DateTimeSettingsTab::settings_widget()
+         this->result->show();
+         this->refresh();
+     });
+-    layout->addWidget(this->row("Time Zone", this->zone_selector));
++    layout->addWidget(this->row("Time zone", this->zone_selector));
+     layout->addWidget(Session::Forge::br());
+ 
+-    this->set_button = new QPushButton("set date && time", widget);
++    this->set_button = new QPushButton("Set date && time", widget);
+     this->set_button->setFont(font14);
+     connect(this->set_button, &QPushButton::clicked, this, &DateTimeSettingsTab::open_set_dialog);
+-    layout->addWidget(this->row("Set Manually", this->set_button));
++    layout->addWidget(this->row("Set manually", this->set_button));
+ 
+     this->source_label = new QLabel(widget);
+     this->source_label->setWordWrap(true);
+@@ -252,7 +252,7 @@ void DateTimeSettingsTab::open_set_dialog()
+ 
+     if (!this->dialog) {
+         this->dialog = new Dialog(this->arbiter, true, this->arbiter.window());
+-        this->dialog->set_title("Set Date & Time");
++        this->dialog->set_title("Set date & time");
+ 
+         auto body = new QWidget();
+         auto layout = new QHBoxLayout(body);
+@@ -266,7 +266,7 @@ void DateTimeSettingsTab::open_set_dialog()
+         }
+         this->dialog->set_body(body);
+ 
+-        auto set = new QPushButton("set");
++        auto set = new QPushButton("Set");
+         set->setFont(this->arbiter.forge().font(14));
+         connect(set, &QPushButton::clicked, this, [this] {
+             QString error;
+diff --git a/src/app/pages/launcher.cpp b/src/app/pages/launcher.cpp
+index 943cac4..07c8375 100644
+--- a/src/app/pages/launcher.cpp
++++ b/src/app/pages/launcher.cpp
+@@ -24,7 +24,7 @@ LauncherPlugins::LauncherPlugins(Arbiter &arbiter, QWidget *parent)
+     this->get_plugins();
+     this->dialog = new Dialog(this->arbiter, true, this->window());
+     this->dialog->set_body(this->dialog_body());
+-    QPushButton *load_button = new QPushButton("load");
++    QPushButton *load_button = new QPushButton("Load");
+     connect(load_button, &QPushButton::clicked, [this]() {
+         QString key = this->selector->get_current();
+         if (!key.isNull()) {
+@@ -78,7 +78,7 @@ QWidget *LauncherPlugins::dialog_body()
+     layout->addWidget(this->selector);
+     layout->addWidget(Session::Forge::br());
+ 
+-    QLabel *label = new QLabel("Active Plugins", widget);
++    QLabel *label = new QLabel("Active plugins", widget);
+     label->setAlignment(Qt::AlignCenter);
+     layout->addWidget(label);
+ 
+diff --git a/src/app/pages/lighting_settings.cpp b/src/app/pages/lighting_settings.cpp
+index 55203f0..fc027ca 100644
+--- a/src/app/pages/lighting_settings.cpp
++++ b/src/app/pages/lighting_settings.cpp
+@@ -30,9 +30,9 @@ QString link_option(const QString &link)
+ {
+     return link == "serial" ? kUsb : link == "adalight" ? kAdalight : kNetwork;
+ }
+-const QString kNoSegment = "none";
++const QString kNoSegment = "None";
+ 
+-// "3: Dash" -> 3, "none" -> -1
++// "3: Dash" -> 3, "None" -> -1
+ int segment_id(const QString &option)
+ {
+     bool ok = false;
+@@ -127,16 +127,16 @@ QWidget *LightingSettingsTab::settings_widget()
+     layout->addWidget(this->link_row);
+ 
+     this->host = new TextEntry(this->arbiter, "WLED address (e.g. 10.42.0.23)", TextEntry::Text, widget);
+-    this->host->set_placeholder("not set");
++    this->host->set_placeholder("Not set");
+     connect(this->host, &TextEntry::edited, [this](const QString &host) { this->set_controller({{"host", host}}); });
+     this->host_row = this->row("Address", this->host, true);
+     layout->addWidget(this->host_row);
+ 
+-    this->find = new QPushButton("find", widget);
++    this->find = new QPushButton("Find", widget);
+     this->find->setFlat(true);
+     connect(this->find, &QPushButton::clicked, [this] {
+         this->find->setEnabled(false);
+-        this->find->setText("searching...");
++        this->find->setText("Searching...");
+         this->call("FindWled");
+     });
+     this->find_row = this->row("Find WLED on the network", this->find);
+@@ -222,7 +222,7 @@ QWidget *LightingSettingsTab::settings_widget()
+         s.rows.append(this->row("Reverse direction", s.reverse));
+         layout->addWidget(s.rows.last());
+ 
+-        auto test = new QPushButton("test", widget);
++        auto test = new QPushButton("Test", widget);
+         test->setFlat(true);
+         connect(test, &QPushButton::clicked, [this, name] { this->call("Test", {name}); });
+         layout->addWidget(this->row("Color test", test));
+@@ -249,7 +249,7 @@ QWidget *LightingSettingsTab::settings_widget()
+     });
+     layout->addWidget(this->row("Music sensitivity", this->sensitivity, true));
+ 
+-    this->apply_button = new QPushButton("apply strip settings", widget);
++    this->apply_button = new QPushButton("Apply strip settings", widget);
+     this->apply_button->setFont(font14);
+     connect(this->apply_button, &QPushButton::clicked, [this] { this->apply(); });
+     layout->addWidget(this->apply_button, 0, Qt::AlignRight);
+@@ -286,7 +286,7 @@ void LightingSettingsTab::show_mode()
+         for (QWidget *row : strip.rows)
+             row->setVisible(!wled);
+     }
+-    this->apply_button->setText(wled ? "apply" : "apply strip settings");
++    this->apply_button->setText(wled ? "Apply" : "Apply strip settings");
+ 
+     if (wled) {
+         const QString host = this->status.value("host").toString();
+@@ -321,7 +321,7 @@ void LightingSettingsTab::show_mode()
+ void LightingSettingsTab::on_wled_found(const QStringList &found)
+ {
+     this->find->setEnabled(true);
+-    this->find->setText("find");
++    this->find->setText("Find");
+     this->found_hosts.clear();
+     QList<QString> options;
+     for (const QString &entry : found) {
+diff --git a/src/app/pages/media.cpp b/src/app/pages/media.cpp
+index 2f42e1f..d5b6e81 100644
+--- a/src/app/pages/media.cpp
++++ b/src/app/pages/media.cpp
+@@ -540,7 +540,7 @@ QWidget *RadioPlayerTab::top_widget()
+     auto dialog = new Dialog(this->arbiter, true, this->window());
+     dialog->set_title("Radio tuner");
+     dialog->set_body(this->dialog_body());
+-    auto load_button = new QPushButton("load");
++    auto load_button = new QPushButton("Load");
+     connect(load_button, &QPushButton::clicked, [this]{ this->load_plugin(); });
+     dialog->set_button(load_button);
+ 
+diff --git a/src/app/pages/network_settings.cpp b/src/app/pages/network_settings.cpp
+index 94dc523..7e8114e 100644
+--- a/src/app/pages/network_settings.cpp
++++ b/src/app/pages/network_settings.cpp
+@@ -11,8 +11,8 @@ namespace {
+ const char *kTool = "/usr/sbin/ozark-net";
+ const QString kBand5 = "5 GHz";
+ const QString kBand24 = "2.4 GHz";
+-const QString kDhcp = "automatic (DHCP)";
+-const QString kStatic = "static";
++const QString kDhcp = "Automatic (DHCP)";
++const QString kStatic = "Static";
+ 
+ QString interface_name(const QString &iface)
+ {
+@@ -120,7 +120,7 @@ QWidget *NetworkSettingsTab::settings_widget()
+     layout->addWidget(this->row("Band", this->band));
+     this->country = new TextEntry(this->arbiter, "Country code (two letters, e.g. US)", TextEntry::Text, widget);
+     layout->addWidget(this->row("Country", this->country, true));
+-    layout->addWidget(this->apply_button("apply hotspot settings", [this] { this->apply_hotspot(); }), 0, Qt::AlignRight);
++    layout->addWidget(this->apply_button("Apply hotspot settings", [this] { this->apply_hotspot(); }), 0, Qt::AlignRight);
+ 
+     this->share = new Switch(widget);
+     this->share->scale(scale);
+@@ -168,16 +168,16 @@ QWidget *NetworkSettingsTab::settings_widget()
+     network_layout->setContentsMargins(0, 0, 0, 0);
+     this->wifi_ssid = new TextEntry(this->arbiter, "Wi-Fi network name", TextEntry::Text, network);
+     network_layout->addWidget(this->wifi_ssid, 1);
+-    auto find = new QPushButton("find", network);
++    auto find = new QPushButton("Find", network);
+     find->setFont(font14);
+     connect(find, &QPushButton::clicked, [this] { this->find_networks(); });
+     this->buttons.append(find);
+     network_layout->addWidget(find);
+     wifi_layout->addWidget(this->row("Network", network, true));
+     this->wifi_password = new TextEntry(this->arbiter, "Wi-Fi password", TextEntry::Password, this->wifi_rows);
+-    this->wifi_password->set_placeholder("none (open network)");
++    this->wifi_password->set_placeholder("None (open network)");
+     wifi_layout->addWidget(this->row("Password", this->wifi_password, true));
+-    wifi_layout->addWidget(this->apply_button("join network", [this] { this->join_wifi(); }), 0, Qt::AlignRight);
++    wifi_layout->addWidget(this->apply_button("Join network", [this] { this->join_wifi(); }), 0, Qt::AlignRight);
+     // The Wi-Fi section's own messages: the page's result line is out of
+     // sight this far down
+     this->wifi_result = new QLabel(this->wifi_rows);
+@@ -188,9 +188,9 @@ QWidget *NetworkSettingsTab::settings_widget()
+     auto saved = new QWidget(this->wifi_rows);
+     auto saved_layout = new QHBoxLayout(saved);
+     saved_layout->setContentsMargins(0, 0, 0, 0);
+-    this->wifi_saved = new Selector({}, QString(), font14, this->arbiter, saved, "none");
++    this->wifi_saved = new Selector({}, QString(), font14, this->arbiter, saved, "None");
+     saved_layout->addWidget(this->wifi_saved, 1);
+-    auto forget = new QPushButton("forget", saved);
++    auto forget = new QPushButton("Forget", saved);
+     forget->setFont(font14);
+     connect(forget, &QPushButton::clicked, [this] { this->forget_wifi(); });
+     this->buttons.append(forget);
+@@ -220,14 +220,14 @@ QWidget *NetworkSettingsTab::settings_widget()
+     this->ethernet_gateway->set_placeholder("e.g. 192.168.1.1");
+     static_layout->addWidget(this->row("Gateway", this->ethernet_gateway, true));
+     this->ethernet_dns = new TextEntry(this->arbiter, "DNS server", TextEntry::Number, this->static_rows);
+-    this->ethernet_dns->set_placeholder("optional");
++    this->ethernet_dns->set_placeholder("Optional");
+     static_layout->addWidget(this->row("DNS server", this->ethernet_dns, true));
+     layout->addWidget(this->static_rows);
+     connect(this->ethernet_mode, &Selector::item_changed, [this](QString mode) {
+         this->static_rows->setVisible(mode == kStatic);
+     });
+     this->static_rows->hide();
+-    layout->addWidget(this->apply_button("apply ethernet settings", [this] { this->apply_ethernet(); }), 0, Qt::AlignRight);
++    layout->addWidget(this->apply_button("Apply Ethernet settings", [this] { this->apply_ethernet(); }), 0, Qt::AlignRight);
+ 
+     // LTE
+     layout->addWidget(Session::Forge::br());
+@@ -239,12 +239,12 @@ QWidget *NetworkSettingsTab::settings_widget()
+     this->lte_enabled->scale(scale);
+     layout->addWidget(this->row("Use LTE", this->lte_enabled));
+     this->apn = new TextEntry(this->arbiter, "APN (from your carrier)", TextEntry::Text, widget);
+-    this->apn->set_placeholder("carrier default");
++    this->apn->set_placeholder("Carrier default");
+     layout->addWidget(this->row("APN", this->apn, true));
+     this->pin = new TextEntry(this->arbiter, "SIM PIN", TextEntry::Password, widget);
+-    this->pin->set_placeholder("none");
++    this->pin->set_placeholder("None");
+     layout->addWidget(this->row("SIM PIN", this->pin, true));
+-    layout->addWidget(this->apply_button("apply LTE settings", [this] { this->apply_lte(); }), 0, Qt::AlignRight);
++    layout->addWidget(this->apply_button("Apply LTE settings", [this] { this->apply_lte(); }), 0, Qt::AlignRight);
+ 
+     layout->addStretch();
+     return widget;
+@@ -288,7 +288,7 @@ void NetworkSettingsTab::refresh()
+     });
+     connect(process, &QProcess::errorOccurred, [this, process](QProcess::ProcessError error) {
+         if (error == QProcess::FailedToStart) {
+-            this->internet->setText("unknown");
++            this->internet->setText("Unknown");
+             this->report(false, "Network settings are not available on this system.");
+             for (auto button : this->buttons)
+                 button->setEnabled(false);
+@@ -301,41 +301,42 @@ void NetworkSettingsTab::refresh()
+ 
+ void NetworkSettingsTab::show_status(const QMap<QString, QString> &s)
+ {
+-    this->internet->setText(QString("via %1").arg(interface_name(s.value("internet.via"))));
++    const QString via = s.value("internet.via");
++    this->internet->setText(via.isEmpty() ? QString("Not connected") : QString("Via %1").arg(interface_name(via)));
+ 
+     if (s.value("hotspot.running") == "active") {
+         // bands: "5 GHz", or "5 GHz + 2.4 GHz" with a USB adapter as a second radio
+         const int clients = s.value("hotspot.clients").toInt();
+         const QString bands = s.value("hotspot.bands");
+-        this->hotspot_state->setText(QString("on%1, %2 %3 connected%4")
++        this->hotspot_state->setText(QString("On%1, %2 %3 connected%4")
+             .arg(bands.isEmpty() ? QString() : QString(" (%1)").arg(bands))
+             .arg(clients).arg(clients == 1 ? "device" : "devices")
+             .arg(s.value("hotspot.share") == "yes" ? ", sharing internet" : ""));
+     }
+     else {
+-        this->hotspot_state->setText("off");
++        this->hotspot_state->setText("Off");
+     }
+ 
+     const QString radio = s.value("wifi.radio");
+     this->wifi_rows->setVisible(!radio.isEmpty());
+     if (radio.isEmpty()) {
+-        this->wifi_state->setText("needs a second Wi-Fi card (the built-in one runs the hotspot)");
++        this->wifi_state->setText("Needs a second Wi-Fi card (the built-in one runs the hotspot)");
+     }
+     else if (s.value("wifi.enabled") != "yes") {
+-        this->wifi_state->setText("off");
++        this->wifi_state->setText("Off");
+     }
+     else if (s.value("wifi.state") == "COMPLETED") {
+-        QStringList wifi{QString("connected to %1").arg(s.value("wifi.ssid"))};
++        QStringList wifi{QString("Connected to %1").arg(s.value("wifi.ssid"))};
+         if (!s.value("wifi.signal").isEmpty())
+             wifi << QString("signal %1%").arg(s.value("wifi.signal"));
+         wifi << (s.value("wifi.address").isEmpty() ? QString("waiting for an address") : s.value("wifi.address"));
+         this->wifi_state->setText(wifi.join(", "));
+     }
+     else if (s.value("wifi.state").isEmpty()) {
+-        this->wifi_state->setText("starting");
++        this->wifi_state->setText("Starting");
+     }
+     else {
+-        this->wifi_state->setText("not connected (no saved network in range)");
++        this->wifi_state->setText("Not connected (no saved network in range)");
+     }
+     QStringList saved;
+     for (int i = 0; s.contains(QString("wifi.saved.%1").arg(i)); ++i)
+@@ -349,17 +350,17 @@ void NetworkSettingsTab::show_status(const QMap<QString, QString> &s)
+ 
+     const QString link = s.value("ethernet.link");
+     if (link == "none")
+-        this->ethernet_state->setText("no Ethernet port");
++        this->ethernet_state->setText("No Ethernet port");
+     else if (link == "down")
+-        this->ethernet_state->setText("no cable");
++        this->ethernet_state->setText("No cable");
+     else if (s.value("ethernet.address").isEmpty())
+-        this->ethernet_state->setText("connected, waiting for an address");
++        this->ethernet_state->setText("Connected, waiting for an address");
+     else
+-        this->ethernet_state->setText(QString("connected, %1").arg(s.value("ethernet.address")));
++        this->ethernet_state->setText(QString("Connected, %1").arg(s.value("ethernet.address")));
+ 
+     QStringList lte;
+     if (s.value("lte.modem").trimmed().isEmpty() && s.value("lte.state") != "off") {
+-        lte << "no modem found";
++        lte << "No modem found";
+     }
+     else {
+         lte << s.value("lte.message", "off").toLower();
+@@ -372,7 +373,10 @@ void NetworkSettingsTab::show_status(const QMap<QString, QString> &s)
+         if (!s.value("lte.address").isEmpty())
+             lte << s.value("lte.address");
+     }
+-    this->lte_state->setText(lte.join(", "));
++    QString lte_text = lte.join(", ");
++    if (!lte_text.isEmpty())
++        lte_text[0] = lte_text[0].toUpper();  // ModemManager's message, lowercased
++    this->lte_state->setText(lte_text);
+ }
+ 
+ void NetworkSettingsTab::fill_fields(const QMap<QString, QString> &s)
+@@ -532,7 +536,7 @@ void NetworkSettingsTab::find_networks()
+             list->addWidget(button);
+         }
+         dialog->set_body(body);
+-        dialog->set_cancel_text("close");
++        dialog->set_cancel_text("Close");
+         dialog->open();
+     });
+     process->start(kTool, {"wifi", "scan"});
+diff --git a/src/app/pages/openauto.cpp b/src/app/pages/openauto.cpp
+index 987b7cb..9d3b6a5 100644
+--- a/src/app/pages/openauto.cpp
++++ b/src/app/pages/openauto.cpp
+@@ -134,7 +134,7 @@ QLayout *OpenAutoPage::Settings::frame_rate_row_widget()
+ {
+     QHBoxLayout *layout = new QHBoxLayout();
+ 
+-    QLabel *label = new QLabel("Frame Rate");
++    QLabel *label = new QLabel("Frame rate");
+     layout->addWidget(label, 1);
+ 
+     QGroupBox *group = new QGroupBox();
+@@ -257,7 +257,7 @@ QLayout *OpenAutoPage::Settings::audio_channels_row_widget()
+ {
+     QHBoxLayout *layout = new QHBoxLayout();
+ 
+-    QLabel *label = new QLabel("Audio Channels");
++    QLabel *label = new QLabel("Audio channels");
+     layout->addWidget(label, 1);
+ 
+     QGroupBox *group = new QGroupBox();
+@@ -305,7 +305,7 @@ QLayout *OpenAutoPage::Settings::autoconnect_row_widget()
+ {
+     QHBoxLayout *layout = new QHBoxLayout();
+ 
+-    QLabel *label = new QLabel("Autoconnect Last Device");
++    QLabel *label = new QLabel("Autoconnect last device");
+     layout->addWidget(label, 1);
+ 
+     Switch *toggle = new Switch();
+@@ -410,12 +410,12 @@ QLayout *OpenAutoPage::Settings::buttons_row_widget()
+     group_layout->addWidget(this->button_checkbox("Back", "Esc", aasdk::proto::enums::ButtonCode::BACK));
+     group_layout->addWidget(this->button_checkbox("Home", "H", aasdk::proto::enums::ButtonCode::HOME));
+     group_layout->addWidget(this->button_checkbox("Phone", "P", aasdk::proto::enums::ButtonCode::PHONE));
+-    group_layout->addWidget(this->button_checkbox("Call End", "O", aasdk::proto::enums::ButtonCode::CALL_END));
++    group_layout->addWidget(this->button_checkbox("Call end", "O", aasdk::proto::enums::ButtonCode::CALL_END));
+     group_layout->addWidget(this->button_checkbox("Play", "X", aasdk::proto::enums::ButtonCode::PLAY));
+     group_layout->addWidget(this->button_checkbox("Pause", "C", aasdk::proto::enums::ButtonCode::PAUSE));
+-    group_layout->addWidget(this->button_checkbox("Prev Track", "V", aasdk::proto::enums::ButtonCode::PREV));
+-    group_layout->addWidget(this->button_checkbox("Next Track", "N", aasdk::proto::enums::ButtonCode::NEXT));
+-    group_layout->addWidget(this->button_checkbox("Toggle Play", "B", aasdk::proto::enums::ButtonCode::TOGGLE_PLAY));
++    group_layout->addWidget(this->button_checkbox("Previous track", "V", aasdk::proto::enums::ButtonCode::PREV));
++    group_layout->addWidget(this->button_checkbox("Next track", "N", aasdk::proto::enums::ButtonCode::NEXT));
++    group_layout->addWidget(this->button_checkbox("Toggle play", "B", aasdk::proto::enums::ButtonCode::TOGGLE_PLAY));
+     group_layout->addWidget(this->button_checkbox("Voice", "M", aasdk::proto::enums::ButtonCode::MICROPHONE_1));
+     group_layout->addWidget(this->button_checkbox("Scroll", "1/2", aasdk::proto::enums::ButtonCode::SCROLL_WHEEL));
+ 
+diff --git a/src/app/pages/page.cpp b/src/app/pages/page.cpp
+index 457dbab..cd13d74 100644
+--- a/src/app/pages/page.cpp
++++ b/src/app/pages/page.cpp
+@@ -84,7 +84,7 @@ Dialog *Page::dialog()
+ {
+     auto dialog = new Dialog(this->arbiter, true, this->container_);
+     dialog->set_body(this->settings_body());
+-    auto save_button = new QPushButton("save");
++    auto save_button = new QPushButton("Save");
+     QObject::connect(save_button, &QPushButton::clicked, [this]{ this->on_settings_save(); });
+     dialog->set_button(save_button);
+ 
+diff --git a/src/app/pages/phone.cpp b/src/app/pages/phone.cpp
+index 02cc427..233541a 100644
+--- a/src/app/pages/phone.cpp
++++ b/src/app/pages/phone.cpp
+@@ -85,7 +85,7 @@ void PairingAgent::show_code(BluezQt::DevicePtr device, const QString &code, std
+     if (answer) {
+         // Dialog closes on both "pair" and "cancel": remember which it was
+         auto confirmed = std::make_shared<bool>(false);
+-        auto pair = new QPushButton("pair");
++        auto pair = new QPushButton("Pair");
+         connect(pair, &QPushButton::clicked, [confirmed]{ *confirmed = true; });
+         dialog->set_button(pair);
+         connect(dialog, &QObject::destroyed, [confirmed, answer]{ answer(*confirmed); });
+@@ -238,7 +238,7 @@ QWidget *PhoneSettingsTab::phones_tab()
+     header_text->addWidget(this->hint);
+     header->addLayout(header_text, 1);
+ 
+-    this->pair_button = new QPushButton("pair new phone", widget);
++    this->pair_button = new QPushButton("Pair new phone", widget);
+     this->pair_button->setFont(this->arbiter.forge().font(14));
+     this->pair_button->setCheckable(true);
+     connect(this->pair_button, &QPushButton::clicked, [this](bool checked){ this->set_pairing(checked); });
+@@ -246,7 +246,7 @@ QWidget *PhoneSettingsTab::phones_tab()
+ 
+     // The unit looks for devices itself: OBD adapters and tire sensors can't
+     // find it the way a phone does
+-    this->scan_button = new QPushButton("add device", widget);
++    this->scan_button = new QPushButton("Add device", widget);
+     this->scan_button->setFont(this->arbiter.forge().font(14));
+     this->scan_button->setCheckable(true);
+     connect(this->scan_button, &QPushButton::clicked, [this](bool checked){ this->set_scanning(checked); });
+@@ -400,7 +400,7 @@ void PhoneSettingsTab::set_pairing(bool enabled)
+     else
+         this->countdown->stop();
+     this->pair_button->setChecked(enabled);
+-    this->pair_button->setText(enabled ? "stop" : "pair new phone");
++    this->pair_button->setText(enabled ? "Stop" : "Pair new phone");
+     this->update_header();
+ }
+ 
+@@ -498,7 +498,7 @@ void PhoneSettingsTab::update_device(BluezQt::DevicePtr device)
+         });
+         layout->addWidget(toggle);
+ 
+-        auto forget = new QPushButton("forget", row);
++        auto forget = new QPushButton("Forget", row);
+         forget->setFont(this->arbiter.forge().font(14));
+         forget->setFlat(true);
+         connect(forget, &QPushButton::clicked, [this, device]{
+@@ -519,7 +519,7 @@ void PhoneSettingsTab::update_device(BluezQt::DevicePtr device)
+     if (kind == Kind::Obd) {
+         const bool in_use = address.compare(this->obd_address, Qt::CaseInsensitive) == 0;
+         row->findChild<QLabel *>("state")->setText(in_use ? "OBD-II adapter · used for the vehicle" : "OBD-II adapter");
+-        toggle->setText("use for OBD");
++        toggle->setText("Use for OBD");
+         toggle->setVisible(!in_use);
+     }
+     else {
+@@ -590,12 +590,12 @@ void PhoneSettingsTab::set_scanning(bool enabled)
+         }
+     }
+     this->scan_button->setChecked(enabled);
+-    this->scan_button->setText(enabled ? "stop" : "add device");
++    this->scan_button->setText(enabled ? "Stop" : "Add device");
+     this->nearby->setVisible(enabled || !this->nearby_rows.isEmpty());
+     this->nearby_hint->setText(enabled
+         ? "Looking for devices… Turn on the OBD adapter (plug it in, ignition on). Tire sensors show up "
+           "once they send a reading: pump or let some air out, or drive a short way."
+-        : "Not looking any more. Tap “add device” to look again.");
++        : "Not looking any more. Tap “Add device” to look again.");
+     if (enabled && this->adapter)
+         for (auto device : this->adapter->devices())
+             this->update_nearby(device);
+@@ -668,23 +668,23 @@ void PhoneSettingsTab::update_nearby(BluezQt::DevicePtr device)
+             const QString wheel = this->wheels.value(address.toUpper());
+             state->setText(QString("%1%2%3").arg(address)
+                                .arg(wheel.isEmpty() ? QString() : " · " + wheel_label(wheel)).arg(signal));
+-            action->setText(wheel.isEmpty() ? "set wheel" : "change wheel");
++            action->setText(wheel.isEmpty() ? "Set wheel" : "Change wheel");
+             break;
+         }
+         case Kind::Obd:
+             name->setText(device->name());
+             state->setText("OBD-II adapter" + signal);
+-            action->setText("pair");
++            action->setText("Pair");
+             break;
+         case Kind::Phone:
+             name->setText(device->name());
+             state->setText("Phone" + signal);
+-            action->setText("pair");
++            action->setText("Pair");
+             break;
+         default:
+             name->setText(device->name());
+             state->setText("Bluetooth device" + signal);
+-            action->setText("pair");
++            action->setText("Pair");
+             break;
+     }
+ }
+@@ -847,7 +847,7 @@ void PhoneSettingsTab::refresh_app_phones()
+             state->setFont(this->arbiter.forge().font(11));
+             text->addWidget(state);
+             layout->addLayout(text, 1);
+-            auto remove = new QPushButton("remove", row);
++            auto remove = new QPushButton("Remove", row);
+             remove->setFont(this->arbiter.forge().font(14));
+             remove->setFlat(true);
+             const QString id = c.value("id").toString();
+diff --git a/src/app/pages/settings.cpp b/src/app/pages/settings.cpp
+index a98a00b..8da9599 100644
+--- a/src/app/pages/settings.cpp
++++ b/src/app/pages/settings.cpp
+@@ -68,7 +68,7 @@ void SettingsPage::init()
+     this->addTab(new NetworkSettingsTab(this->arbiter, this), "Network");
+     this->addTab(new LightingSettingsTab(this->arbiter, this), "Lighting");
+     this->addTab(new VehicleSettingsTab(this->arbiter, this), "Vehicle");
+-    this->addTab(new DateTimeSettingsTab(this->arbiter, this), "Date && Time");
++    this->addTab(new DateTimeSettingsTab(this->arbiter, this), "Date && time");
+     this->addTab(new ActionsSettingsTab(this->arbiter), "Actions");
+     this->addTab(new UpdateSettingsTab(this->arbiter, this), "Update");
+     this->addTab(new AboutSettingsTab(this->arbiter), "About");
+@@ -342,7 +342,7 @@ QWidget *MainSettingsTab::dark_mode_row_widget()
+     QWidget *widget = new QWidget(this);
+     QHBoxLayout *layout = new QHBoxLayout(widget);
+ 
+-    QLabel *label = new QLabel("Dark Mode", widget);
++    QLabel *label = new QLabel("Dark mode", widget);
+     layout->addWidget(label, 1);
+ 
+     Switch *toggle = new Switch(widget);
+@@ -545,18 +545,27 @@ QWidget *LayoutSettingsTab::pages_widget()
+     return widget;
+ }
+ 
++// A quick view's or fullscreen toggler's name as shown ("android auto" ->
++// "Android Auto"); the selectors work by position, the names stay as saved
++static QString display_name(const QString &name)
++{
++    if (name == "android auto")
++        return "Android Auto";
++    return name.isEmpty() ? name : name.left(1).toUpper() + name.mid(1);
++}
++
+ QWidget *LayoutSettingsTab::fullscreen_widget()
+ {
+     QWidget *widget = new QWidget(this);
+     QHBoxLayout *layout = new QHBoxLayout(widget);
+ 
+-    QLabel *label = new QLabel("Fullscreen Toggler", widget);
++    QLabel *label = new QLabel("Fullscreen toggler", widget);
+     layout->addWidget(label, 1);
+ 
+     QStringList togglers;
+     for (auto toggler : this->arbiter.layout().fullscreen.togglers())
+-        togglers.append(toggler->name());
+-    Selector *selector = new Selector(togglers, this->arbiter.layout().fullscreen.curr_toggler->name(), this->arbiter.forge().font(14), this->arbiter, widget);
++        togglers.append(display_name(toggler->name()));
++    Selector *selector = new Selector(togglers, display_name(this->arbiter.layout().fullscreen.curr_toggler->name()), this->arbiter.forge().font(14), this->arbiter, widget);
+     connect(selector, &Selector::idx_changed, [this](int idx){
+         this->arbiter.set_curr_fullscreen_toggler(idx);
+     });
+@@ -570,7 +579,7 @@ QWidget *LayoutSettingsTab::fullscreen_on_start_widget()
+     QWidget *widget = new QWidget(this);
+     QHBoxLayout *layout = new QHBoxLayout(widget);
+ 
+-    QLabel *label = new QLabel("Fullscreen on Start", widget);
++    QLabel *label = new QLabel("Fullscreen on start", widget);
+     layout->addWidget(label, 1);
+ 
+     Switch *toggle = new Switch(widget);
+@@ -587,7 +596,7 @@ QWidget *LayoutSettingsTab::control_bar_widget()
+     QWidget *widget = new QWidget(this);
+     QHBoxLayout *layout = new QHBoxLayout(widget);
+ 
+-    QLabel *label = new QLabel("Control Bar", widget);
++    QLabel *label = new QLabel("Control bar", widget);
+     layout->addWidget(label, 1);
+ 
+     Switch *toggle = new Switch(widget);
+@@ -604,13 +613,13 @@ QWidget *LayoutSettingsTab::quick_view_row_widget()
+     QWidget *widget = new QWidget(this);
+     QHBoxLayout *layout = new QHBoxLayout(widget);
+ 
+-    QLabel *label = new QLabel("Quick View", widget);
++    QLabel *label = new QLabel("Quick view", widget);
+     layout->addWidget(label, 1);
+ 
+     QStringList quick_views;
+     for (auto quick_view : this->arbiter.layout().control_bar.quick_views())
+-        quick_views.append(quick_view->name());
+-    Selector *selector = new Selector(quick_views, this->arbiter.layout().control_bar.curr_quick_view->name(), this->arbiter.forge().font(14), this->arbiter, widget);
++        quick_views.append(display_name(quick_view->name()));
++    Selector *selector = new Selector(quick_views, display_name(this->arbiter.layout().control_bar.curr_quick_view->name()), this->arbiter.forge().font(14), this->arbiter, widget);
+     connect(selector, &Selector::idx_changed, [this](int idx){
+         this->arbiter.set_curr_quick_view(idx);
+     });
+@@ -624,7 +633,7 @@ QWidget *LayoutSettingsTab::scale_row_widget()
+     QWidget *widget = new QWidget(this);
+     QHBoxLayout *layout = new QHBoxLayout(widget);
+ 
+-    QLabel *label = new QLabel("Side Bar Scale", widget);
++    QLabel *label = new QLabel("Side bar scale", widget);
+     layout->addWidget(label, 1);
+ 
+     layout->addWidget(this->scale_widget(), 1);
+@@ -678,7 +687,7 @@ QWidget *BluetoothSettingsTab::controls_widget()
+     QWidget *widget = new QWidget(this);
+     QVBoxLayout *layout = new QVBoxLayout(widget);
+ 
+-    QLabel *label = new QLabel("Media Player", widget);
++    QLabel *label = new QLabel("Media player", widget);
+     layout->addStretch();
+     layout->addWidget(label);
+ 
+@@ -700,7 +709,7 @@ QWidget *BluetoothSettingsTab::scanner_widget()
+     QWidget *widget = new QWidget(this);
+     QHBoxLayout *layout = new QHBoxLayout(widget);
+ 
+-    QPushButton *button = new QPushButton("scan", widget);
++    QPushButton *button = new QPushButton("Scan", widget);
+     button->setFlat(true);
+     button->setCheckable(true);
+     button->setEnabled(false);
+@@ -842,7 +851,7 @@ QWidget *ActionsSettingsTab::action_input(Action *action)
+     symbol->setChecked(action->key().startsWith("gpio"));
+     this->arbiter.forge().iconize("keyboard", "developer_board", symbol, 32);
+ 
+-    auto save = new QPushButton("save");
++    auto save = new QPushButton("Save");
+     connect(save, &QPushButton::clicked, [this, action, dialog, button, symbol]{
+         this->arbiter.set_action(action, dialog->key());
+         button->setText(action->key());
+diff --git a/src/app/pages/update_settings.cpp b/src/app/pages/update_settings.cpp
+index 5d9d714..d8adb9c 100644
+--- a/src/app/pages/update_settings.cpp
++++ b/src/app/pages/update_settings.cpp
+@@ -18,7 +18,7 @@ const char *kTool = "/usr/sbin/ozark-update";
+ // Shown while an update is being written: a power cut then is the one thing
+ // that can leave the new system half-installed
+ const char *kUpdatingText = "Updating (Please do not cycle key, or cut power during update)";
+-const QString kNoUsb = "no update files found";
++const QString kNoUsb = "No update files found";
+ 
+ }  // namespace
+ 
+@@ -154,15 +154,15 @@ QWidget *UpdateSettingsTab::settings_widget()
+     auto yes = new QPushButton("Yes");
+     connect(yes, &QPushButton::clicked, [this] { this->restart(); });
+     this->restart_dialog->set_button(yes);
+-    this->restart_button = this->button("restart to finish", [this] { this->restart_dialog->open(); });
++    this->restart_button = this->button("Restart to finish", [this] { this->restart_dialog->open(); });
+     this->restart_button->hide();
+     layout->addWidget(this->restart_button, 0, Qt::AlignRight);
+ 
+     // Online
+     layout->addWidget(Session::Forge::br());
+-    layout->addWidget(this->heading("OTA Update"));
++    layout->addWidget(this->heading("OTA update"));
+     this->feed = new TextEntry(this->arbiter, "Update address (https://...)", TextEntry::Text, widget);
+-    this->feed->set_placeholder("none");
++    this->feed->set_placeholder("None");
+     connect(this->feed, &TextEntry::edited, [this](const QString &url) {
+         this->run({"feed", url.trimmed()}, nullptr, [this](bool ok, const QString &message) {
+             this->report(ok, ok ? QString() : message);
+@@ -191,8 +191,8 @@ QWidget *UpdateSettingsTab::settings_widget()
+     layout->addWidget(this->notes);
+     auto online_buttons = new QHBoxLayout();
+     online_buttons->addStretch();
+-    online_buttons->addWidget(this->button("check now", [this] { this->check(); }));
+-    this->install_online = this->button("download and install", [this] { this->download_and_install(); });
++    online_buttons->addWidget(this->button("Check now", [this] { this->check(); }));
++    this->install_online = this->button("Download and install", [this] { this->download_and_install(); });
+     this->install_online->hide();
+     online_buttons->addWidget(this->install_online);
+     layout->addLayout(online_buttons);
+@@ -206,8 +206,8 @@ QWidget *UpdateSettingsTab::settings_widget()
+     layout->addWidget(this->usb_row);
+     auto usb_buttons = new QHBoxLayout();
+     usb_buttons->addStretch();
+-    usb_buttons->addWidget(this->button("scan usb", [this] { this->find_usb(); }));
+-    this->install_usb = this->button("install from USB", [this] {
++    usb_buttons->addWidget(this->button("Scan USB", [this] { this->find_usb(); }));
++    this->install_usb = this->button("Install from USB", [this] {
+         const QString file = this->usb_paths.value(this->usb_files->get_current());
+         if (!file.isEmpty())
+             this->install(file);
+@@ -299,7 +299,7 @@ void UpdateSettingsTab::refresh()
+     });
+     connect(process, &QProcess::errorOccurred, [this, process](QProcess::ProcessError error) {
+         if (error == QProcess::FailedToStart) {
+-            this->version->setText("unknown");
++            this->version->setText("Unknown");
+             this->state->setText("Software updates are not available on this system.");
+             for (auto button : this->buttons)
+                 button->setEnabled(false);
+@@ -363,7 +363,7 @@ void UpdateSettingsTab::show_status(const QMap<QString, QString> &s)
+     this->notes->setVisible(newer && !notes.isEmpty());
+     // A finished download can still be installed offline
+     this->install_online->setVisible(supported && newer && (found || s.value("downloaded") == "yes"));
+-    this->install_online->setText(s.value("downloaded") == "yes" ? "install" : "download and install");
++    this->install_online->setText(s.value("downloaded") == "yes" ? "Install" : "Download and install");
+ }
+ 
+ void UpdateSettingsTab::set_busy(bool busy)
+diff --git a/src/app/pages/vehicle.cpp b/src/app/pages/vehicle.cpp
+index 02ffc78..96f2159 100644
+--- a/src/app/pages/vehicle.cpp
++++ b/src/app/pages/vehicle.cpp
+@@ -78,7 +78,7 @@ void VehiclePage::init()
+     this->active_plugin = new QPluginLoader(this);
+     Dialog *dialog = new Dialog(this->arbiter, true, this->window());
+     dialog->set_body(this->dialog_body());
+-    QPushButton *load_button = new QPushButton("load");
++    QPushButton *load_button = new QPushButton("Load");
+     connect(load_button, &QPushButton::clicked, [this]() { this->load_plugin(); });
+     dialog->set_button(load_button);
+ 
+@@ -775,7 +775,7 @@ void DiagnosticsTab::confirm_clear()
+         "If the fault is still there, the code comes back.\n\nTurn the engine off and leave the ignition on.");
+     body->setWordWrap(true);
+     dialog->set_body(body);
+-    auto button = new QPushButton("clear");
++    auto button = new QPushButton("Clear");
+     connect(button, &QPushButton::clicked, this, [this, dialog] {
+         this->note = "Clearing...";
+         this->show_result({});
+@@ -966,7 +966,7 @@ void TiresTab::update_tires()
+         const QVariantMap tire = tires.value(it.key()).toMap();
+         if (tire.isEmpty()) {
+             t.pressure->setText("--");
+-            t.detail->setText("no sensor");
++            t.detail->setText("No sensor");
+             this->alert[it.key()] = false;
+             continue;
+         }
+diff --git a/src/app/pages/vehicle_settings.cpp b/src/app/pages/vehicle_settings.cpp
+index 0554838..18dada5 100644
+--- a/src/app/pages/vehicle_settings.cpp
++++ b/src/app/pages/vehicle_settings.cpp
+@@ -11,14 +11,14 @@ namespace {
+ const QList<QPair<QString, QString>> kLinks = {
+     {"off", "Off"}, {"elm327-usb", "ELM327 (USB)"}, {"elm327-bt", "ELM327 (Bluetooth)"}, {"can", "CAN bus"}};
+ const QList<QPair<QString, QString>> kBitrates = {
+-    {"500000", "500 kbit/s"}, {"250000", "250 kbit/s"}, {"125000", "125 kbit/s"}, {"0", "leave as set"}};
+-const QList<QPair<QString, QString>> kBias = {{"none", "none"}, {"pull-up", "pull-up"}, {"pull-down", "pull-down"}};
++    {"500000", "500 kbit/s"}, {"250000", "250 kbit/s"}, {"125000", "125 kbit/s"}, {"0", "Leave as set"}};
++const QList<QPair<QString, QString>> kBias = {{"none", "None"}, {"pull-up", "Pull-up"}, {"pull-down", "Pull-down"}};
+ const QList<QPair<QString, QString>> kPositions = {
+-    {"", "not used"},          {"front_left", "Front left"},   {"front_right", "Front right"},
++    {"", "Not used"},          {"front_left", "Front left"},   {"front_right", "Front right"},
+     {"rear_left", "Rear left"}, {"rear_right", "Rear right"},   {"spare", "Spare"},
+     {"trailer_left", "Trailer left"}, {"trailer_right", "Trailer right"},
+ };
+-const QString kNone = "none";
++const QString kNone = "None";
+ 
+ QStringList labels(const QList<QPair<QString, QString>> &list)
+ {
+@@ -134,7 +134,7 @@ QWidget *VehicleSettingsTab::settings_widget()
+     });
+     layout->addWidget(this->row("Connection", this->link));
+ 
+-    this->port = new Selector({}, QString(), font14, this->arbiter, widget, "no USB serial ports");
++    this->port = new Selector({}, QString(), font14, this->arbiter, widget, "No USB serial ports");
+     connect(this->port, &Selector::item_changed, [this](QString item) {
+         if (this->loading || item.isEmpty())
+             return;
+@@ -145,7 +145,7 @@ QWidget *VehicleSettingsTab::settings_widget()
+     this->port_row = this->row("Port", this->port, true);
+     layout->addWidget(this->port_row);
+ 
+-    this->bt = new Selector({}, QString(), font14, this->arbiter, widget, "pair it on the Bluetooth tab first");
++    this->bt = new Selector({}, QString(), font14, this->arbiter, widget, "Pair it on the Bluetooth tab first");
+     connect(this->bt, &Selector::item_changed, [this](QString item) {
+         if (this->loading || item.isEmpty())
+             return;
+@@ -154,7 +154,7 @@ QWidget *VehicleSettingsTab::settings_widget()
+     this->bt_row = this->row("Adapter", this->bt, true);
+     layout->addWidget(this->bt_row);
+ 
+-    this->can = new Selector({}, QString(), font14, this->arbiter, widget, "no CAN interface");
++    this->can = new Selector({}, QString(), font14, this->arbiter, widget, "No CAN interface");
+     connect(this->can, &Selector::item_changed, [this](QString item) {
+         if (!this->loading && !item.isEmpty())
+             this->set({{"can_interface", item}});
+@@ -284,11 +284,11 @@ QWidget *VehicleSettingsTab::settings_widget()
+     });
+     layout->addWidget(this->row("Send vehicle data to the hub", this->forward));
+     this->hub_url = new TextEntry(this->arbiter, "Hub address (e.g. 10.42.0.5:8080)", TextEntry::Text, widget);
+-    this->hub_url->set_placeholder("same as the TrailCommand tab");
++    this->hub_url->set_placeholder("Same as the TrailCommand tab");
+     connect(this->hub_url, &TextEntry::edited, [this](const QString &v) { this->set({{"hub_url", v.trimmed()}}); });
+     layout->addWidget(this->row("Address", this->hub_url, true));
+     this->hub_pin = new TextEntry(this->arbiter, "Hub PIN", TextEntry::Password, widget);
+-    this->hub_pin->set_placeholder("same as the TrailCommand tab");
++    this->hub_pin->set_placeholder("Same as the TrailCommand tab");
+     connect(this->hub_pin, &TextEntry::edited, [this](const QString &v) { this->set({{"hub_pin", v.trimmed()}}); });
+     layout->addWidget(this->row("PIN", this->hub_pin, true));
+ 
+@@ -394,7 +394,7 @@ void VehicleSettingsTab::show_config(const QVariantMap &c)
+     this->hot->setValue(qRound(si() ? high_c : high_c * 9 / 5 + 32));
+     this->forward->setChecked(c.value("hub_forward").toBool());
+     this->hub_url->set_value(c.value("hub_url").toString());
+-    this->hub_pin->set_placeholder(c.value("hub_pin_set").toBool() ? "set" : "same as the TrailCommand tab");
++    this->hub_pin->set_placeholder(c.value("hub_pin_set").toBool() ? "set" : "Same as the TrailCommand tab");
+     this->loading = false;
+     this->show_mode();
+ }
+diff --git a/src/app/services/dash_remote.cpp b/src/app/services/dash_remote.cpp
+index 559c5c4..5a79762 100644
+--- a/src/app/services/dash_remote.cpp
++++ b/src/app/services/dash_remote.cpp
+@@ -268,7 +268,7 @@ void DashRemote::on_pairing_started(const QString &code, const QString &name, in
+     this->countdown->setAlignment(Qt::AlignCenter);
+     layout->addWidget(this->countdown);
+     dialog->set_body(body);
+-    dialog->set_cancel_text("cancel");
++    dialog->set_cancel_text("Cancel");
+ 
+     // Closing it (cancel, or tapping outside) stops the pairing
+     connect(dialog, &QObject::destroyed, this, [this] {
+@@ -302,6 +302,6 @@ void DashRemote::on_pairing_ended(const QString &name, bool paired)
+     body->setWordWrap(true);
+     body->setFont(this->arbiter.forge().font(12));
+     done->set_body(body);
+-    done->set_cancel_text("ok");
++    done->set_cancel_text("OK");
+     done->open(4000);
+ }
+diff --git a/src/app/session.cpp b/src/app/session.cpp
+index 285e991..5e6bf7f 100644
+--- a/src/app/session.cpp
++++ b/src/app/session.cpp
+@@ -468,22 +468,22 @@ Session::Core::Core(QSettings &settings, Arbiter &arbiter)
+         new Action("Android Auto Back", [&arbiter, aa_handler](Action::ActionState actionState){ aa_handler->injectButtonPressHelper(aasdk::proto::enums::ButtonCode::BACK, actionState); }, arbiter.window()),
+         new Action("Android Auto Home", [&arbiter, aa_handler](Action::ActionState actionState){ aa_handler->injectButtonPressHelper(aasdk::proto::enums::ButtonCode::HOME, actionState); }, arbiter.window()),
+         new Action("Android Auto Phone", [&arbiter, aa_handler](Action::ActionState actionState){ aa_handler->injectButtonPressHelper(aasdk::proto::enums::ButtonCode::PHONE, actionState); }, arbiter.window()),
+-        new Action("Android Auto Call End", [&arbiter, aa_handler](Action::ActionState actionState){ aa_handler->injectButtonPressHelper(aasdk::proto::enums::ButtonCode::CALL_END, actionState); }, arbiter.window()),
++        new Action("Android Auto Call end", [&arbiter, aa_handler](Action::ActionState actionState){ aa_handler->injectButtonPressHelper(aasdk::proto::enums::ButtonCode::CALL_END, actionState); }, arbiter.window()),
+         new Action("Android Auto Play", [&arbiter, aa_handler](Action::ActionState actionState){ aa_handler->injectButtonPressHelper(aasdk::proto::enums::ButtonCode::PLAY, actionState); }, arbiter.window()),
+         new Action("Android Auto Pause", [&arbiter, aa_handler](Action::ActionState actionState){ aa_handler->injectButtonPressHelper(aasdk::proto::enums::ButtonCode::PAUSE, actionState); }, arbiter.window()),
+-        new Action("Android Auto Prev Track", [&arbiter, aa_handler](Action::ActionState actionState){ aa_handler->injectButtonPressHelper(aasdk::proto::enums::ButtonCode::PREV, actionState); }, arbiter.window()),
+-        new Action("Android Auto Next Track", [&arbiter, aa_handler](Action::ActionState actionState){ aa_handler->injectButtonPressHelper(aasdk::proto::enums::ButtonCode::NEXT, actionState); }, arbiter.window()),
+-        new Action("Android Auto Toggle Play", [&arbiter, aa_handler](Action::ActionState actionState){ aa_handler->injectButtonPressHelper(aasdk::proto::enums::ButtonCode::TOGGLE_PLAY, actionState); }, arbiter.window()),
++        new Action("Android Auto Previous track", [&arbiter, aa_handler](Action::ActionState actionState){ aa_handler->injectButtonPressHelper(aasdk::proto::enums::ButtonCode::PREV, actionState); }, arbiter.window()),
++        new Action("Android Auto Next track", [&arbiter, aa_handler](Action::ActionState actionState){ aa_handler->injectButtonPressHelper(aasdk::proto::enums::ButtonCode::NEXT, actionState); }, arbiter.window()),
++        new Action("Android Auto Toggle play", [&arbiter, aa_handler](Action::ActionState actionState){ aa_handler->injectButtonPressHelper(aasdk::proto::enums::ButtonCode::TOGGLE_PLAY, actionState); }, arbiter.window()),
+         new Action("Android Auto Voice", [&arbiter, aa_handler](Action::ActionState actionState){ aa_handler->injectButtonPressHelper(aasdk::proto::enums::ButtonCode::MICROPHONE_1, actionState); }, arbiter.window()),
+-        new Action("Android Auto Scroll Up", [&arbiter, aa_handler](Action::ActionState actionState){ if(actionState == Action::ActionState::Activated || actionState == Action::ActionState::Triggered) aa_handler->injectButtonPress(aasdk::proto::enums::ButtonCode::SCROLL_WHEEL, openauto::projection::WheelDirection::RIGHT); }, arbiter.window()),
+-        new Action("Android Auto Scroll Down", [&arbiter, aa_handler](Action::ActionState actionState){ if(actionState == Action::ActionState::Activated || actionState == Action::ActionState::Triggered) aa_handler->injectButtonPress(aasdk::proto::enums::ButtonCode::SCROLL_WHEEL, openauto::projection::WheelDirection::LEFT); }, arbiter.window()),
+-
+-        new Action("Toggle Dark Mode", [&arbiter](Action::ActionState actionState){ if(actionState == Action::ActionState::Triggered || actionState == Action::ActionState::Activated) arbiter.toggle_mode(); }, arbiter.window()),
+-        new Action("Decrease Brightness", [&arbiter](Action::ActionState actionState){ if(actionState == Action::ActionState::Triggered || actionState == Action::ActionState::Activated) arbiter.decrease_brightness(4); }, arbiter.window()),
+-        new Action("Increase Brightness", [&arbiter](Action::ActionState actionState){ if(actionState == Action::ActionState::Triggered || actionState == Action::ActionState::Activated) arbiter.increase_brightness(4); }, arbiter.window()),
+-        new Action("Decrease Volume", [&arbiter](Action::ActionState actionState){ if(actionState == Action::ActionState::Triggered || actionState == Action::ActionState::Activated) arbiter.decrease_volume(2); }, arbiter.window()),
+-        new Action("Increase Volume", [&arbiter](Action::ActionState actionState){ if(actionState == Action::ActionState::Triggered || actionState == Action::ActionState::Activated) arbiter.increase_volume(2); }, arbiter.window()),
+-        new Action("Toggle Fullscreen", [&arbiter](Action::ActionState actionState){ if(actionState == Action::ActionState::Triggered || actionState == Action::ActionState::Activated) arbiter.toggle_fullscreen(); }, arbiter.window())
++        new Action("Android Auto Scroll up", [&arbiter, aa_handler](Action::ActionState actionState){ if(actionState == Action::ActionState::Activated || actionState == Action::ActionState::Triggered) aa_handler->injectButtonPress(aasdk::proto::enums::ButtonCode::SCROLL_WHEEL, openauto::projection::WheelDirection::RIGHT); }, arbiter.window()),
++        new Action("Android Auto Scroll down", [&arbiter, aa_handler](Action::ActionState actionState){ if(actionState == Action::ActionState::Activated || actionState == Action::ActionState::Triggered) aa_handler->injectButtonPress(aasdk::proto::enums::ButtonCode::SCROLL_WHEEL, openauto::projection::WheelDirection::LEFT); }, arbiter.window()),
++
++        new Action("Toggle dark mode", [&arbiter](Action::ActionState actionState){ if(actionState == Action::ActionState::Triggered || actionState == Action::ActionState::Activated) arbiter.toggle_mode(); }, arbiter.window()),
++        new Action("Decrease brightness", [&arbiter](Action::ActionState actionState){ if(actionState == Action::ActionState::Triggered || actionState == Action::ActionState::Activated) arbiter.decrease_brightness(4); }, arbiter.window()),
++        new Action("Increase brightness", [&arbiter](Action::ActionState actionState){ if(actionState == Action::ActionState::Triggered || actionState == Action::ActionState::Activated) arbiter.increase_brightness(4); }, arbiter.window()),
++        new Action("Decrease volume", [&arbiter](Action::ActionState actionState){ if(actionState == Action::ActionState::Triggered || actionState == Action::ActionState::Activated) arbiter.decrease_volume(2); }, arbiter.window()),
++        new Action("Increase volume", [&arbiter](Action::ActionState actionState){ if(actionState == Action::ActionState::Triggered || actionState == Action::ActionState::Activated) arbiter.increase_volume(2); }, arbiter.window()),
++        new Action("Toggle fullscreen", [&arbiter](Action::ActionState actionState){ if(actionState == Action::ActionState::Triggered || actionState == Action::ActionState::Activated) arbiter.toggle_fullscreen(); }, arbiter.window())
+     };
+ 
+     // Every page but the Overview here; its action goes last (below), so
+@@ -508,7 +508,7 @@ Session::Core::Core(QSettings &settings, Arbiter &arbiter)
+                 }, Qt::QueuedConnection);
+             }
+         };
+-        this->actions_.append(new Action(QString("Show %1 Page").arg(page->name()), callback, arbiter.window()));
++        this->actions_.append(new Action(QString("Show %1 page").arg(page->name()), callback, arbiter.window()));
+     }
+ 
+     {
+@@ -519,9 +519,9 @@ Session::Core::Core(QSettings &settings, Arbiter &arbiter)
+                 }, Qt::QueuedConnection);
+             }
+         };
+-        this->actions_.append(new Action("Cycle Page", callback, arbiter.window()));
++        this->actions_.append(new Action("Cycle page", callback, arbiter.window()));
+     }
+-    this->actions_.append(new Action(QString("Show %1 Page").arg(overview->name()), show_page(overview), arbiter.window()));
++    this->actions_.append(new Action(QString("Show %1 page").arg(overview->name()), show_page(overview), arbiter.window()));
+ 
+ 
+     settings.beginGroup("Core");
+diff --git a/src/app/widgets/color_picker.cpp b/src/app/widgets/color_picker.cpp
+index 0a427aa..b24b1c1 100644
+--- a/src/app/widgets/color_picker.cpp
++++ b/src/app/widgets/color_picker.cpp
+@@ -26,7 +26,7 @@ ColorPicker::ColorPicker(Arbiter &arbiter, uint8_t block_size, QFont font, QWidg
+     dialog->set_title("Theme color");
+     dialog->set_body(this->dialog_body());
+ 
+-    QPushButton *save_button = new QPushButton("save");
++    QPushButton *save_button = new QPushButton("Save");
+     connect(save_button, &QPushButton::clicked, [this]() {
+         QColor color = this->color();
+         this->button->setText(color.name());
+diff --git a/src/app/widgets/modules_section.cpp b/src/app/widgets/modules_section.cpp
+index 9f90d27..b0b65c0 100644
+--- a/src/app/widgets/modules_section.cpp
++++ b/src/app/widgets/modules_section.cpp
+@@ -68,14 +68,14 @@ ModulesSection::ModulesSection(Arbiter &arbiter, QWidget *parent)
+     // Scan again, or a Wi-Fi board mDNS doesn't find, by its address
+     auto buttons = new QHBoxLayout();
+     auto address = new TextEntry(this->arbiter, "Wi-Fi module address (192.168.4.20)", TextEntry::Text, this);
+-    address->set_placeholder("add by address");
++    address->set_placeholder("Add by address");
+     connect(address, &TextEntry::edited, [this, address](const QString &text) {
+         if (!text.trimmed().isEmpty())
+             this->call("AddAddress", {text.trimmed()});
+         address->set_value(QString());
+     });
+     buttons->addWidget(address, 1);
+-    auto scan = new QPushButton("scan", this);
++    auto scan = new QPushButton("Scan", this);
+     scan->setFont(this->arbiter.forge().font(14));
+     connect(scan, &QPushButton::clicked, [this] {
+         this->empty->setText("Looking for modules…");
+@@ -182,7 +182,7 @@ QWidget *ModulesSection::row(const QVariantMap &m, const QVariantList &firmware)
+     const QString update = m.value("update").toString();
+     const QString kind = m.value("kind").toString();
+     if (!update.isEmpty()) {
+-        auto button = new QPushButton(QString("update to %1").arg(update), widget);
++        auto button = new QPushButton(QString("Update to %1").arg(update), widget);
+         button->setFont(this->arbiter.forge().font(13));
+         const QString question = QString("Update the %1 to firmware %2?%3")
+                                      .arg(m.value("name").toString(), update,
+@@ -211,7 +211,7 @@ QWidget *ModulesSection::row(const QVariantMap &m, const QVariantList &firmware)
+             box_layout->addWidget(label);
+             auto choice = new Selector(names, names.first(), this->arbiter.forge().font(12), this->arbiter, box);
+             box_layout->addWidget(choice, 1);
+-            auto install = new QPushButton("install", box);
++            auto install = new QPushButton("Install", box);
+             install->setFont(this->arbiter.forge().font(13));
+             connect(install, &QPushButton::clicked, [this, id, choice, ids, m] {
+                 const QString label = choice->get_current();
+@@ -224,7 +224,7 @@ QWidget *ModulesSection::row(const QVariantMap &m, const QVariantList &firmware)
+             action = box;
+         }
+     } else {
+-        auto ok = new QLabel("up to date", widget);
++        auto ok = new QLabel("Up to date", widget);
+         ok->setFont(this->arbiter.forge().font(12));
+         ok->setProperty("muted", true);
+         action = ok;
+diff --git a/src/app/widgets/text_entry.cpp b/src/app/widgets/text_entry.cpp
+index 91f6b65..74977f0 100644
+--- a/src/app/widgets/text_entry.cpp
++++ b/src/app/widgets/text_entry.cpp
+@@ -104,7 +104,7 @@ void TextEntry::set_placeholder(const QString &placeholder)
+ void TextEntry::update_text()
+ {
+     if (this->value_.isEmpty())
+-        this->shown = this->placeholder.isEmpty() ? "tap to set" : this->placeholder;
++        this->shown = this->placeholder.isEmpty() ? "Tap to set" : this->placeholder;
+     else if (this->kind == Password)
+         this->shown = QString(this->value_.size(), QChar(0x2022));
+     else
+@@ -183,7 +183,7 @@ Dialog *TextEntry::edit(Arbiter &arbiter, QWidget *owner, const QString &title,
+     layout->addWidget(new Keyboard(arbiter, line, numbers, body));
+     dialog->set_body(body);
+ 
+-    auto ok = new QPushButton("done");
++    auto ok = new QPushButton("Done");
+     QObject::connect(ok, &QPushButton::clicked, [line, done] { done(line->text().trimmed()); });
+     dialog->set_button(ok);
+     dialog->open();
+-- 
+2.43.0
+

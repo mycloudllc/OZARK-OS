@@ -36,7 +36,8 @@ Serial console: the 3-pin debug header, **1500000** baud (U-Boot and Linux).
 | SD card in Linux | `/dev/mmcblk0` | `/dev/mmcblk1` |
 | GPU | VC4/V3D | Mali-G52 (panfrost) |
 | Video decode | `v4l2h264dec` | `v4l2slh264dec` (Hantro VPU on the V4L2 driver, not MPP; openauto 0008, kernel 0002) |
-| Wi-Fi/BT | BCM43455 | BCM43456 (`ozark-bcm43456-firmware`) |
+| Wi-Fi/BT | BCM43455 | BCM43456 (`ozark-bcm43456-firmware`): the hotspot and Bluetooth |
+| Second Wi-Fi | (USB adapter: a second hotspot band) | RTL8822CE in the M.2 slot: joins Wi-Fi networks (Settings > Network > Wi-Fi); its Bluetooth is ignored |
 | DSI panel | `dtoverlay=vc4-kms-dsi-waveshare-panel,8_0_inch` | its own device tree, `rk3566-orangepi-3b-v2.1-ozark-waveshare8.dtb` |
 
 All of it is in `meta-ozark/conf/machine/orangepi-3b.conf` and

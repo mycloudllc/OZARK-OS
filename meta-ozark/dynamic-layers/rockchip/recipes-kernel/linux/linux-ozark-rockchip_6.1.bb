@@ -50,17 +50,16 @@ S = "${WORKDIR}/linux-rockchip-${RK_COMMIT}"
 
 ERROR_QA:remove = "buildpaths"
 
-# One Bluetooth adapter: the board's own (UART). USB dongles are ignored,
-# as on the Pi (linux-raspberrypi_%.bbappend).
-KERNEL_MODULE_PROBECONF += "btusb"
+# One Bluetooth adapter: the board's own BCM43456 (UART). USB Bluetooth is
+# ignored, as on the Pi (linux-raspberrypi_%.bbappend): btusb, and this
+# kernel's Realtek driver, which the M.2 RTL8822CE's Bluetooth would bind to
+KERNEL_MODULE_PROBECONF += "btusb rtk_btusb"
 module_conf_btusb = "blacklist btusb"
+module_conf_rtk_btusb = "blacklist rtk_btusb"
 
-# Wi-Fi is the RTL8822CE card in the M.2 slot: the onboard BCM43456's Wi-Fi
-# (brcmfmac, SDIO) stays off. Its Bluetooth is on the UART and unaffected.
-# To use it again on one board: create an empty /etc/modprobe.d/brcmfmac.conf
-# (overrides /usr/lib/modprobe.d/brcmfmac.conf) and reboot.
-KERNEL_MODULE_PROBECONF += "brcmfmac rtw88_pci"
-module_conf_brcmfmac = "blacklist brcmfmac"
-# PCIe power saving (ASPM) is a common cause of rtw88 cards stalling or
-# dropping off the bus on ARM boards; the hotspot carries AA video
+# Wi-Fi: the onboard BCM43456 (brcmfmac, SDIO) runs the Android Auto hotspot;
+# the RTL8822CE card in the M.2 slot (rtw88) joins Wi-Fi networks (ozark-net
+# wifi). PCIe power saving (ASPM) is a common cause of rtw88 cards stalling
+# or dropping off the bus on ARM boards.
+KERNEL_MODULE_PROBECONF += "rtw88_pci"
 module_conf_rtw88_pci = "options rtw88_pci disable_aspm=1"

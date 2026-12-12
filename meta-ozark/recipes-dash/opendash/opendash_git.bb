@@ -85,6 +85,7 @@ SRC_URI = " \
     file://0065-Text-fields-a-long-value-is-shortened-not-the-page-w.patch \
     file://0066-Accessories-the-Overview-s-margins.patch \
     file://0067-Dialogs-outlined-and-lifted-off-the-page.patch \
+    file://0068-Sentence-case-throughout.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \

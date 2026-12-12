@@ -281,11 +281,11 @@ New images check this repository's releases by default
 older radio, enter the address in Settings → Update. With **Check
 automatically** on, it checks a few minutes after starting and every 6 hours
 after that. The radio only offers updates, and only installs one when you
-tap **download and install**. To bake a different address into new images (or none: `""`), set
+tap **Download and install**. To bake a different address into new images (or none: `""`), set
 `OZARK_UPDATE_FEED` in `local.conf`.
 
 **From USB.** Copy the `.swu` to a USB drive (top folder), plug it in, then
-tap **look on USB** and **install from USB**.
+tap **Scan USB** and **Install from USB**.
 
 **Over SSH**, the same tool the page uses:
 

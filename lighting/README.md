@@ -48,7 +48,7 @@ Dash's **Settings > Lighting**, then the connection:
 
 - **Network** (Wi-Fi or Ethernet): everything works, music included. Join the WLED to
   the head unit's hotspot (its name and password are in Settings > Network), or plug an
-  Ethernet WLED board into the head unit. **find** looks for WLED boards (mDNS); or type
+  Ethernet WLED board into the head unit. **Find** looks for WLED boards (mDNS); or type
   the address. ESP32s only do 2.4 GHz Wi-Fi: with the hotspot on 5 GHz for Android Auto,
   plug in a USB Wi-Fi adapter to add the 2.4 GHz band (see `ozark-hotspot`).
 - **USB**: the same cable as the Ozark firmware, WLED's JSON API over serial.

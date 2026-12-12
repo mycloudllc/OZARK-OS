@@ -605,6 +605,6 @@ void LightingWidget::choose_pattern()
     for (int c = 0; c < 4; ++c)
         grid->setColumnStretch(c, 1);  // even columns
     dialog->set_body(body);
-    dialog->set_cancel_text("close");
+    dialog->set_cancel_text("Close");
     dialog->open();
 }

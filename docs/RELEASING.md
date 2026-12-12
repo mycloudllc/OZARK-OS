@@ -36,8 +36,7 @@ It tags the commit `v0.3.0` (or `v0.3.0-rc1`) and builds. It stops if that tag a
 **With a tag**, from a clone:
 
 ```sh
-# The first line of the message is what radios show as the update's notes; The first line of the message is what radios show as the update's notes;
-#    the release page also lists the commits since the last tag.
+# The first line of the message is what radios show as the update's notes
 git tag -a v0.3.0 -m "Camera page, Accessories and Settings tiles"
 git push origin v0.3.0
 ```

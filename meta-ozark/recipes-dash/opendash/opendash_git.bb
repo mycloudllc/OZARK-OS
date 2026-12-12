@@ -79,6 +79,7 @@ SRC_URI = " \
     file://0059-Accessories-switcher.patch \
     file://0060-Vehicle-look.patch \
     file://0061-Overview-one-screen.patch \
+    file://0062-Side-bar-page-names-at-the-side-bar-s-scale.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \

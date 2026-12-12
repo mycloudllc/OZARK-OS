@@ -7,16 +7,19 @@ GitHub builds each release and publishes it, and radios update from there.
 1. Tags the commit (when started with the button), and checks that the tag matches `DISTRO_VERSION` in `meta-ozark/conf/distro/ozark.conf`.
 2. Builds the ESP32 module firmware Ozark OS bundles (the lighting controller, with PlatformIO;
    `scripts/build-module-firmware.sh`), and stops if a bundled module is missing an image.
-3. Builds the release image (`./scripts/build.sh --release`: no SSH, no serial console, no empty
-   root password), signed with the key stored in the repository's secrets.
-4. Publishes a GitHub Release with these files:
-   - `ozark-os-<version>-<build>.swu`: the update
-   - `ozark-update.json`: the feed that radios check
-   - `ozark-os-<version>-<build>.img.bz2` and `.img.bmap`: the SD-card image, for new cards
+3. Builds the release image for each board, the Raspberry Pi 4 and then the Orange Pi 3B
+   (`./scripts/build.sh --release [--opi3b]`: no SSH, no serial console, no empty root password),
+   signed with the key stored in the repository's secrets. Each board has its own build tree in
+   the cache folder (`build`, `build-opi3b`); downloads and shared state are shared.
+4. Publishes a GitHub Release with these files, BOARD `rpi4` or `opi3b`:
+   - `ozark-os-BOARD-<version>-<build>.swu`: the update, which installs on that board only
+   - `ozark-update.json` (Pi 4) and `ozark-update-orangepi-3b.json`: the feeds radios check
+   - `ozark-os-BOARD-<version>-<build>.img.bz2` and `.img.bmap`: the SD-card image, for new cards
 
-Radios check `https://github.com/mycloudllc/ozark-os/releases/latest/download/ozark-update.json`,
-which always points at the newest release. That's the default update address in images built
-from now on; Settings > Update can change it. Radios built before this have an empty address:
+A Pi 4 checks `https://github.com/mycloudllc/OZARK-OS/releases/latest/download/ozark-update.json`
+and an Orange Pi `.../latest/download/ozark-update-orangepi-3b.json`, which always point at the
+newest release. Those are the default update addresses in images built from now on (the Orange
+Pi's from 0.2.5); Settings > Update can change them. Radios built before have an empty address:
 type it into Settings > Update once.
 
 ## Making a release

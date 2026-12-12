@@ -15,6 +15,9 @@ SRC_URI = " \
     file://update.conf \
     file://10-ozark-watchdog.conf \
 "
+# The machine's: how it starts a slot, and the disk with the slots
+# (OZARK_BOOTLOADER, OZARK_SLOT_DISK: distro conf, machine conf)
+PACKAGE_ARCH = "${MACHINE_ARCH}"
 S = "${WORKDIR}"
 
 DEPENDS = "swupdate json-c"
@@ -26,7 +29,11 @@ inherit systemd
 # .github/workflows/release.yml publishes for each version tag (pre-releases,
 # tagged v1.2.3-rc1 and so on, are never "latest", so radios skip them).
 # Settings > Update can change it; set it to "" in local.conf for none.
-OZARK_UPDATE_FEED ?= "https://github.com/mycloudllc/ozark-os/releases/latest/download/ozark-update.json"
+# Each board has its own feed in the releases (scripts/make-release.sh); the
+# Pi 4's keeps the name it had before there were two boards
+OZARK_UPDATE_FEED_NAME ?= "ozark-update-${MACHINE}.json"
+OZARK_UPDATE_FEED_NAME:raspberrypi4-64 = "ozark-update.json"
+OZARK_UPDATE_FEED ?= "https://github.com/mycloudllc/OZARK-OS/releases/latest/download/${OZARK_UPDATE_FEED_NAME}"
 
 # Public half of the update signing key (scripts/make-keys.sh)
 OZARK_UPDATE_KEY ?= "${OZARK_KEYS_DIR}/swupdate-public.pem"
@@ -54,6 +61,9 @@ do_install() {
 
     # Which updates fit (sw-description's hardware-compatibility)
     echo "${MACHINE} 1.0" > ${D}${sysconfdir}/hwrevision
+
+    # How this board starts a slot (ozark-update, the update's ozark-install.sh)
+    printf "LOADER='%s'\nDISK='%s'\n" "${OZARK_BOOTLOADER}" "${OZARK_SLOT_DISK}" > ${D}${sysconfdir}/ozark/slots.conf
 }
 
 # /boot: the boot partition, mounted only while it's used (installing,

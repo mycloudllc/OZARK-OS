@@ -1,5 +1,6 @@
 #include "app/arbiter.hpp"
 #include "app/md3.hpp"
+#include "app/session.hpp"
 #include "app/widgets/switch.hpp"
 
 #include "color_wheel.hpp"
@@ -12,15 +13,16 @@ const char *kPath = "/org/ozark/Lighting1";
 const char *kZoneInterface = "org.ozark.Lighting1.Zone";
 
 // The patterns the chips offer, with the firmware's ids (../PROTOCOL.md).
-// 11-19 are the orange-pi-3b branch's (Fire, Sparkle, ...): Candy Cane is 20
-// so the two lists can merge without renumbering.
 struct PatternInfo {
     const char *name;
     int id;
 };
 const PatternInfo kPatterns[] = {{"Off", 0},       {"Solid", 1},     {"Rainbow", 2},   {"Chase", 3},
                                  {"Breathe", 4},   {"Gradient", 5},  {"Twinkle", 6},   {"Comet", 7},
-                                 {"VU Meter", 8},  {"Spectrum", 9},  {"Beat Pulse", 10}, {"Candy Cane", 20}};
+                                 {"VU Meter", 8},  {"Spectrum", 9},  {"Beat Pulse", 10}, {"Fire", 11},
+                                 {"Sparkle", 12},  {"Scanner", 13},  {"Wipe", 14},     {"Wave", 15},
+                                 {"Fade", 16},     {"Strobe", 17},   {"Theater", 18},  {"Rainbow Runner", 19},
+                                 {"Candy Cane", 20}};
 constexpr int kOff = 0, kSolid = 1;
 
 QString pattern_name(int id)
@@ -31,8 +33,10 @@ QString pattern_name(int id)
     return "Solid";
 }
 
-// Look keys of the two colours, in swatch order
-const char *kColorKeys[2] = {"color", "color2"};
+// Look keys of the colours, in swatch order. Background fills the LEDs a
+// pattern leaves dark
+constexpr int kColors = 3;
+const char *kColorKeys[kColors] = {"color", "color2", "background"};
 const int kEchoQuietMs = 500;  // after a wheel drag, ignore echoes of the colour this long
 
 QString zone_name(QChar zone)
@@ -205,11 +209,11 @@ void LightingWidget::build_ui()
     auto swatch_row = new QHBoxLayout();
     swatch_row->setSpacing(int(10 * scale));
     auto swatch_group = new QButtonGroup(this);
-    const char *labels[2] = {"Colour", "Colour 2"};
-    for (int i = 0; i < 2; ++i) {
+    const char *labels[kColors] = {"Colour", "Colour 2", "Background"};
+    for (int i = 0; i < kColors; ++i) {
         this->swatches[i] = new QPushButton(labels[i], content);
         this->swatches[i]->setCheckable(true);
-        this->swatches[i]->setFont(font14);
+        this->swatches[i]->setFont(this->arbiter.forge().font(10));
         this->swatches[i]->setMinimumHeight(int(56 * scale));
         swatch_group->addButton(this->swatches[i], i);
         swatch_row->addWidget(this->swatches[i], 1);
@@ -221,18 +225,26 @@ void LightingWidget::build_ui()
     top->addLayout(beside, 1);
     layout->addLayout(top);
 
-    // the patterns as chips, four across
+    // the patterns as chips, four across, in the room left above the sliders:
+    // the rows that don't fit are a swipe away
     auto heading = new QLabel("Pattern", content);
     QFont heading_font = this->arbiter.forge().font(12);
     heading_font.setBold(true);
     heading->setFont(heading_font);
     layout->addWidget(heading);
-    auto grid = new QGridLayout();
+    this->pattern_scroll = new QScrollArea(content);
+    Session::Forge::to_touch_scroller(this->pattern_scroll);
+    this->pattern_scroll->setWidgetResizable(true);
+    this->pattern_scroll->setFrameShape(QFrame::NoFrame);
+    this->pattern_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto chips = new QWidget(this->pattern_scroll);
+    auto grid = new QGridLayout(chips);
+    grid->setContentsMargins(0, 0, 0, 0);
     grid->setSpacing(int(8 * scale));
     this->pattern_group = new QButtonGroup(this);
     int n = 0;
     for (const auto &p : kPatterns) {
-        auto chip = new QPushButton(p.name, content);
+        auto chip = new QPushButton(p.name, chips);
         chip->setCheckable(true);
         chip->setProperty("md", "chip");
         chip->setFont(this->arbiter.forge().font(9));
@@ -247,8 +259,8 @@ void LightingWidget::build_ui()
         if (!this->loading)
             this->set_look({{"pattern", id}});
     });
-    layout->addLayout(grid);
-    layout->addStretch();
+    this->pattern_scroll->setWidget(chips);
+    layout->addWidget(this->pattern_scroll, 1);
 
     // Send the wheel's colour at most every 50 ms while dragging, and on release
     this->send_timer = new QTimer(this);
@@ -287,7 +299,8 @@ void LightingWidget::build_ui()
     ScrollHoldFilter::attach(this->speed_slider);
     layout->addLayout(this->row("Speed", this->speed_slider));
 
-    auto music_hint = new QLabel("VU Meter, Spectrum and Beat Pulse react to the music playing on this unit.", content);
+    auto music_hint = new QLabel("VU Meter, Spectrum and Beat Pulse react to the music playing on this unit. "
+                                 "Background fills the LEDs a pattern leaves dark.", content);
     music_hint->setWordWrap(true);
     music_hint->setFont(this->arbiter.forge().font(9));
     music_hint->setProperty("muted", true);
@@ -459,19 +472,22 @@ void LightingWidget::load_controls()
 
     this->loading = true;
     const int pattern = look.value("pattern").toInt();
-    if (auto chip = this->pattern_group->button(pattern))
+    if (auto chip = this->pattern_group->button(pattern)) {
         chip->setChecked(true);
+        // Once laid out: the page may not have been shown yet
+        QTimer::singleShot(0, this, [this] { this->reveal_pattern(); });
+    }
     this->title->setText(zone_name(this->zones[qBound(0, this->target, int(this->zones.size()) - 1)]));
     // The colour being dragged, and for a moment after the finger lifts, is the
     // wheel's: ozark-lightd's echoes of earlier positions would snap it back
     const bool wheel_busy = this->wheel->dragging() ||
                             (this->wheel_released.isValid() && this->wheel_released.elapsed() < kEchoQuietMs);
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < kColors; ++i) {
         if (!(wheel_busy && i == this->editing))
-            this->show_swatch(i, QColor(look.value(kColorKeys[i]).toString()));
+            this->show_swatch(i, QColor(look.value(kColorKeys[i], "#000000").toString()));
     }
     if (!wheel_busy)
-        this->wheel->setColor(QColor(look.value(kColorKeys[this->editing]).toString()));
+        this->wheel->setColor(QColor(look.value(kColorKeys[this->editing], "#000000").toString()));
     // Don't fight a finger still on a slider with echoes of its own earlier values
     if (!this->speed_slider->isSliderDown())
         this->speed_slider->setValue(look.value("speed").toInt());
@@ -525,7 +541,7 @@ void LightingWidget::select_color(int which)
 {
     this->editing = which;
     const QVariantMap look = this->looks.value(this->targets().value(0));
-    this->wheel->setColor(QColor(look.value(kColorKeys[which]).toString()));
+    this->wheel->setColor(QColor(look.value(kColorKeys[which], "#000000").toString()));
 }
 
 // A swatch button filled with its colour; the one the wheel edits is outlined
@@ -539,7 +555,8 @@ void LightingWidget::show_swatch(int which, const QColor &color)
     const int luma = (299 * color.red() + 587 * color.green() + 114 * color.blue()) / 1000;
     const QColor text = luma > 150 ? Qt::black : Qt::white;
     this->swatches[which]->setStyleSheet(
-        QString("QPushButton { background-color: %1; color: %2; border: 2px solid transparent; border-radius: 16px; }"
+        QString("QPushButton { background-color: %1; color: %2; border: 2px solid transparent; border-radius: 16px;"
+                " padding: 0px 4px; }"
                 "QPushButton:checked { border: 3px solid palette(text); }")
             .arg(color.name(), text.name()));
 }
@@ -565,4 +582,17 @@ void LightingWidget::on_look_changed(const QDBusMessage &message)
         this->load_controls();
     else
         this->show_zones();
+}
+
+// Scroll the chosen pattern's chip into view
+void LightingWidget::reveal_pattern()
+{
+    if (auto chip = this->pattern_group->checkedButton())
+        this->pattern_scroll->ensureWidgetVisible(chip, 0, 0);
+}
+
+void LightingWidget::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    QTimer::singleShot(0, this, [this] { this->reveal_pattern(); });
 }

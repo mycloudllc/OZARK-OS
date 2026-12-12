@@ -1,14 +1,13 @@
-# TrailCommand Radio
+# Ozark OS
 
-A touchscreen car head unit built on a Raspberry Pi 4. It runs **Ozark OS**, a custom
+A touchscreen car head unit built on a Raspberry Pi 4 or an Orange Pi 3B. It runs **Ozark OS**, a custom
 Yocto (Scarthgap) Linux distribution. Ozark OS boots straight into a customised
 [OpenDash (Dash)](https://github.com/openDsh/dash) with Android Auto, FM/AM radio,
 Bluetooth and local music, OBD-II vehicle data, vehicle controls for the TrailCommand hub,
 and RGB lighting, and can be controlled from a phone with the **Ozark Remote** app.
 
-An **Orange Pi 3B** version is in development on the
-[`orange-pi-3b`](https://github.com/mycloudllc/OZARK-OS/tree/orange-pi-3b) branch (see its
-`ORANGE-PI.md`).
+Every release is built for both boards: the **Raspberry Pi 4** and the **Orange Pi 3B v2.1**
+([ORANGE-PI.md](ORANGE-PI.md)).
 
 ![Overview](docs/screenshots/overview.png)
 
@@ -18,14 +17,15 @@ Ready-made images are on the [Releases](https://github.com/mycloudllc/OZARK-OS/r
 
 | File | |
 |---|---|
-| `ozark-os-trailcommand-<version>.img.xz` | Raspberry Pi 4: unpack and write to an SD card (8 GB or larger), e.g. with Raspberry Pi Imager or balenaEtcher, which unpack `.xz` themselves |
-| `ozark-os-orangepi3b-<version>.img.xz` | Orange Pi 3B v2.1 (development) |
-| `*.swu` | The same version as a software update: copy to a USB drive and install from Settings > Update, keeping your settings |
+| `ozark-os-rpi4-<version>-<build>.img.bz2` (+ `.img.bmap`) | Raspberry Pi 4: write to an SD card (8 GB or larger), e.g. with balenaEtcher or `bmaptool` |
+| `ozark-os-opi3b-<version>-<build>.img.bz2` (+ `.img.bmap`) | Orange Pi 3B v2.1, the same way |
+| `ozark-os-<board>-<version>-<build>.swu` | The same version as a software update, for that board only: copy to a USB drive and install from Settings > Update, keeping your settings. Radios also find it online |
+| `ozark-update.json`, `ozark-update-orangepi-3b.json` | The update feeds radios check (Pi 4, Orange Pi) |
 | `ozark-remote-<version>.apk` | The Ozark Remote phone app for Android ([remote/](remote/)) |
 
 Release images have no SSH or serial login. To debug, build a dev image yourself (below).
 
-## Features
+![hello-ozark at 800×480](branding/hello-ozark-preview.png)
 
 - **Android Auto**, wired or wireless, through OpenAuto and aasdk. A quick view in the
   control bar shows the next turn and what's playing.
@@ -174,11 +174,18 @@ scripts/                build.sh, flash.sh, run-qemu.sh, make-splash.sh, make-ke
 docs/                   Build guide and screenshots
 ```
 
-## Building and flashing
+## Build host
 
-You need an x86-64 Linux PC (or WSL2) with Docker or Podman and about 100 GB of disk.
-Everything else runs in the kas container. The first build takes a few hours; later
-builds take minutes.
+Any x86-64 Linux PC (or WSL2 on Windows) with:
+
+- **Docker or Podman**, git, bash, curl. Nothing Yocto-specific — it all runs in the kas container.
+- **~100 GB free disk**, ideally on an SSD. More RAM and cores = faster.
+- On WSL2: keep this repo inside your Linux home (e.g. `~/ozark-os`), **not** under `/mnt/c`. Builds from a Windows drive are painfully slow.
+
+The first build takes a few hours (it compiles a toolchain, kernel, Qt…).
+Later builds reuse `cache/sstate` and take minutes.
+
+## Quick start
 
 ```bash
 git init && git add -A && git commit -m "initial"   # kas finds meta-ozark through git
@@ -187,13 +194,11 @@ git init && git add -A && git commit -m "initial"   # kas finds meta-ozark throu
 ./scripts/make-release.sh          # an update for Settings > Update (.swu + feed), by hand
 ```
 
-The first build makes the key that signs updates, in `keys/` (not in git). **Back it up**: radios
-only install updates signed with the key their image was built with.
+`build.sh` downloads `kas-container` 5.5 on first run if it isn't installed.
+Caches default to `cache/downloads` and `cache/sstate`; point them at a big
+disk with `OZARK_DL_DIR` / `OZARK_SSTATE_DIR`.
 
-See **[docs/BUILDING.md](docs/BUILDING.md)** for options (`--rpi7`, `--release`,
-`--mirrors`), QEMU testing, software updates and releases, debugging over SSH and serial, and
-iterating without reflashing.
-For the lighting firmware, see [lighting/README.md](lighting/README.md).
+Other commands:
 
 **Releases** are built by GitHub: push a version tag (`v0.3.0`), and a build machine of yours
 builds the signed update and publishes it as a GitHub Release. Radios check the newest release by
@@ -209,49 +214,182 @@ Everything is in `meta-ozark/recipes-dash/*/files/`, applied in order.
 
 | # | Change |
 |---|---|
-| 0001 | Cross-compile fixes for Yocto |
-| 0002 | Power off and reboot through systemd, without sudo |
-| 0003 | Full-screen splash that hands off from the boot splash |
-| 0004 | Cursor hides automatically |
-| 0005 | Head unit controls: reboot only |
-| 0006 | Android Auto quick view: next turn and now playing in the control bar |
-| 0007 | On-screen display for volume and Bluetooth connections |
-| 0008 | Phone page: pair, connect and forget phones |
-| 0009 | Equalizer tab |
-| 0010 | Volume changes don't block the UI |
-| 0011 | Settings → Lighting: controller port and strip setup |
-| 0012 | Only the nav rail and control bar scale; status bar removed |
-| 0013 | Side-bar-only scale, Yes/No restart prompt, Phone moved into Settings |
-| 0014 | Settings → Network: hotspot, Ethernet, LTE and internet sharing |
-| 0015 | Tab spacing, dark-mode OSD, theme colour wheel |
-| 0016 | Restart only from Settings; Material-style scrollbars |
-| 0017 | Colour pop-up margins |
-| 0018 | Controls scale with DPI; no pointer during the splash |
-| 0019 | Android Auto turn arrow (no black square) |
-| 0020 | Touchscreen support for plugins: on-screen keyboard for any text box, dialogs sized to fit, input styles |
-| 0021 | Radio: AM/FM switch, six presets per band, settings gear at the top right |
-| 0022 | About page: Ozark Mountain Technologies branding, OS version, OpenDash credit |
-| 0023 | New Bluetooth and Local players: album art, progress, folder browser, cover art from tags |
-| 0024 | Settings → Network: show the hotspot's bands (5 GHz + 2.4 GHz) |
-| 0025 | Settings → Lighting: WLED controllers (network, USB, Adalight), find on the network, zone → segment |
-| 0026 | Settings → Update: install software updates online or from USB, with progress and restart |
-| 0027 | Bluetooth player: follow the phone's track and play/pause (it only updated when the device changed) |
+| `./scripts/build.sh shell` | BitBake shell in the container (`bitbake`, `devtool`, `bitbake -e`…) |
+| `./scripts/build.sh sdk` | Cross-SDK installer for building apps on your PC |
+| `./scripts/build.sh lock` | Pin every layer to its current commit (`kas/ozark-rpi4.lock.yml`) — do this once a build works |
+| `./scripts/build.sh --release` | Image **without** the dev fragment (no SSH/serial login/empty password) |
 
-### OpenAuto
+## Milestones
 
-| # | Change |
+### 1. Base image boots
+- [ ] `./scripts/build.sh --base` completes
+- [ ] Flash, boot, log in as `root` (no password) over serial (GPIO 14/15, 115200 8N1) or `ssh root@<pi-ip>`
+
+### 2. Ozark boot splash
+- [ ] No rainbow square at power-on (`disable_splash=1`)
+- [ ] No kernel text or Tux logo on screen (`quiet logo.nologo vt.global_cursor_default=0`)
+- [ ] Ozark logo appears centred on deep green, then a login prompt
+
+Expect 1–3 s of black before the logo — the Pi bootloader can't show a custom
+image, and psplash starts once the kernel is up.
+
+### 3. Hello-world Qt app at boot
+- [ ] `./scripts/build.sh` (default `ozark-image`) completes
+- [ ] Splash hands over to the hello-ozark screen with no login prompt
+- [ ] Barlow Condensed fonts render (not a fallback font)
+- [ ] "Tap to test touch" counts taps on the touchscreen
+- [ ] `systemctl restart hello-ozark` brings it back; killing it restarts it in 2 s
+
+### 4. OpenDash head unit
+`ozark-image` starts [OpenDash](https://github.com/openDsh/dash) (`opendash.service`) with
+two plugins built straight from this repo, both on by default
+(`meta-ozark/recipes-dash/opendash/files/dash.conf`):
+**TrailCommand** (`opendash-trailcommand/`, Vehicle page) and **Interior Lighting** +
+**Exterior Lighting** (launcher page). The lighting tabs talk over D-Bus to `ozark-lightd`, which
+drives one ESP32 with three LED outputs (interior front/rear, exterior): see [lighting/](lighting/README.md),
+including the firmware. It can drive a WLED controller instead (Settings > Lighting).
+
+Ozark additions to Dash (patches `0001`–`0011` in `recipes-dash/opendash/files/`):
+
+| What | Where | Patch |
+|---|---|---|
+| Seamless splash: Ozark logo from power-on to Dash, no black gap | `opendash.service`, `DASH_SPLASH_*` | 0003 |
+| Mouse pointer shows when used, hides after 3 s, never for touch | `DASH_CURSOR_AUTOHIDE` | 0004 |
+| No exit/minimize/shut down; the power button only restarts (with confirmation) | | 0005 |
+| Control bar shows Android Auto's next turn and now playing | Settings > Layout > control bar | 0006 |
+| Volume OSD; Volume Up/Down/Mute keys work (USB knobs, wheel adapters); Bluetooth connect/disconnect toast | | 0007 |
+| **Phone** page: pair (code confirmation), connect, forget; trusted phones reconnect at start | Phone in the left rail | 0008 |
+| **Media > Equalizer**: 10 bands, 31 Hz–16 kHz, ±12 dB, presets + Custom | | 0009 |
+| Volume changes no longer block the UI | | 0010 |
+| **Settings > Lighting**: lighting controller status, port override, strip setup | | 0011 |
+
+The audio side (`recipes-multimedia/ozark-audio`, `ozark-eq10`): one system-wide PulseAudio
+with Bluetooth phone audio (A2DP music, HFP calls via oFono), and the equalizer as a LADSPA
+filter in front of the output (sink `ozark_eq`) that Dash drives over PulseAudio's D-Bus.
+BlueZ (`recipes-connectivity/bluez5`): the unit is **TrailCommand Radio** (`files/main.conf`),
+car-audio device class, and `bluetoothd` starts even before an adapter appears.
+
+Checked in QEMU: splash handover, plugins load, Android Auto bar (simulated data), OSD and
+volume keys, pairing end to end with a virtual phone (`btvirt`), equalizer presets reaching
+the filter. **Still to check on a Pi:**
+- [ ] Android Auto over USB (needs the phone and hardware H.264 decode)
+- [ ] TrailCommand connects to the hub
+- [ ] Phone music and calls through the speakers (calls need a microphone)
+- [ ] Equalizer by ear; lighting controller (flash `lighting/firmware`, all three outputs); touch hides the pointer
+- [ ] Boot to Dash within 15–20 s (`systemd-analyze blame` is on dev images)
+
+| Recipe | Source | Ozark changes |
+|---|---|---|
+| `opendash` | openDsh/dash `develop` | Patches above; installed under `/usr/lib/opendash`, command `opendash` (`/usr/bin/dash` is a shell) |
+| `openauto` | openDsh/openauto `develop` | GStreamer video path; sysroot find modules; `autoapp` in its own package |
+| `aasdk` | openDsh/aasdk `develop` | OpenSSL 3 fix (from Dash's `patches/`) |
+| `qt-gstreamer` | GStreamer/qt-gstreamer `master` | Dash's two patches; QtQuick2 video sink forced on |
+| `rtaudio` 5.2.0, `h264bitstream`, `bluez-qt` + `extra-cmake-modules` 5.115 | upstream | none |
+
+aasdk, OpenAuto and Dash are built as C++17 and link Protobuf through `protobuf.pc`:
+Scarthgap's Protobuf 4.25 depends on Abseil, which CMake's stock `FindProtobuf` doesn't link.
+Qt is built with xkbcommon: without it, EGLFS drops every key press.
+
+### Next (not started)
+Pi hardware checks above → volume knob hardware (GPIO encoder overlay if not USB) →
+CAN/OBD → read-only rootfs and ignition-sense shutdown.
+
+## Testing in QEMU (no Pi needed)
+
+```bash
+sudo apt install qemu-system-arm qemu-system-gui   # once, on the host
+./scripts/build.sh --qemu          # ozark-image for qemuarm64 (add --base for the console image)
+./scripts/run-qemu.sh              # window = screen, terminal = serial console
+ssh -p 2222 root@localhost         # while it's running
+```
+
+The emulator checks systemd, the splash, services, fonts and the Qt app
+(mouse clicks stand in for touch). It does not check anything Pi-specific:
+firmware and `config.txt`, `cmdline.txt`, the vc4 DRM rule, Wi-Fi/Bluetooth.
+If the window stays black, try `./scripts/run-qemu.sh --no-gl`.
+
+## Debugging on the Pi
+
+### Wireless Android Auto
+
+The Pi's Wi-Fi runs a hotspot (`ozark-hotspot`) that phones join for wireless
+Android Auto: pair the phone over Bluetooth and Dash sends it the network
+details. Each unit makes its own name (`TrailCommand-XXXX`) and key on first
+boot, in `/etc/ozark/hotspot.conf`. Change `COUNTRY` there to match where the
+unit is used (it decides the legal channels), and `CHANNEL` to a 2.4 GHz one
+(1-11) if the 5 GHz default (36) won't come up. Then reboot.
+
+**Dual band:** the built-in radio serves 5 GHz. Plug in a USB Wi-Fi adapter
+that supports AP mode (MediaTek MT7610U, MT7612U and MT7921AU, and Ralink
+chips, have firmware in the image) and it serves the same network on 2.4 GHz
+for devices that can't do 5 GHz, such as WLED controllers. Both radios share
+the `ozarkap` bridge, so they share one address and DHCP. `IFACE2` picks the
+adapter (`auto`, a name, or `none` to turn it off) and `CHANNEL2` its channel
+(empty: 6, or 36 if the main radio is moved to 2.4 GHz). Settings → Network
+shows which bands are up.
+
+```bash
+systemctl status ozark-hotspot      # access point (hostapd), built-in radio
+systemctl status 'ozark-hotspot-radio@*'   # the USB adapter's access point
+networkctl status ozarkap           # hotspot bridge: 10.42.0.1, DHCP for the phone
+journalctl -u opendash -b | grep -i bluetoothserver   # the phone handshake
+```
+
+### Boot logs on the SD card
+
+Every boot's full system log is saved as plain text on the SD card's
+**OZARKLOGS** partition, so a Pi that won't come up can still be diagnosed:
+put the card in any PC and open `boot-NNNN.log` (`latest.txt` names the
+newest; the last 20 boots are kept). On the Pi the same files are in `/logs`.
+Writes are flushed every 5 s, so a power cut loses at most the last few
+seconds. The Pi has no clock battery, so trust the boot number over the
+timestamps until it has had network time.
+
+Not captured: a hang before the root filesystem mounts, or a kernel panic.
+Use the serial console (dev images) for those.
+
+```bash
+journalctl -u hello-ozark -b           # app output and Qt errors
+systemctl status psplash-start          # splash service
+ls -l /dev/dri/                         # expect card0, card1, ozark-display -> cardN
+cat /boot/config.txt /boot/a/cmdline.txt  # firmware settings (b/ when slot B runs)
+```
+
+For verbose Qt display logs, uncomment `QT_LOGGING_RULES` and
+`QT_QPA_EGLFS_DEBUG` in `/etc/default/ozark-display` and restart the service.
+
+## Software updates
+
+Settings → Update installs a new version of the whole system, from a USB
+drive or online, with [SWUpdate](https://swupdate.org). The radio keeps
+working while it installs, and after a restart it runs the new version with
+every setting, paired phone and music file kept. If the new version doesn't
+start properly, the radio goes back to the old one by itself.
+
+**How it works.** The SD card has two system slots, A and B
+(`meta-ozark/classes/ozark-slots.bbclass`):
+
+| Partition | What's on it |
 |---|---|
-| 0001 | Cross-compile fixes |
-| 0002 | Wireless Android Auto: advertise the hotspot's address; the interface is configurable |
-| 0003 | Defaults: 1080p, 300 DPI, reconnect to the last phone |
-| 0004 | Crop the projection on the GPU instead of with `videocrop` (fixes green and gray bars) |
-| 0005 | Right-hand drive by default |
-| 0006 | Microphone: only open one that exists (fixes a freeze, then out-of-memory, when tapping the mic) |
-| 0007 | Wireless Android Auto: phones no longer stick on "Connecting to Android Auto" (handshake framing, one socket per phone, a reconnecting phone replaces its stale session) |
+| 1 `boot` | Pi firmware; each slot's kernel, device trees, overlays, `cmdline.txt` and `config.txt` in `a/` and `b/` |
+| 2 `root` | System slot A (2.5 GB) |
+| 3 `rootb` | System slot B (2.5 GB), empty until the first update |
+| 4 `OZARKLOGS` | Boot logs (see below) |
+| 5 `ozarkdata` | Settings, pairings and Dash's files: kept across updates. Grows to fill the card on first boot. |
 
-## Ozark OS components
+The whole layout fits an 8 GB card. `/boot/config.txt` picks the running
+slot with `os_prefix=a/`. An update (`.swu`) goes into the other slot:
+the root filesystem, then that system's boot files. The radio then restarts
+with the firmware's *tryboot*, which starts the new slot (`tryboot.txt`)
+for that one boot only. Once Dash has run for 30 seconds, `ozark-update`
+writes the new slot into `config.txt` and the update is done. If it doesn't
+get there (Dash keeps crashing, the kernel panics, the system hangs and the
+watchdog resets it, or the power goes), the next start is the old system.
 
-Beyond Dash, the layer adds:
+`ozark-data` keeps `/etc/ozark`, `/etc/systemd/network`, `/root` (Dash and
+OpenAuto settings), `/var/lib/bluetooth`, `/var/lib/ozark-lightd` and the
+clock on the data partition (overlayfs). Files the system ships in those
+folders still come from the new version unless they were changed on the radio.
 
 - **ozark-image**: systemd, Qt 5 on EGLFS/KMS (no X11 or Wayland), PulseAudio and BlueZ.
 - **Boot**: psplash with the Ozark splash and a quiet kernel command line. Display modules load
@@ -286,7 +424,7 @@ Beyond Dash, the layer adds:
   GATT service, with pairing by on-screen code; it drives Dash, the lights, the vehicle service
   and the network and update tools ([remote/](remote/)).
 
-## Credits and licenses
+**Making a release.**
 
 - [OpenDash (Dash)](https://github.com/openDsh/dash), [OpenAuto](https://github.com/openDsh/openauto)
   and [aasdk](https://github.com/openDsh/aasdk) are GPL-3.0. The patches in this repo modify them

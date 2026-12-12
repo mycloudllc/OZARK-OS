@@ -269,13 +269,15 @@ see [RELEASING.md](RELEASING.md). By hand:
 3. Run `./scripts/make-release.sh --notes "What's new"`. It writes
    `release/<version>-<build>/` with the `.swu`, the SD card image, and
    `ozark-update.json` (the update feed: version, build, file name, SHA-256,
-   size and notes).
+   size and notes). For the Orange Pi: `build.sh --opi3b`, then
+   `make-release.sh --opi3b`, which writes `ozark-update-orangepi-3b.json`.
 4. Upload the `.swu` and `ozark-update.json` side by side, for example as
    assets of a GitHub release. Radios then use this update address:
    `https://github.com/OWNER/REPO/releases/latest/download/ozark-update.json`
 
 New images check this repository's releases by default
-(`https://github.com/mycloudllc/ozark-os/releases/latest/download/ozark-update.json`); on an
+(`https://github.com/mycloudllc/OZARK-OS/releases/latest/download/ozark-update.json`, or
+`ozark-update-orangepi-3b.json` on the Orange Pi); on an
 older radio, enter the address in Settings → Update. With **Check
 automatically** on, it checks a few minutes after starting and every 6 hours
 after that. The radio only offers updates, and only installs one when you

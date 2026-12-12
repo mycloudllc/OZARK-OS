@@ -48,6 +48,9 @@ class LightingWidget : public QWidget {
    public:
     LightingWidget(Arbiter &arbiter, const QString &title, const QString &zones, QWidget *parent = nullptr);
 
+   protected:
+    void showEvent(QShowEvent *event) override;
+
    private slots:
     void on_look_changed(const QDBusMessage &message);
 
@@ -67,6 +70,7 @@ class LightingWidget : public QWidget {
     void set_look(const QVariantMap &changes);
     void select_color(int which);
     void show_swatch(int which, const QColor &color);
+    void reveal_pattern();
     void show_zones();
     void set_power(int index, bool on);
 
@@ -87,10 +91,11 @@ class LightingWidget : public QWidget {
     ZoneTruck *truck;
     QLabel *title;
     QButtonGroup *pattern_group;
+    QScrollArea *pattern_scroll;
     ColorWheel *wheel;
-    QPushButton *swatches[2];  // "Color", "Color 2": which one the wheel edits
+    QPushButton *swatches[3];  // "Color", "Color 2", "Background": which one the wheel edits
     int editing = 0;
-    QColor swatch_colors[2];   // as last drawn
+    QColor swatch_colors[3];   // as last drawn
     QTimer *send_timer;        // limits wheel drags to ~20 updates a second
     QElapsedTimer wheel_released;  // since the finger last left the wheel
     QSlider *speed_slider;

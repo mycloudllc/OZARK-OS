@@ -1,5 +1,5 @@
-# Builds Ozark OS for the Raspberry Pi 4 and the Orange Pi 3B and publishes it
-# as a GitHub Release. Branches: work lands on testing, goes to beta to try in
+# Builds Ozark OS for the Raspberry Pi 4 and the Orange Pi 3B, and the Ozark
+# Remote app, and publishes them as a GitHub Release. Branches: work lands on testing, goes to beta to try in
 # the truck, then main (docs/RELEASING.md). Run workflow on:
 #
 #   main     v0.3.0: a release, the newest radios on the Stable channel get
@@ -243,6 +243,21 @@ jobs:
           OZARK_WORK_DIR="$OZARK_CACHE/build-opi3b" \
             ./scripts/make-release.sh --opi3b --notes "$(cat release-summary.txt)" release-out
           ls -lh release-out
+
+      # The phone app, attached to the release. Without the release key it's
+      # left out (a debug-signed APK couldn't update the installed app)
+      - name: Build the Ozark Remote app
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE" ]; then
+            echo "::warning::No ANDROID_KEYSTORE secret: the release has no app (docs/RELEASING.md)."
+            exit 0
+          fi
+          OZARK_FLUTTER_CACHE="$OZARK_CACHE/flutter" ./scripts/build-app.sh release-out
 
       - name: Publish the release
         env:

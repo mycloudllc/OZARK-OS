@@ -79,6 +79,21 @@ points at. To try one on a radio, point Settings > Update at that release's own 
 the version is the same and the build is newer. Release each version once, and raise the version
 for the next one.
 
+## The phone app
+
+Each release also builds the Ozark Remote app and attaches `ozark-remote-<version>.apk`
+(`scripts/build-app.sh`, in Flutter's Docker image; `<version>` from `remote/app/pubspec.yaml`).
+For just the app, from any of the three branches, in a few minutes: **Actions > App > Run
+workflow**; the APK is the run's artifact (its **Summary** page, **Artifacts**). Each build's
+version code is the minutes since 1970, so every APK installs as an update over an older one.
+
+Android only updates an app with an APK signed by the same key, so the app has its own
+release key, kept in the repository's secrets (below). Without it a release leaves the app
+out, and the App workflow stops unless you tick **debug key** (an APK for a fresh install
+only). The app installed until now was signed with a PC's debug key: the first APK with the
+release key needs the old app uninstalled first (its settings and pairing go with it); after
+that, updates install over it.
+
 ## Setting up (once)
 
 ### 1. The signing key
@@ -172,6 +187,31 @@ that way:
 - Under **Settings > Actions > General > Approval for running fork pull request workflows from
   contributors**, choose **Require approval for all external contributors**. GitHub's default
   only asks for first-time contributors.
+
+### 4. The app's release key
+
+On the build machine (it has Docker), once. Use a strong password, the same for both prompts:
+
+```sh
+mkdir -p ~/ozark-keys && cd ~/ozark-keys
+docker run --rm -it -v "$PWD:/k" -w /k eclipse-temurin:17-jdk \
+    keytool -genkeypair -keystore ozark-remote.jks -alias ozark-remote \
+    -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Ozark Mountain Technologies"
+base64 -w0 ozark-remote.jks > ozark-remote.jks.b64
+```
+
+Then the repository's **Settings > Secrets and variables > Actions > New repository secret**,
+four times (or `gh secret set NAME` from a clone):
+
+| Secret | Value |
+|---|---|
+| `ANDROID_KEYSTORE` | the contents of `ozark-remote.jks.b64` |
+| `ANDROID_KEYSTORE_PASSWORD` | the password |
+| `ANDROID_KEY_ALIAS` | `ozark-remote` |
+| `ANDROID_KEY_PASSWORD` | the password |
+
+Keep `ozark-remote.jks` and its password somewhere safe, off the build machine as well (like
+the update signing key): without them, no later APK can update the installed app.
 
 ## Other repositories
 

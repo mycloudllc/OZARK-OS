@@ -1,0 +1,56 @@
+# Builds the Ozark Remote phone app (remote/app) on the self-hosted runner:
+# Actions > App > Run workflow, on testing, beta or main. The APK is the run's
+# artifact (Summary > Artifacts), kept 30 days. Releases (release.yml) build
+# and attach it too. Signing: the ANDROID_* secrets (docs/RELEASING.md).
+
+name: App
+
+on:
+  workflow_dispatch:
+    inputs:
+      debug_key:
+        description: "No release key yet: sign with the runner's debug key (installs fresh, can't update an installed app)"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: app
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: [self-hosted, linux, ozark-build]
+    timeout-minutes: 60
+    steps:
+      - name: Check the branch
+        run: |
+          case "$GITHUB_REF_NAME" in
+            main|beta|testing) ;;
+            *) echo "::error::The app is built from main, beta or testing, not $GITHUB_REF_NAME."; exit 1 ;;
+          esac
+
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Build the APK
+        env:
+          OZARK_CACHE_DIR: ${{ vars.OZARK_CACHE_DIR }}
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          OZARK_APP_DEBUG_KEY: ${{ inputs.debug_key && '1' || '' }}
+        run: |
+          export OZARK_FLUTTER_CACHE="${OZARK_CACHE_DIR:-$HOME/ozark-cache}/flutter"
+          ./scripts/build-app.sh app-out
+
+      - name: Keep the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ozark-remote-${{ github.ref_name }}-${{ github.run_number }}
+          path: app-out/*.apk
+          retention-days: 30

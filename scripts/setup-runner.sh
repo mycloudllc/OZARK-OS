@@ -134,9 +134,9 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 
 # --- Packages --------------------------------------------------------------------
-say "Installing git, curl, openssl, python3"
+say "Installing git, curl, openssl, python3 (and venv, for PlatformIO)"
 apt-get update -qq
-apt-get install -y -qq git curl openssl python3 ca-certificates gnupg jq tar >/dev/null
+apt-get install -y -qq git curl openssl python3 python3-venv ca-certificates gnupg jq tar >/dev/null
 
 if ! command -v docker >/dev/null 2>&1 || ! systemctl list-unit-files docker.service >/dev/null 2>&1; then
     say "Installing Docker Engine (Docker's own packages)"

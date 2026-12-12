@@ -5,9 +5,11 @@ GitHub builds each release and publishes it, and radios update from there.
 (a self-hosted runner), started by the **Run workflow** button or by pushing a version tag. It:
 
 1. Tags the commit (when started with the button), and checks that the tag matches `DISTRO_VERSION` in `meta-ozark/conf/distro/ozark.conf`.
-2. Builds the release image (`./scripts/build.sh --release`: no SSH, no serial console, no empty
+2. Builds the ESP32 module firmware Ozark OS bundles (the lighting controller, with PlatformIO;
+   `scripts/build-module-firmware.sh`), and stops if a bundled module is missing an image.
+3. Builds the release image (`./scripts/build.sh --release`: no SSH, no serial console, no empty
    root password), signed with the key stored in the repository's secrets.
-3. Publishes a GitHub Release with these files:
+4. Publishes a GitHub Release with these files:
    - `ozark-os-<version>-<build>.swu`: the update
    - `ozark-update.json`: the feed that radios check
    - `ozark-os-<version>-<build>.img.bz2` and `.img.bmap`: the SD-card image, for new cards
@@ -93,8 +95,8 @@ What it needs:
 - **System:** Linux on x86-64 (Ubuntu 22.04 or 24.04 works well).
 - **Disk:** 200 GB free on an SSD (downloads, shared state and the build tree).
 - **CPU and memory:** at least 8 cores and 16 GB of RAM. More cores make for shorter builds.
-- **Software:** Docker Engine (not Docker Desktop), plus `git`, `curl`, `openssl`, `python3` and
-  the GitHub CLI (`gh`).
+- **Software:** Docker Engine (not Docker Desktop), plus `git`, `curl`, `openssl`, `python3`,
+  `python3-venv` (for PlatformIO, which builds the module firmware) and the GitHub CLI (`gh`).
 
 **The quick way:** copy [scripts/setup-runner.sh](../scripts/setup-runner.sh) to the machine and
 run it (Ubuntu, Debian or a system built on them, like Pop!_OS):

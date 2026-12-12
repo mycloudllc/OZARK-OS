@@ -74,8 +74,10 @@ settings: 1280x800, text at 180 DPI and the layout at 1.25x (`QT_FONT_DPI` and `
 | Overview | Overview (light) |
 |---|---|
 | ![Overview](docs/screenshots/overview.png) | ![Overview, light](docs/screenshots/overview-light.png) |
-| **A low tire and a trouble code** | **Incoming call** |
-| ![Overview with alerts](docs/screenshots/overview-low-tire.png) | ![Incoming call](docs/screenshots/phone-call.png) |
+| **A low tire and a trouble code** | **The Alerts tile's pop-up** |
+| ![Overview with alerts](docs/screenshots/overview-low-tire.png) | ![Alerts pop-up](docs/screenshots/overview-alerts.png) |
+| **Incoming call** | |
+| ![Incoming call](docs/screenshots/phone-call.png) | |
 
 ### Media
 

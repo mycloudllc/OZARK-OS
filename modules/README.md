@@ -60,8 +60,9 @@ should report that same string, so the radio can compare it with the bundle:
 - a Wi-Fi board: in its mDNS TXT record as `fw=<version>`
 
 `ozark-modulesd`'s recipe installs every `firmware/*/` that has a manifest into
-`/usr/share/ozark/modules/`. The `.bin` files aren't kept in git, so build them before building
-the image. A manifest without its images is listed, but no update is offered.
+`/usr/share/ozark/modules/`. The `.bin` files aren't kept in git: release builds on GitHub make
+them first (and stop if one is missing); for a build by hand, run the script before building the
+image. A manifest without its images is listed, but no update is offered.
 
 ### manifest.json
 

@@ -80,9 +80,12 @@ case "$ROOT" in
         ;;
 esac
 
-avail_gb=$(df -Pk "$ROOT" | awk 'NR==2 {print int($4/1024/1024)}')
+# Where the build goes (OZARK_WORK_DIR, or the nearest folder of it that exists yet)
+space_dir="${OZARK_WORK_DIR:-$ROOT/build}"
+while [ ! -d "$space_dir" ]; do space_dir=$(dirname "$space_dir"); done
+avail_gb=$(df -Pk "$space_dir" | awk 'NR==2 {print int($4/1024/1024)}')
 if [ "$avail_gb" -lt 100 ]; then
-    echo "WARNING: only ${avail_gb} GB free here; a first build needs roughly 100 GB." >&2
+    echo "WARNING: only ${avail_gb} GB free in $space_dir; a first build needs roughly 100 GB." >&2
 fi
 
 # Updates (.swu) are signed: make the key pair on the first build

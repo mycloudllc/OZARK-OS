@@ -80,7 +80,7 @@ Other commands:
 | `./scripts/build.sh shell` | BitBake shell in the container (`bitbake`, `devtool`, `bitbake -e`…) |
 | `./scripts/build.sh sdk` | Cross-SDK installer for building apps on your PC |
 | `./scripts/build.sh lock` | Pin every layer to its current commit (`kas/ozark-rpi4.lock.yml`) — do this once a build works |
-| `./scripts/build.sh --release` | Image **without** the dev fragment (no SSH/serial login/empty password) |
+| `./scripts/build.sh --release` | Image **without** the dev fragment (no serial login or empty password; SSH off until Settings → Network → SSH) |
 
 ## Milestones
 

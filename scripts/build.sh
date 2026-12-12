@@ -13,7 +13,8 @@
 #
 # Options:
 #   --base     Build ozark-image-base (splash + login prompt, no Qt) instead of ozark-image
-#   --release  Leave out the dev fragment (no serial console, SSH or empty root password)
+#   --release  Leave out the dev fragment (no serial console or empty root password; SSH off
+#              until Settings > Network > SSH turns it on with a root password)
 #   --rpi7     Official 7" DSI touchscreen instead of the Waveshare 8" panel
 #   --mirrors  Use the Yocto Project public sstate mirror to speed up the first build
 #   --qemu     Build for QEMU (qemuarm64) instead of the Pi; boot it with scripts/run-qemu.sh

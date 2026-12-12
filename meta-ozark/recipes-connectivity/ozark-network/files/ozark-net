@@ -13,6 +13,14 @@
 #   ozark-net wifi join SSID [PASSWORD]   join (and save) a network; no password: open
 #   ozark-net wifi forget SSID            remove a saved network
 #   ozark-net wifi run                    the client (ozark-wifi.service)
+#   ozark-net password                    set root's password: the new one on stdin
+#   ozark-net ssh yes|no                  the SSH server (dropbear); yes needs a root password
+#   ozark-net ssh boot                    at boot (ozark-ssh.service): the saved password,
+#                                         and SSH if it's on
+#
+# SSH and the root password live in /etc/ozark (the data partition), so they
+# survive updates: ssh.conf, root-password (its SHA-512 crypt hash, never the
+# password) and dropbear/ (the host keys: /etc/dropbear points there).
 #
 # The Wi-Fi client is a radio that isn't part of the hotspot (client_drivers
 # in /usr/share/ozark/wifi-radios: the Orange Pi 3B's RTL8822CE card). It
@@ -32,6 +40,8 @@ wifi_conf=/etc/ozark/wifi.conf
 wpa_conf=/etc/ozark/wpa_supplicant.conf
 wpa_run=/run/wpa_supplicant
 wifi_network=/run/systemd/network/30-ozark-wifi.network
+ssh_conf=/etc/ozark/ssh.conf
+root_hash=/etc/ozark/root-password
 
 # driver, client_radio, client_drivers
 . /usr/share/ozark/wifi-radios
@@ -159,6 +169,7 @@ status() {
     [ -n "$LTE_IFACE" ] && echo "lte.address=$(ip -4 -o addr show dev "$LTE_IFACE" 2>/dev/null | awk '{ print $4; exit }')"
 
     wifi_status
+    ssh_status
 
     echo "internet.via=$(ip -4 route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')"
 }
@@ -439,6 +450,76 @@ NET
     exec wpa_supplicant -i "$radio" -D nl80211 -c "$wpa_conf"
 }
 
+# --- SSH and the root password -----------------------------------------------
+
+load_ssh() {
+    SSH=no
+    [ -f "$ssh_conf" ] && . "$ssh_conf"
+}
+
+ssh_status() {
+    load_ssh
+    echo "ssh.enabled=$SSH"
+    echo "ssh.password=$([ -s "$root_hash" ] && echo yes || echo no)"
+    echo "ssh.running=$(systemctl is-active dropbear.socket 2>/dev/null)"
+    # Where to reach it: every IPv4 address but loopback
+    echo "ssh.addresses=$(ip -4 -o addr show scope global 2>/dev/null | awk '{ sub("/.*", "", $4); printf "%s%s", sep, $4; sep=" " }')"
+}
+
+# Root's hash from root-password into /etc/shadow (or /etc/passwd)
+apply_root_password() {
+    [ -s "$root_hash" ] || return 0
+    hash=$(cat "$root_hash")
+    for f in /etc/shadow /etc/passwd; do
+        [ -f "$f" ] || continue
+        # /etc/passwd only if it holds the hash itself (no shadow file)
+        [ "$f" = /etc/passwd ] && [ -f /etc/shadow ] && break
+        awk -F: -v OFS=: -v h="$hash" '$1 == "root" { $2 = h } { print }' "$f" > "$f.ozark" &&
+            cat "$f.ozark" > "$f" && rm -f "$f.ozark"
+        break
+    done
+}
+
+set_root_password() {
+    # The password on stdin, one line: never on the command line, where any
+    # process could read it
+    IFS= read -r pw || [ -n "$pw" ] || fail "No password given"
+    [ ${#pw} -ge 8 ] || fail "The root password needs at least 8 characters"
+    [ ${#pw} -le 128 ] || fail "The root password can have at most 128 characters"
+    hash=$(printf '%s\n' "$pw" | openssl passwd -6 -stdin) || fail "Couldn't hash the password"
+    case "$hash" in '$6$'*) ;; *) fail "Couldn't hash the password" ;; esac
+    mkdir -p "$(dirname "$root_hash")"
+    (umask 077; printf '%s\n' "$hash" > "$root_hash")
+    apply_root_password
+    return 0
+}
+
+set_ssh() {
+    case "$1" in
+        yes)
+            [ -s "$root_hash" ] || fail "Set a root password first"
+            mkdir -p /etc/ozark/dropbear
+            printf "SSH='yes'\n" > "$ssh_conf"
+            systemctl start dropbear.socket || fail "The SSH server didn't start"
+            ;;
+        no)
+            printf "SSH='no'\n" > "$ssh_conf"
+            # The server and any session open now
+            systemctl stop dropbear.socket 'dropbear@*.service' 2>/dev/null
+            ;;
+        boot)
+            mkdir -p /etc/ozark/dropbear
+            apply_root_password
+            load_ssh
+            if [ "$SSH" = yes ] && [ -s "$root_hash" ]; then
+                systemctl start --no-block dropbear.socket
+            fi
+            ;;
+        *) fail "usage: ozark-net ssh yes|no" ;;
+    esac
+    return 0
+}
+
 wifi() {
     sub=$1
     [ $# -gt 0 ] && shift
@@ -461,5 +542,7 @@ case "$cmd" in
     ethernet) set_ethernet "$@" ;;
     lte) set_lte "$@" ;;
     wifi) wifi "$@" ;;
-    *) fail "usage: ozark-net status | hotspot | share | ethernet | lte | wifi (see /usr/sbin/ozark-net)" ;;
+    password) set_root_password ;;
+    ssh) set_ssh "$@" ;;
+    *) fail "usage: ozark-net status | hotspot | share | ethernet | lte | wifi | password | ssh (see /usr/sbin/ozark-net)" ;;
 esac

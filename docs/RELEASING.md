@@ -8,7 +8,7 @@ GitHub builds each release and publishes it, and radios update from there.
 2. Builds the ESP32 module firmware Ozark OS bundles (the lighting controller, with PlatformIO;
    `scripts/build-module-firmware.sh`), and stops if a bundled module is missing an image.
 3. Builds the release image for each board, the Raspberry Pi 4 and then the Orange Pi 3B
-   (`./scripts/build.sh --release [--opi3b]`: no SSH, no serial console, no empty root password),
+   (`./scripts/build.sh --release [--opi3b]`: no serial console or empty root password, SSH off until Settings > Network > SSH),
    signed with the key stored in the repository's secrets. Each board has its own build tree in
    the cache folder (`build`, `build-opi3b`); downloads and shared state are shared.
 4. Publishes a GitHub Release with these files, BOARD `rpi4` or `opi3b`:

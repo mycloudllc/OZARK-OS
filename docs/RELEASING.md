@@ -84,7 +84,20 @@ What it needs:
 - **Software:** Docker Engine (not Docker Desktop), plus `git`, `curl`, `openssl`, `python3` and
   the GitHub CLI (`gh`).
 
-Then:
+**The quick way:** copy [scripts/setup-runner.sh](../scripts/setup-runner.sh) to the machine and
+run it (Ubuntu, Debian or a system built on them, like Pop!_OS):
+
+```sh
+sudo bash setup-runner.sh --check                     # does the machine fit? changes nothing
+sudo bash setup-runner.sh --token <TOKEN> --cache /mnt/build/ozark-cache
+```
+
+The token is on the repository's **Settings > Actions > Runners > New self-hosted runner** page
+(the value after `--token`; it works for an hour). Put the cache on a disk mounted for the whole
+system at boot (`/etc/fstab`), not under `/media/<you>/`: that's only mounted while you're logged
+in, and only you can read it.
+
+By hand:
 
 1. Install Docker Engine and let the runner's user use it:
    `sudo usermod -aG docker $USER` (log out and back in afterwards).

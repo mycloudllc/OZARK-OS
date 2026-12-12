@@ -76,6 +76,7 @@ SRC_URI = " \
     file://0058-Settings-tiles.patch \
     file://0059-Accessories-switcher.patch \
     file://0060-Vehicle-look.patch \
+    file://0061-Overview-one-screen.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \

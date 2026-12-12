@@ -88,6 +88,7 @@ SRC_URI = " \
     file://0068-Sentence-case-throughout.patch \
     file://0069-Settings-Update-Stable-Beta-channel.patch \
     file://0070-Settings-Network-SSH-turned-on-through-a-wizard.patch \
+    file://0071-SSH-one-Enable-Disable-button-the-password-typed-Nex.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \

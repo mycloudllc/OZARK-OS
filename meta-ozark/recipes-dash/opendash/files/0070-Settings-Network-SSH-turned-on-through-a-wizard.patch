@@ -1,0 +1,304 @@
+From 9bdf62cfe3a521d39b5a10645da628d05b23c7f6 Mon Sep 17 00:00:00 2001
+From: Ozark-OS <dev@ozark.local>
+Date: Sat, 12 Dec 2026 15:55:16 -0600
+Subject: [PATCH] Settings > Network: SSH, turned on through a wizard
+
+An SSH section: status (Disabled, or Enabled with the addresses to ssh
+root@). When off, an Enable SSH switch opens a two-step pop-up: the risk,
+agreed to with "I understand the risk"; then the root password, typed
+twice and sent to ozark-net on stdin, and Enable SSH. Cancel leaves SSH off
+and the switch flips back. When on, Disable SSH turns it off in one tap.
+Switch: drawn again when it's set from code (it kept showing the old
+state).
+---
+ include/app/pages/network_settings.hpp |  14 +-
+ src/app/pages/network_settings.cpp     | 186 ++++++++++++++++++++++++-
+ src/app/widgets/switch.cpp             |   1 +
+ 3 files changed, 199 insertions(+), 2 deletions(-)
+
+diff --git a/include/app/pages/network_settings.hpp b/include/app/pages/network_settings.hpp
+index 13f1c7f..0714fe8 100644
+--- a/include/app/pages/network_settings.hpp
++++ b/include/app/pages/network_settings.hpp
+@@ -5,6 +5,8 @@
+ #include <QMap>
+ #include <QtWidgets>
+ 
++#include "app/widgets/dialog.hpp"
++
+ class Arbiter;
+ class Selector;
+ class Switch;
+@@ -31,7 +33,8 @@ class NetworkSettingsTab : public QWidget {
+     QPushButton *apply_button(const QString &text, std::function<void()> apply);
+ 
+     // Runs ozark-net; done(ok, message) gets stderr's last line on failure
+-    void run(const QStringList &args, std::function<void(bool, const QString &)> done);
++    void run(const QStringList &args, std::function<void(bool, const QString &)> done,
++             const QByteArray &input = QByteArray());
+     void refresh();
+     void show_status(const QMap<QString, QString> &status);
+     void fill_fields(const QMap<QString, QString> &status);
+@@ -45,6 +48,8 @@ class NetworkSettingsTab : public QWidget {
+     void join_wifi();
+     void forget_wifi();
+     void report_wifi(bool ok, const QString &message);
++    void open_ssh_wizard();
++    void report_ssh(bool ok, const QString &message);
+ 
+     Arbiter &arbiter;
+     QTimer *timer;
+@@ -69,6 +74,13 @@ class NetworkSettingsTab : public QWidget {
+     QStringList wifi_saved_list;
+     QLabel *wifi_result;
+ 
++    QLabel *ssh_state;
++    QWidget *ssh_enable_row;
++    Switch *ssh_enabled;
++    QPushButton *ssh_disable;
++    QLabel *ssh_result;
++    QPointer<Dialog> ssh_wizard;
++
+     QLabel *ethernet_state;
+     Selector *ethernet_mode;
+     QWidget *static_rows;
+diff --git a/src/app/pages/network_settings.cpp b/src/app/pages/network_settings.cpp
+index 7e8114e..ac68fe6 100644
+--- a/src/app/pages/network_settings.cpp
++++ b/src/app/pages/network_settings.cpp
+@@ -1,5 +1,7 @@
+ #include "app/arbiter.hpp"
+ #include "app/config.hpp"
++#include <QStackedWidget>
++
+ #include "app/widgets/dialog.hpp"
+ #include "app/widgets/selector.hpp"
+ #include "app/widgets/switch.hpp"
+@@ -246,11 +248,49 @@ QWidget *NetworkSettingsTab::settings_widget()
+     layout->addWidget(this->row("SIM PIN", this->pin, true));
+     layout->addWidget(this->apply_button("Apply LTE settings", [this] { this->apply_lte(); }), 0, Qt::AlignRight);
+ 
++
++    // SSH: off until turned on through a wizard (the risk, then a root
++    // password); turned off with one tap
++    layout->addWidget(Session::Forge::br());
++    layout->addWidget(this->heading("SSH"));
++    this->ssh_state = new QLabel(widget);
++    this->ssh_state->setWordWrap(true);
++    layout->addWidget(this->row("Status", this->ssh_state, true));
++    this->ssh_enable_row = new QWidget(widget);
++    auto enable_layout = new QVBoxLayout(this->ssh_enable_row);
++    enable_layout->setContentsMargins(0, 0, 0, 0);
++    this->ssh_enabled = new Switch(this->ssh_enable_row);
++    this->ssh_enabled->scale(scale);
++    connect(this->ssh_enabled, &Switch::stateChanged, [this](bool on) {
++        if (this->loading || !on)
++            return;
++        this->open_ssh_wizard();
++    });
++    enable_layout->addWidget(this->row("Enable SSH", this->ssh_enabled));
++    layout->addWidget(this->ssh_enable_row);
++    this->ssh_disable = new QPushButton("Disable SSH", widget);
++    this->ssh_disable->setFont(font14);
++    this->buttons.append(this->ssh_disable);
++    connect(this->ssh_disable, &QPushButton::clicked, [this] {
++        this->set_busy(true, true);
++        this->run({"ssh", "no"}, [this](bool ok, const QString &message) {
++            this->set_busy(false, true);
++            this->report_ssh(ok, ok ? QString("SSH is disabled.") : message);
++            this->refresh();
++        });
++    });
++    layout->addWidget(this->ssh_disable, 0, Qt::AlignRight);
++    this->ssh_result = new QLabel(widget);
++    this->ssh_result->setWordWrap(true);
++    this->ssh_result->setFont(font11);
++    this->ssh_result->hide();
++    layout->addWidget(this->ssh_result);
+     layout->addStretch();
+     return widget;
+ }
+ 
+-void NetworkSettingsTab::run(const QStringList &args, std::function<void(bool, const QString &)> done)
++void NetworkSettingsTab::run(const QStringList &args, std::function<void(bool, const QString &)> done,
++                             const QByteArray &input)
+ {
+     auto process = new QProcess(this);
+     connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+@@ -267,6 +307,10 @@ void NetworkSettingsTab::run(const QStringList &args, std::function<void(bool, c
+         }
+     });
+     process->start(kTool, args);
++    // A secret goes on stdin, never the command line (any process can read that)
++    if (!input.isEmpty())
++        process->write(input);
++    process->closeWriteChannel();
+ }
+ 
+ void NetworkSettingsTab::refresh()
+@@ -348,6 +392,26 @@ void NetworkSettingsTab::show_status(const QMap<QString, QString> &s)
+         this->wifi_saved->set_current(saved.contains(current) ? current : saved.value(0));
+     }
+ 
++    const bool ssh_on = s.value("ssh.enabled") == "yes";
++    if (!ssh_on) {
++        this->ssh_state->setText("Disabled");
++    }
++    else if (s.value("ssh.running") == "active") {
++        const QStringList addresses = s.value("ssh.addresses").split(' ', Qt::SkipEmptyParts);
++        this->ssh_state->setText(addresses.isEmpty() ? QString("Enabled, waiting for an address")
++                                                     : QString("Enabled: ssh root@%1").arg(addresses.join(" or root@")));
++    }
++    else {
++        this->ssh_state->setText("Enabled, but the server isn't running");
++    }
++    this->ssh_enable_row->setVisible(!ssh_on);
++    this->ssh_disable->setVisible(ssh_on);
++    if (!this->busy && !this->ssh_wizard) {
++        this->loading = true;
++        this->ssh_enabled->setChecked(false);
++        this->loading = false;
++    }
++
+     const QString link = s.value("ethernet.link");
+     if (link == "none")
+         this->ethernet_state->setText("No Ethernet port");
+@@ -582,3 +646,123 @@ void NetworkSettingsTab::report_wifi(bool ok, const QString &message)
+     this->wifi_result->setStyleSheet(ok ? QString() : QString("color: %1;").arg(this->arbiter.theme().scheme().error.name()));
+     this->wifi_result->setVisible(!message.isEmpty());
+ }
++
++// Enabling SSH: the risk, agreed to; then a root password, and Enable SSH.
++// Closing it early leaves SSH as it was.
++void NetworkSettingsTab::open_ssh_wizard()
++{
++    const double scale = this->arbiter.layout().scale;
++    const QFont body_font = this->arbiter.forge().font(13);
++    auto dialog = new Dialog(this->arbiter, true, this->arbiter.window());
++    dialog->setAttribute(Qt::WA_DeleteOnClose);
++    dialog->set_title("Enable SSH");
++    this->ssh_wizard = dialog;
++    connect(dialog, &QObject::destroyed, this, [this] {
++        this->ssh_wizard = nullptr;
++        this->refresh();  // the switch back off, unless it was enabled
++    });
++
++    auto steps = new QStackedWidget(dialog);
++
++    // 1: the risk
++    auto risk = new QWidget(steps);
++    auto risk_layout = new QVBoxLayout(risk);
++    risk_layout->setContentsMargins(0, 0, 0, 0);
++    risk_layout->setSpacing(int(12 * scale));
++    auto warning = new QLabel(
++        "SSH lets anyone who knows the root password control this radio completely, from any device on "
++        "its hotspot or on the same network: they can change or delete anything, including what keeps it "
++        "safe to use while driving.\n\n"
++        "Use a password no one can guess, and disable SSH when you're done with it.", risk);
++    warning->setWordWrap(true);
++    warning->setFont(body_font);
++    warning->setMinimumWidth(int(640 * scale));
++    risk_layout->addWidget(warning);
++    risk_layout->addStretch();
++    auto agree = new QPushButton("I understand the risk", risk);
++    agree->setFont(this->arbiter.forge().font(14));
++    agree->setProperty("md", "filled");
++    risk_layout->addWidget(agree, 0, Qt::AlignRight);
++    steps->addWidget(risk);
++
++    // 2: the root password
++    auto password_step = new QWidget(steps);
++    auto password_layout = new QVBoxLayout(password_step);
++    password_layout->setContentsMargins(0, 0, 0, 0);
++    password_layout->setSpacing(int(12 * scale));
++    auto ask = new QLabel("Set the root password SSH will ask for (at least 8 characters). It replaces "
++                          "any password set before.", password_step);
++    ask->setWordWrap(true);
++    ask->setFont(body_font);
++    password_layout->addWidget(ask);
++    auto password = new TextEntry(this->arbiter, "Root password", TextEntry::Password, password_step);
++    password->set_placeholder("Root password");
++    password->setProperty("md", "chip");
++    password_layout->addWidget(password);
++    auto again = new TextEntry(this->arbiter, "The root password again", TextEntry::Password, password_step);
++    again->set_placeholder("Again");
++    again->setProperty("md", "chip");
++    password_layout->addWidget(again);
++    auto error = new QLabel(password_step);
++    error->setWordWrap(true);
++    error->setFont(this->arbiter.forge().font(11));
++    error->setStyleSheet(QString("color: %1;").arg(this->arbiter.theme().scheme().error.name()));
++    error->hide();
++    password_layout->addWidget(error);
++    password_layout->addStretch();
++    auto enable = new QPushButton("Enable SSH", password_step);
++    enable->setFont(this->arbiter.forge().font(14));
++    enable->setProperty("md", "filled");
++    password_layout->addWidget(enable, 0, Qt::AlignRight);
++    steps->addWidget(password_step);
++
++    connect(agree, &QPushButton::clicked, steps, [steps] { steps->setCurrentIndex(1); });
++
++    auto fail = [error, enable](const QString &message) {
++        error->setText(message);
++        error->show();
++        enable->setEnabled(true);
++    };
++    connect(enable, &QPushButton::clicked, dialog, [this, dialog, password, again, enable, error, fail] {
++        const QString pw = password->value();
++        if (pw.size() < 8) {
++            fail("The root password needs at least 8 characters.");
++            return;
++        }
++        if (pw != again->value()) {
++            fail("The two passwords don't match.");
++            return;
++        }
++        error->hide();
++        enable->setEnabled(false);
++        QPointer<Dialog> alive(dialog);
++        this->run({"password"}, [this, alive, fail](bool ok, const QString &message) {
++            if (!ok) {
++                if (alive)
++                    fail(message);
++                return;
++            }
++            this->run({"ssh", "yes"}, [this, alive, fail](bool ok, const QString &message) {
++                if (!ok) {
++                    if (alive)
++                        fail(message);
++                    return;
++                }
++                this->report_ssh(true, "SSH is enabled.");
++                if (alive)
++                    alive->close();
++            });
++        }, pw.toUtf8() + '\n');
++    });
++
++    dialog->set_body(steps);
++    dialog->set_cancel_text("Cancel");
++    dialog->open();
++}
++
++void NetworkSettingsTab::report_ssh(bool ok, const QString &message)
++{
++    this->ssh_result->setText(message);
++    this->ssh_result->setStyleSheet(ok ? QString() : QString("color: %1;").arg(this->arbiter.theme().scheme().error.name()));
++    this->ssh_result->setVisible(!message.isEmpty());
++}
+diff --git a/src/app/widgets/switch.cpp b/src/app/widgets/switch.cpp
+index 7f8c759..d5fa5ab 100644
+--- a/src/app/widgets/switch.cpp
++++ b/src/app/widgets/switch.cpp
+@@ -84,6 +84,7 @@ void Switch::checkStateSet()
+ {
+     QAbstractButton::checkStateSet();
+     this->offset = this->end_offset(this->isChecked());
++    this->update();  // set from code (a setting that didn't take): draw it
+ }
+ 
+ void Switch::nextCheckState()
+-- 
+2.43.0
+

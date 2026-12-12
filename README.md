@@ -23,7 +23,7 @@ Ready-made images are on the [Releases](https://github.com/mycloudllc/OZARK-OS/r
 | `ozark-update.json`, `ozark-update-orangepi-3b.json` | The update feeds radios check (Pi 4, Orange Pi) |
 | `ozark-remote-<version>.apk` | The Ozark Remote phone app for Android ([remote/](remote/)) |
 
-Release images have no serial login, and SSH is off: Settings → Network → SSH turns it on once a root password is set there (both kept through updates). Dev images (below) have SSH on, with no password.
+Release images have no serial login, and SSH is off: Settings → Network → Enable SSH turns it on: it explains the risk, then asks for a root password (both kept through updates); Disable SSH turns it off. Dev images (below) have SSH on, with no password.
 
 ![hello-ozark at 800×480](branding/hello-ozark-preview.png)
 

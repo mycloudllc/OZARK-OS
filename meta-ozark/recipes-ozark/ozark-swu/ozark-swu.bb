@@ -11,7 +11,10 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda
 # Only the Raspberry Pi has the A/B layout
 COMPATIBLE_MACHINE = "^rpi$"
 
-SRC_URI = "file://sw-description file://ozark-install.sh"
+# meta-swupdate reads sw-description from S (${WORKDIR}/${PN}) since its
+# 2026-12-07 change, so it's unpacked there; the install script is packed
+# into the .swu from wherever the fetcher put it
+SRC_URI = "file://sw-description;subdir=${PN} file://ozark-install.sh"
 
 inherit swupdate ozark-slots
 

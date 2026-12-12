@@ -1,0 +1,21 @@
+# Every layer pinned to an exact commit, so an upstream change can't break a
+# build without warning (meta-swupdate's scarthgap branch changed on
+# 2026-12-07 and broke ozark-swu). kas reads this file by itself, beside
+# ozark-rpi4.yml.
+#
+# To move to newer commits: ./scripts/build.sh lock, build, and commit this
+# file if the build works.
+header:
+  version: 14
+overrides:
+  repos:
+    poky:
+      commit: 0096c7084e2bcfb9f136e827a7fe94920744ac6a
+    meta-openembedded:
+      commit: 4cfdccb464215941c86909ed2539908d6e264adb
+    meta-raspberrypi:
+      commit: 018d44467c4f09eb63f8ea5e86e85d755250cf89
+    meta-qt5:
+      commit: 916d37e38077850ff5a0ac4fce6f2a55ba5b2a86
+    meta-swupdate:
+      commit: 00af000c133ce529f8844f38b463bcb11b0f58d8

@@ -80,6 +80,7 @@ SRC_URI = " \
     file://0060-Vehicle-look.patch \
     file://0061-Overview-one-screen.patch \
     file://0062-Side-bar-page-names-at-the-side-bar-s-scale.patch \
+    file://0063-Settings-Restart-on-the-home-s-last-tile-not-in-Gene.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \

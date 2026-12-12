@@ -1,20 +1,20 @@
-From e827429bf8ac056b63fa32c66da4ccd3de9f1cd8 Mon Sep 17 00:00:00 2001
+From 8d053364f4da61768a31fc3105e7ad5b6cc7cf1d Mon Sep 17 00:00:00 2001
 From: Ozark-OS <dev@ozark.local>
 Date: Sat, 12 Dec 2026 00:09:14 -0600
-Subject: [PATCH] Side bar page names at the side bar's scale
+Subject: [PATCH 62/63] Side bar page names at the side bar's scale
 
 The name under the chosen page's icon was sized at 1x while the icons and
 the bar follow Layout > Side Bar Scale, so below 1 the names (Overview,
 Accessories) hung over the bar's edges.
 ---
- src/app/window.cpp | 12 +++++++++---
- 1 file changed, 9 insertions(+), 3 deletions(-)
+ src/app/window.cpp | 16 +++++++++++++---
+ 1 file changed, 13 insertions(+), 3 deletions(-)
 
 diff --git a/src/app/window.cpp b/src/app/window.cpp
-index b74c846..d2050e3 100644
+index b74c846..7a9aec0 100644
 --- a/src/app/window.cpp
 +++ b/src/app/window.cpp
-@@ -125,12 +125,18 @@ void Dash::init()
+@@ -125,16 +125,26 @@ void Dash::init()
          auto name = new QLabel(page->name() == "Android Auto" ? "Auto" : page->name());
          name->setAlignment(Qt::AlignHCenter);
          // A long name (Accessories) gets smaller rather than widening the rail:
@@ -36,6 +36,14 @@ index b74c846..d2050e3 100644
              bold.setPointSizeF(bold.pointSizeF() - 0.25);
              small.setPointSizeF(bold.pointSizeF());
          }
+         name->setFont(small);
++        // A little room each side, so the bar is never just as wide as the
++        // name (which then looks like it runs off it)
++        const int side = int(6 * this->arbiter.layout().scale * this->arbiter.layout().bar_scale);
++        name->setContentsMargins(side, 0, side, 0);
+         name->setVisible(false);
+         column->addWidget(name);
+         connect(button, &QPushButton::toggled, name, &QLabel::setVisible);
 -- 
 2.43.0
 

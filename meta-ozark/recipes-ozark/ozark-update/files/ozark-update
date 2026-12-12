@@ -293,14 +293,23 @@ install() {
     kill "$progress_pid" 2>/dev/null
 
     if [ "$rc" -ne 0 ] || [ ! -f "$boot/tryboot.txt" ]; then
+        # Keep the whole log where it outlives a restart
+        mkdir -p "$state_dir" && cp "$run/install.log" "$state_dir/last-install.log" 2>/dev/null
         log=$run/errors
-        grep -F '[ERROR]' "$run/install.log" > "$log"
-        if grep -q 'rsa_verify\|verify_final\|DigestVerify' "$log"; then
+        # SWUpdate ends every failure with the same line ("Image invalid or
+        # corrupted. Not installing ..." or, newer, "Error happened. Not
+        # installing ..."), whatever went wrong: look past it for the cause
+        grep -F '[ERROR]' "$run/install.log" | grep -v 'Not installing' > "$log"
+        if grep -q 'rsa_verify\|verify_final\|DigestVerify\|Signature verification' "$log"; then
             why="This update isn't signed with this radio's key"
-        elif grep -q 'orrupt\|HASH mismatch\|hash mismatch\|invalid or corrupted' "$log"; then
+        elif grep -q 'HASH mismatch\|hash mismatch\|Checksum WRONG' "$log"; then
             why="The update file is damaged"
-        elif grep -q 'ardware\|hwrevision' "$log"; then
+        elif grep -q 'ardware\|hwrevision\|Compatible SW not found' "$log"; then
             why="This update is for different hardware"
+        elif grep -q 'scripts failed' "$log"; then
+            # The script's own message, if it gave one
+            msg=$(grep -i "can't install\|No boot partition" "$run/install.log" | head -n 1 | sed 's/.*\] *//; s/^.*: //')
+            why="The install script stopped${msg:+: $msg}"
         else
             why=$(grep -v 'endupdate\|image_write' "$log" | head -n 1 | sed 's/.*ERROR [^:]*: [^:]*: [0-9]* : //; s/.*\[ERROR\][^:]*: *//')
             why=${why:-SWUpdate exit code $rc}

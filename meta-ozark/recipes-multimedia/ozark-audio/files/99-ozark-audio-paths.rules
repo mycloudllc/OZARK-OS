@@ -1,0 +1,2 @@
+# Ozark OS: set the RK809's playback and capture paths when the card appears
+SUBSYSTEM=="sound", ACTION=="add", KERNEL=="controlC*", RUN+="/usr/libexec/ozark-audio-paths %n"

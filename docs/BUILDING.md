@@ -26,7 +26,7 @@ ozark-os/
 │   ├── recipes-qt/hello-ozark/              The hello-world app + systemd unit
 │   ├── recipes-dash/                        OpenDash, OpenAuto, aasdk and their libraries
 │   ├── recipes-kf5/                         BluezQt + extra-cmake-modules (for Dash's Bluetooth)
-│   ├── recipes-multimedia/                  ozark-audio (PulseAudio setup), ozark-eq10 (equalizer)
+│   ├── recipes-multimedia/                  ozark-audio (PipeWire setup), ozark-eq10 (equalizer)
 │   ├── recipes-connectivity/bluez5/         Bluetooth name, class, start without adapter
 │   ├── recipes-ozark/ozark-lightd/          Lighting controller service (source in lighting/daemon)
 │   ├── recipes-ozark/ozark-update/          Software updates (Settings > Update), ozark-swu: the .swu
@@ -126,9 +126,15 @@ Ozark additions to Dash (patches `0001`–`0011` in `recipes-dash/opendash/files
 | Volume changes no longer block the UI | | 0010 |
 | **Settings > Lighting**: lighting controller status, port override, strip setup | | 0011 |
 
-The audio side (`recipes-multimedia/ozark-audio`, `ozark-eq10`): one system-wide PulseAudio
-with Bluetooth phone audio (A2DP music, HFP calls via oFono), and the equalizer as a LADSPA
-filter in front of the output (sink `ozark_eq`) that Dash drives over PulseAudio's D-Bus.
+The audio side (`recipes-multimedia/ozark-audio`, `ozark-eq10`): one system-wide PipeWire
+with WirePlumber and its PulseAudio server (at `/run/pulse/native`, for Dash, OpenAuto and
+RtAudio). The equalizer is a filter-chain running the ozark-eq10 LADSPA plugin, the default
+output (sink `ozark_eq`), which Dash drives with `pw-cli set-param`. The Orange Pi 3B's onboard
+mic (`alsa_input.rk809`) is the default input. Bluetooth is PipeWire's own: the radio is an
+A2DP sink and the phone's hands-free unit (HFP, native backend, no oFono), so the phone's music
+and the caller's voice play to the default output and the mic goes to the phone. Everything
+runs at 48 kHz. The Broadcom adapters' call audio (SCO) is routed over HCI at boot
+(`recipes-connectivity/bluez5`, `ozark-bt-sco`).
 BlueZ (`recipes-connectivity/bluez5`): the unit is **TrailCommand Radio** (`files/main.conf`),
 car-audio device class, and `bluetoothd` starts even before an adapter appears.
 

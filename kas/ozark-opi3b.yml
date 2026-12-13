@@ -42,6 +42,7 @@ repos:
     layers:
       meta-oe:
       meta-python:
+      meta-multimedia:
 
   meta-arm:
     url: https://git.yoctoproject.org/meta-arm

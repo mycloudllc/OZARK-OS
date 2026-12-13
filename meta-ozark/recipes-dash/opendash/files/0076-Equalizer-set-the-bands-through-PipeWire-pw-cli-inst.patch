@@ -1,0 +1,125 @@
+From ba372d436cc3464d435a3c734a8153c3880a2bf4 Mon Sep 17 00:00:00 2001
+From: Ozark <ozark@localhost>
+Date: Sun, 13 Dec 2026 17:01:28 -0600
+Subject: [PATCH] Equalizer: set the bands through PipeWire (pw-cli) instead of
+ PulseAudio's D-Bus
+
+Ozark OS's sound now runs on PipeWire, where the equalizer is a filter-chain
+node (ozark_eq) running the same ozark-eq10 plugin. PipeWire has no
+equivalent of PulseAudio's module-dbus-protocol, so the bands and preamp go
+through 'pw-cli set-param ozark_eq Props'. pw-cli exits 0 on failure, so
+its stderr is checked; a failure is retried as before.
+---
+ src/app/pages/equalizer.cpp | 68 ++++++++++++++-----------------------
+ 1 file changed, 25 insertions(+), 43 deletions(-)
+
+diff --git a/src/app/pages/equalizer.cpp b/src/app/pages/equalizer.cpp
+index d967b8c..85e4bcd 100644
+--- a/src/app/pages/equalizer.cpp
++++ b/src/app/pages/equalizer.cpp
+@@ -1,15 +1,11 @@
+ #include <algorithm>
+ 
+-#include <QDBusArgument>
+-#include <QDBusConnection>
+-#include <QDBusMessage>
+-#include <QDBusObjectPath>
+-#include <QDBusVariant>
+ #include <QHBoxLayout>
+ #include <QButtonGroup>
+ #include <QLabel>
+ #include <QPainter>
+ #include <QPainterPath>
++#include <QProcess>
+ #include <QStyle>
+ #include <QStyleOptionSlider>
+ #include <QPushButton>
+@@ -31,9 +27,13 @@ constexpr int kBands = 10;
+ constexpr int kRange = 12;  // dB either way, as the filter allows
+ const char *kBandNames[kBands] = {"31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"};
+ 
+-// PulseAudio's D-Bus server (module-dbus-protocol) and the equalizer sink
+-const char *kPulseAddress = "unix:path=/run/pulse/dbus-socket";
++// PipeWire's equalizer (a filter-chain running ozark-eq10, see
++// /etc/pipewire/pipewire.conf.d/10-ozark.conf): its node, and the plugin's
++// controls, 31 Hz .. 16 kHz then the preamp
+ const char *kSinkName = "ozark_eq";
++const char *kControls[kBands] = {"31 Hz", "62 Hz", "125 Hz", "250 Hz", "500 Hz",
++                                 "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz"};
++const char *kPreamp = "Preamp (dB)";
+ 
+ const QString kCustom = "Custom";
+ // dB per band, 31 Hz .. 16 kHz
+@@ -380,8 +380,7 @@ void EqualizerTab::apply()
+         return;
+     }
+ 
+-    // Reconnect next time: PulseAudio may have restarted
+-    QDBusConnection::disconnectFromPeer("ozark-equalizer");
++    // Again shortly: PipeWire may be (re)starting
+     if (this->retries++ < 10) {
+         this->retry_timer->start();
+         return;
+@@ -393,42 +392,25 @@ void EqualizerTab::apply()
+ 
+ bool EqualizerTab::send(const QVector<int> &gains, QString &error) const
+ {
+-    QDBusConnection pulse = QDBusConnection::connectToPeer(kPulseAddress, "ozark-equalizer");
+-    if (!pulse.isConnected()) {
+-        error = pulse.lastError().message();
++    // The ten bands, then the preamp. Lower the preamp by the largest boost so
++    // a boosted band can't clip.
++    QStringList params;
++    for (int i = 0; i < kBands && i < gains.size(); i++)
++        params << QString("\"eq:%1\" %2").arg(kControls[i]).arg(gains[i]);
++    params << QString("\"eq:%1\" %2").arg(kPreamp).arg(-std::max(0, *std::max_element(gains.begin(), gains.end())));
++
++    // pw-cli finds the node by name; it exits 0 even on failure, with
++    // "Error: ..." on stderr
++    QProcess pw;
++    pw.start("pw-cli", {"set-param", kSinkName, "Props", QString("{ params = [ %1 ] }").arg(params.join(' '))});
++    if (!pw.waitForFinished(2000)) {
++        pw.kill();
++        error = pw.error() == QProcess::FailedToStart ? "pw-cli isn't installed" : "PipeWire didn't answer";
+         return false;
+     }
+-
+-    QDBusMessage find = QDBusMessage::createMethodCall(QString(), "/org/pulseaudio/core1", "org.PulseAudio.Core1", "GetSinkByName");
+-    find << QString(kSinkName);
+-    const QDBusMessage found = pulse.call(find, QDBus::Block, 2000);
+-    if (found.type() == QDBusMessage::ErrorMessage) {
+-        error = found.errorMessage();
+-        return false;
+-    }
+-    const QString sink = found.arguments().value(0).value<QDBusObjectPath>().path();
+-
+-    // Controls: the ten bands, then the preamp. Lower the preamp by the largest
+-    // boost so a boosted band can't clip.
+-    QList<double> controls;
+-    for (int db : gains)
+-        controls.append(db);
+-    controls.append(-std::max(0, *std::max_element(gains.begin(), gains.end())));
+-    QList<bool> use_default;
+-    for (int i = 0; i < controls.size(); i++)
+-        use_default.append(false);
+-
+-    QDBusArgument parameters;
+-    parameters.beginStructure();
+-    parameters << controls << use_default;
+-    parameters.endStructure();
+-
+-    QDBusMessage set = QDBusMessage::createMethodCall(QString(), sink, "org.freedesktop.DBus.Properties", "Set");
+-    set << QString("org.PulseAudio.Ext.Ladspa1") << QString("AlgorithmParameters")
+-        << QVariant::fromValue(QDBusVariant(QVariant::fromValue(parameters)));
+-    const QDBusMessage reply = pulse.call(set, QDBus::Block, 2000);
+-    if (reply.type() == QDBusMessage::ErrorMessage) {
+-        error = reply.errorMessage();
++    const QString err = QString::fromUtf8(pw.readAllStandardError()).trimmed();
++    if (pw.exitCode() != 0 || err.contains("Error")) {
++        error = err.isEmpty() ? QString("pw-cli exited with %1").arg(pw.exitCode()) : err;
+         return false;
+     }
+     return true;
+-- 
+2.43.0
+

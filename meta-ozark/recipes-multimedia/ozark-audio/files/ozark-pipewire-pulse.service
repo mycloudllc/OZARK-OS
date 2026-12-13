@@ -1,0 +1,22 @@
+[Unit]
+Description=PipeWire PulseAudio server (system-wide)
+Documentation=man:pipewire-pulse(1)
+# PipeWire ships system units for itself and WirePlumber, not for its
+# PulseAudio server: this one serves Dash, OpenAuto, RtAudio, parec and pactl
+# at /run/pulse/native, where the old system-wide PulseAudio was.
+Requires=pipewire.service
+After=pipewire.service wireplumber.service
+
+[Service]
+Type=simple
+User=pipewire
+ExecStart=/usr/bin/pipewire-pulse
+Environment=PIPEWIRE_RUNTIME_DIR=/run/pipewire
+Environment=PULSE_RUNTIME_PATH=/run/pulse
+RuntimeDirectory=pulse
+RuntimeDirectoryMode=0755
+AmbientCapabilities=CAP_SYS_NICE
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

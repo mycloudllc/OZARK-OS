@@ -1,6 +1,6 @@
 [Unit]
 Description=OpenDash head unit UI
-After=systemd-udevd.service systemd-user-sessions.service psplash-start.service bluetooth.service ozark-pulseaudio.service ozark-hotspot-setup.service
+After=systemd-udevd.service systemd-user-sessions.service psplash-start.service bluetooth.service ozark-pipewire-pulse.service ozark-hotspot-setup.service
 Wants=bluetooth.service
 Conflicts=getty@tty1.service
 

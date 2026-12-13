@@ -157,7 +157,7 @@ kas/                    kas build configs (Pi 4, dev add-on, 7" display, QEMU, s
 meta-ozark/             The Yocto layer: distro, image, Dash/OpenAuto recipes and patches, services
   recipes-dash/         OpenDash, OpenAuto, aasdk and their libraries (patches in */files/)
   recipes-connectivity/ ozark-hotspot, ozark-network, USB Wi-Fi firmware, BlueZ setup
-  recipes-multimedia/   ozark-audio (PulseAudio), ozark-eq10 (equalizer)
+  recipes-multimedia/   ozark-audio (PipeWire), ozark-eq10 (equalizer)
   recipes-ozark/        ozark-lightd (lighting daemon), ozark-modulesd, ozark-logs, ozark-update, ozark-data, ozark-swu
   recipes-devtools/     python3-esptool (writes ESP32 firmware over USB)
   recipes-support/      SWUpdate configuration (signed updates, no U-Boot)
@@ -263,9 +263,15 @@ Ozark additions to Dash (patches `0001`–`0011` in `recipes-dash/opendash/files
 | Volume changes no longer block the UI | | 0010 |
 | **Settings > Lighting**: lighting controller status, port override, strip setup | | 0011 |
 
-The audio side (`recipes-multimedia/ozark-audio`, `ozark-eq10`): one system-wide PulseAudio
-with Bluetooth phone audio (A2DP music, HFP calls via oFono), and the equalizer as a LADSPA
-filter in front of the output (sink `ozark_eq`) that Dash drives over PulseAudio's D-Bus.
+The audio side (`recipes-multimedia/ozark-audio`, `ozark-eq10`): one system-wide PipeWire
+with WirePlumber and its PulseAudio server (at `/run/pulse/native`, for Dash, OpenAuto and
+RtAudio). The equalizer is a filter-chain running the ozark-eq10 LADSPA plugin, the default
+output (sink `ozark_eq`), which Dash drives with `pw-cli set-param`. The Orange Pi 3B's onboard
+mic (`alsa_input.rk809`) is the default input. Bluetooth is PipeWire's own: the radio is an
+A2DP sink and the phone's hands-free unit (HFP, native backend, no oFono), so the phone's music
+and the caller's voice play to the default output and the mic goes to the phone. Everything
+runs at 48 kHz. The Broadcom adapters' call audio (SCO) is routed over HCI at boot
+(`recipes-connectivity/bluez5`, `ozark-bt-sco`).
 BlueZ (`recipes-connectivity/bluez5`): the unit is **TrailCommand Radio** (`files/main.conf`),
 car-audio device class, and `bluetoothd` starts even before an adapter appears.
 
@@ -399,7 +405,7 @@ OpenAuto settings), `/var/lib/bluetooth`, `/var/lib/ozark-lightd` and the
 clock on the data partition (overlayfs). Files the system ships in those
 folders still come from the new version unless they were changed on the radio.
 
-- **ozark-image**: systemd, Qt 5 on EGLFS/KMS (no X11 or Wayland), PulseAudio and BlueZ.
+- **ozark-image**: systemd, Qt 5 on EGLFS/KMS (no X11 or Wayland), PipeWire and BlueZ.
 - **Boot**: psplash with the Ozark splash and a quiet kernel command line. Display modules load
   early so the splash appears fast, and a udev fix keeps psplash on fb0.
 - **Display**: `vc4-kms-dsi-waveshare-panel,8_0_inch` overlay by default. The `ili210x` touch
@@ -409,7 +415,7 @@ folders still come from the new version unless they were changed on the radio.
   in, serves 2.4 GHz on the same bridged network (`ozarkap`).
 - **ozark-network**: the `ozark-net` CLI behind Settings → Network, `ozark-lte` (ModemManager),
   and NAT internet sharing.
-- **ozark-audio / ozark-eq10**: PulseAudio setup and a 10-band equalizer.
+- **ozark-audio / ozark-eq10**: PipeWire setup and a 10-band equalizer.
 - **ozark-lightd**: owns the link to the lighting controller, keeps each zone's look, analyses
   music for sync, and serves D-Bus to the lighting plugins ([lighting/](lighting/)). For WLED it
   maps patterns to WLED effects and streams audio sync packets (network), or draws every LED

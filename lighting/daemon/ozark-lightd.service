@@ -1,6 +1,6 @@
 [Unit]
 Description=Ozark lighting controller (org.ozark.Lighting1)
-After=dbus.service ozark-pulseaudio.service
+After=dbus.service ozark-pipewire-pulse.service
 
 [Service]
 Type=dbus

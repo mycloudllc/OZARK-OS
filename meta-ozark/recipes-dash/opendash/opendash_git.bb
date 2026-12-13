@@ -93,6 +93,7 @@ SRC_URI = " \
     file://0073-Settings-every-page-as-cards-like-the-Network-page-a.patch \
     file://0074-Android-Auto-fills-its-page-when-the-phone-connects-.patch \
     file://0075-Update-Modules-only-recognised-modules-each-with-its.patch \
+    file://0076-Equalizer-set-the-bands-through-PipeWire-pw-cli-inst.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \
@@ -207,6 +208,7 @@ CAMERA_GST = " \
 "
 
 RDEPENDS:${PN} += " \
+    pipewire-tools \
     ozark-display \
     qtbase-plugins \
     qtdeclarative-qmlplugins \

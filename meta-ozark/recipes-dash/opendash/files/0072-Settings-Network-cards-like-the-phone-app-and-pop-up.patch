@@ -1,0 +1,1612 @@
+From adac7f3a225b61e01c1c36fab4a5504ed29006eb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 12 Dec 2026 19:57:02 -0600
+Subject: [PATCH] Settings > Network: cards like the phone app, and pop-ups for
+ changes
+
+The page is cards now, as in Ozark Remote: Internet (Online via Wi-Fi, and
+which), Wi-Fi, Hotspot, LTE, Ethernet (with a port) and SSH, each a title,
+a status and a line of detail. Use Wi-Fi and Use LTE switch at once.
+Changes are pop-ups with Save: Saving... with a spinner, closed when done,
+or the error beside Save.
+
+Join a network: a pop-up of the networks in range (signal, padlock, Saved
+or Connected); tap one, and the keyboard asks for its password with Join.
+Joining... with a spinner; then Connected with Done, or the error with Try
+again and Other networks. A refused password brings the keyboard back to
+enter it again. A saved network joins with its saved password. Saved
+networks lists them, each with Forget.
+
+Dialog: a body's minimum size counts when it's sized.
+---
+ assets/icons/lock.svg                  |    4 +
+ assets/resources.qrc                   |    1 +
+ include/app/pages/network_settings.hpp |   78 +-
+ src/app/pages/network_settings.cpp     | 1276 ++++++++++++++++--------
+ src/app/widgets/dialog.cpp             |    3 +-
+ 5 files changed, 907 insertions(+), 455 deletions(-)
+ create mode 100644 assets/icons/lock.svg
+
+diff --git a/assets/icons/lock.svg b/assets/icons/lock.svg
+new file mode 100644
+index 0000000..dcb6999
+--- /dev/null
++++ b/assets/icons/lock.svg
+@@ -0,0 +1,4 @@
++<svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 0 24 24" width="24">
++    <path fill="none" d="M0 0h24v24H0z"/>
++    <path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/>
++</svg>
+diff --git a/assets/resources.qrc b/assets/resources.qrc
+index 99cf82e..40ea55a 100644
+--- a/assets/resources.qrc
++++ b/assets/resources.qrc
+@@ -50,6 +50,7 @@
+         <file>icons/arrow_left.svg</file>
+         <file>icons/arrow_right.svg</file>
+         <file>icons/wifi.svg</file>
++        <file>icons/lock.svg</file>
+         <file>icons/widgets.svg</file>
+         <file>icons/refresh.svg</file>
+         <file>icons/developer_board.svg</file>
+diff --git a/include/app/pages/network_settings.hpp b/include/app/pages/network_settings.hpp
+index f4ba755..cbd4e98 100644
+--- a/include/app/pages/network_settings.hpp
++++ b/include/app/pages/network_settings.hpp
+@@ -28,51 +28,61 @@ class NetworkSettingsTab : public QWidget {
+ 
+    private:
+     QWidget *settings_widget();
+-    QWidget *row(const QString &label, QWidget *control, bool stretch = false);
+-    QLabel *heading(const QString &text);
+-    QPushButton *apply_button(const QString &text, std::function<void()> apply);
++    // A Material card: a small title, optionally a control at its right
++    QFrame *card(QVBoxLayout *page, const QString &title, QWidget *control = nullptr);
++    QLabel *headline(QWidget *parent);
++    QLabel *detail(QWidget *parent);
++    QPushButton *action(const QString &text, QWidget *parent, std::function<void()> clicked,
++                        const char *md = "tonal");
++    QPixmap icon(const QString &name, const QColor &color, int size) const;
+ 
+     // Runs ozark-net; done(ok, message) gets stderr's last line on failure
+     void run(const QStringList &args, std::function<void(bool, const QString &)> done,
+              const QByteArray &input = QByteArray());
++    // The same, with stdout
++    void capture(const QStringList &args, std::function<void(bool, const QString &, const QString &)> done);
+     void refresh();
+     void show_status(const QMap<QString, QString> &status);
+-    void fill_fields(const QMap<QString, QString> &status);
+-    void set_busy(bool busy, bool wifi = false);  // wifi: no "Applying..." up top
+     void report(bool ok, const QString &message);
+ 
+-    void apply_hotspot();
+-    void apply_ethernet();
+-    void apply_lte();
+-    void find_networks();
+-    void join_wifi();
+-    void forget_wifi();
+-    void report_wifi(bool ok, const QString &message);
++    // A pop-up of fields with a Save button: save(done) runs it; it closes
++    // when done(true), and shows the message when done(false, message)
++    void form(const QString &title, QWidget *fields,
++              std::function<void(std::function<void(bool, const QString &)>)> save);
++    void open_join();
++    void open_saved();
++    void open_hotspot();
++    void open_lte();
++    void open_ethernet();
+     void open_ssh_wizard();
+     void report_ssh(bool ok, const QString &message);
+ 
+     Arbiter &arbiter;
+     QTimer *timer;
+-    bool filled = false;
+-    bool busy = false;
+     bool loading = false;
++    QMap<QString, QString> status;
+ 
+-    QLabel *hotspot_state;
+-    TextEntry *ssid;
+-    TextEntry *password;
+-    Selector *band;
+-    TextEntry *country;
+-    Switch *share;
+-    QString channel;
++    QLabel *internet_title;
++    QLabel *internet_detail;
++    QLabel *result;
+ 
+-    QLabel *wifi_state;
+-    QWidget *wifi_rows;
++    QLabel *wifi_title;
++    QLabel *wifi_detail;
+     Switch *wifi_enabled;
+-    TextEntry *wifi_ssid;
+-    TextEntry *wifi_password;
+-    Selector *wifi_saved;
++    QWidget *wifi_actions;
+     QStringList wifi_saved_list;
+-    QLabel *wifi_result;
++
++    QLabel *hotspot_title;
++    QLabel *hotspot_detail;
++    Switch *share;
++
++    QFrame *ethernet_card;
++    QLabel *ethernet_title;
++    QLabel *ethernet_detail;
++
++    QLabel *lte_title;
++    QLabel *lte_detail;
++    Switch *lte_enabled;
+ 
+     QLabel *ssh_state;
+     QPushButton *ssh_toggle;
+@@ -80,19 +90,5 @@ class NetworkSettingsTab : public QWidget {
+     QLabel *ssh_result;
+     QPointer<Dialog> ssh_wizard;
+ 
+-    QLabel *ethernet_state;
+-    Selector *ethernet_mode;
+-    QWidget *static_rows;
+-    TextEntry *ethernet_address;
+-    TextEntry *ethernet_gateway;
+-    TextEntry *ethernet_dns;
+-
+-    QLabel *lte_state;
+-    Switch *lte_enabled;
+-    TextEntry *apn;
+-    TextEntry *pin;
+-
+-    QLabel *internet;
+-    QLabel *result;
+     QList<QPushButton *> buttons;
+ };
+diff --git a/src/app/pages/network_settings.cpp b/src/app/pages/network_settings.cpp
+index 6f3d3de..3a51856 100644
+--- a/src/app/pages/network_settings.cpp
++++ b/src/app/pages/network_settings.cpp
+@@ -1,6 +1,7 @@
+ #include "app/arbiter.hpp"
+ #include "app/config.hpp"
+ #include <QStackedWidget>
++#include <QSvgRenderer>
+ 
+ #include "app/widgets/dialog.hpp"
+ #include "app/widgets/selector.hpp"
+@@ -28,6 +29,54 @@ QString interface_name(const QString &iface)
+         return "Wi-Fi";
+     return iface;
+ }
++
++// A turning arc, while something runs
++class Spinner : public QWidget {
++   public:
++    Spinner(const QColor &color, int size, QWidget *parent = nullptr)
++        : QWidget(parent), color(color)
++    {
++        this->setFixedSize(size, size);
++        auto timer = new QTimer(this);
++        connect(timer, &QTimer::timeout, this, [this] {
++            this->angle = (this->angle + 12) % 360;
++            this->update();
++        });
++        timer->start(30);
++    }
++
++   protected:
++    void paintEvent(QPaintEvent *) override
++    {
++        QPainter p(this);
++        p.setRenderHint(QPainter::Antialiasing);
++        const int w = qMax(3, this->width() / 10);
++        QPen pen(this->color, w);
++        pen.setCapStyle(Qt::RoundCap);
++        p.setPen(pen);
++        const QRectF r = QRectF(this->rect()).adjusted(w, w, -w, -w);
++        p.drawArc(r, -this->angle * 16, 270 * 16);
++    }
++
++   private:
++    QColor color;
++    int angle = 0;
++};
++
++// A tappable list row: whatever's laid out in it ignores taps itself
++QPushButton *list_row(QWidget *parent, int height)
++{
++    auto row = new QPushButton(parent);
++    row->setProperty("md", "chip");
++    row->setMinimumHeight(height);
++    return row;
++}
++
++void pass_taps(QWidget *row)
++{
++    for (auto child : row->findChildren<QWidget *>())
++        child->setAttribute(Qt::WA_TransparentForMouseEvents);
++}
+ }  // namespace
+ 
+ NetworkSettingsTab::NetworkSettingsTab(Arbiter &arbiter, QWidget *parent)
+@@ -62,223 +111,188 @@ void NetworkSettingsTab::hideEvent(QHideEvent *event)
+     this->timer->stop();
+ }
+ 
+-QWidget *NetworkSettingsTab::row(const QString &label, QWidget *control, bool stretch)
++QPixmap NetworkSettingsTab::icon(const QString &name, const QColor &color, int size) const
+ {
+-    auto widget = new QWidget(this);
+-    auto layout = new QHBoxLayout(widget);
+-    layout->addWidget(new QLabel(label, widget), 1);
+-    if (stretch)
+-        layout->addWidget(control, 1);
+-    else
+-        layout->addWidget(control, 1, Qt::AlignHCenter);
+-    return widget;
++    const int px = int(size * this->arbiter.layout().scale);
++    QPixmap pixmap(px, px);
++    pixmap.fill(Qt::transparent);
++    QPainter p(&pixmap);
++    QSvgRenderer(QString(":/icons/%1.svg").arg(name)).render(&p);
++    p.setCompositionMode(QPainter::CompositionMode_SourceIn);
++    p.fillRect(pixmap.rect(), color);
++    return pixmap;
+ }
+ 
+-QLabel *NetworkSettingsTab::heading(const QString &text)
++QFrame *NetworkSettingsTab::card(QVBoxLayout *page, const QString &title, QWidget *control)
+ {
+-    auto label = new QLabel(text, this);
+-    QFont font(label->font());
+-    font.setBold(true);
++    const double scale = this->arbiter.layout().scale;
++    auto frame = new QFrame(this);
++    frame->setProperty("md", "card");
++    auto layout = new QVBoxLayout(frame);
++    layout->setContentsMargins(int(20 * scale), int(14 * scale), int(20 * scale), int(16 * scale));
++    layout->setSpacing(int(6 * scale));
++    auto top = new QHBoxLayout();
++    top->setContentsMargins(0, 0, 0, 0);
++    auto label = new QLabel(title, frame);
++    label->setFont(this->arbiter.forge().font(12));
++    label->setStyleSheet(QString("color: %1;").arg(this->arbiter.theme().scheme().on_surface_variant.name()));
++    top->addWidget(label, 1);
++    if (control) {
++        control->setParent(frame);
++        top->addWidget(control, 0, Qt::AlignRight | Qt::AlignVCenter);
++    }
++    layout->addLayout(top);
++    page->addWidget(frame);
++    return frame;
++}
++
++QLabel *NetworkSettingsTab::headline(QWidget *parent)
++{
++    auto label = new QLabel(parent);
++    QFont font = this->arbiter.forge().font(18);
++    font.setWeight(QFont::DemiBold);
+     label->setFont(font);
++    label->setWordWrap(true);
++    parent->layout()->addWidget(label);
+     return label;
+ }
+ 
+-QPushButton *NetworkSettingsTab::apply_button(const QString &text, std::function<void()> apply)
++QLabel *NetworkSettingsTab::detail(QWidget *parent)
+ {
+-    auto button = new QPushButton(text, this);
++    auto label = new QLabel(parent);
++    label->setFont(this->arbiter.forge().font(12));
++    label->setWordWrap(true);
++    label->setStyleSheet(QString("color: %1;").arg(this->arbiter.theme().scheme().on_surface_variant.name()));
++    parent->layout()->addWidget(label);
++    return label;
++}
++
++QPushButton *NetworkSettingsTab::action(const QString &text, QWidget *parent, std::function<void()> clicked,
++                                        const char *md)
++{
++    auto button = new QPushButton(text, parent);
+     button->setFont(this->arbiter.forge().font(14));
+-    connect(button, &QPushButton::clicked, apply);
++    button->setProperty("md", md);
++    connect(button, &QPushButton::clicked, clicked);
+     this->buttons.append(button);
+     return button;
+ }
+ 
+ QWidget *NetworkSettingsTab::settings_widget()
+ {
+-    const QFont font14 = this->arbiter.forge().font(14);
+-    const QFont font11 = this->arbiter.forge().font(11);
+     const double scale = this->arbiter.layout().scale;
+-
+     auto widget = new QWidget(this);
+-    auto layout = new QVBoxLayout(widget);
++    auto page = new QVBoxLayout(widget);
++    page->setContentsMargins(int(4 * scale), int(4 * scale), int(4 * scale), int(12 * scale));
++    page->setSpacing(int(12 * scale));
+ 
+-    this->internet = new QLabel(widget);
+-    layout->addWidget(this->row("Internet", this->internet));
+-    this->result = new QLabel(widget);
+-    this->result->setWordWrap(true);
+-    this->result->setFont(font11);
++    // Internet: how the radio is online
++    auto internet = this->card(page, "Internet");
++    this->internet_title = this->headline(internet);
++    this->internet_detail = this->detail(internet);
++    this->result = this->detail(internet);
+     this->result->hide();
+-    layout->addWidget(this->result);
+ 
+-    // Hotspot
+-    layout->addWidget(Session::Forge::br());
+-    layout->addWidget(this->heading("Hotspot"));
+-    this->hotspot_state = new QLabel(widget);
+-    layout->addWidget(this->row("Status", this->hotspot_state));
+-    this->ssid = new TextEntry(this->arbiter, "Hotspot name", TextEntry::Text, widget);
+-    layout->addWidget(this->row("Name", this->ssid, true));
+-    this->password = new TextEntry(this->arbiter, "Hotspot password", TextEntry::Password, widget);
+-    layout->addWidget(this->row("Password", this->password, true));
+-    this->band = new Selector({kBand5, kBand24}, kBand5, font14, this->arbiter, widget);
+-    layout->addWidget(this->row("Band", this->band));
+-    this->country = new TextEntry(this->arbiter, "Country code (two letters, e.g. US)", TextEntry::Text, widget);
+-    layout->addWidget(this->row("Country", this->country, true));
+-    layout->addWidget(this->apply_button("Apply hotspot settings", [this] { this->apply_hotspot(); }), 0, Qt::AlignRight);
+-
+-    this->share = new Switch(widget);
+-    this->share->scale(scale);
+-    connect(this->share, &Switch::stateChanged, [this](bool on) {
++    // Wi-Fi: joining networks with the radio that isn't the hotspot's
++    this->wifi_enabled = new Switch();
++    this->wifi_enabled->scale(scale);
++    auto wifi = this->card(page, "Wi-Fi", this->wifi_enabled);
++    this->wifi_title = this->headline(wifi);
++    this->wifi_detail = this->detail(wifi);
++    connect(this->wifi_enabled, &Switch::stateChanged, [this](bool on) {
+         if (this->loading)
+             return;
+-        this->set_busy(true);
+-        this->run({"share", on ? "yes" : "no"}, [this, on](bool ok, const QString &message) {
+-            this->set_busy(false);
+-            this->report(ok, ok ? (on ? "Sharing the internet on the hotspot." : "Stopped sharing the internet.") : message);
++        this->run({"wifi", on ? "yes" : "no"}, [this](bool ok, const QString &message) {
++            if (!ok)
++                this->report(false, message);
+             this->refresh();
+         });
+     });
+-    layout->addWidget(this->row("Share internet", this->share));
+-    auto hint = new QLabel("Android Auto phones get a new name and password automatically. "
+-                           "Sharing gives devices on the hotspot the radio's internet (Ethernet, Wi-Fi or LTE).", widget);
+-    hint->setWordWrap(true);
+-    hint->setFont(font11);
+-    layout->addWidget(hint);
+-
+-    // Wi-Fi: joining networks with a radio that isn't the hotspot's
+-    layout->addWidget(Session::Forge::br());
+-    layout->addWidget(this->heading("Wi-Fi"));
+-    this->wifi_state = new QLabel(widget);
+-    this->wifi_state->setWordWrap(true);
+-    layout->addWidget(this->row("Status", this->wifi_state, true));
+-    this->wifi_rows = new QWidget(widget);
+-    auto wifi_layout = new QVBoxLayout(this->wifi_rows);
+-    wifi_layout->setContentsMargins(0, 0, 0, 0);
+-    this->wifi_enabled = new Switch(this->wifi_rows);
+-    this->wifi_enabled->scale(scale);
+-    connect(this->wifi_enabled, &Switch::stateChanged, [this](bool on) {
++    this->wifi_actions = new QWidget(wifi);
++    auto wifi_buttons = new QHBoxLayout(this->wifi_actions);
++    wifi_buttons->setContentsMargins(0, int(6 * scale), 0, 0);
++    wifi_buttons->addStretch();
++    wifi_buttons->addWidget(this->action("Saved networks", this->wifi_actions, [this] { this->open_saved(); }, "outlined"));
++    wifi_buttons->addWidget(this->action("Join a network", this->wifi_actions, [this] { this->open_join(); }, "filled"));
++    wifi->layout()->addWidget(this->wifi_actions);
++
++    // Hotspot: wireless Android Auto, and sharing the internet on it
++    auto hotspot = this->card(page, "Hotspot");
++    this->hotspot_title = this->headline(hotspot);
++    this->hotspot_detail = this->detail(hotspot);
++    auto share_row = new QHBoxLayout();
++    share_row->setContentsMargins(0, int(4 * scale), 0, 0);
++    auto share_label = new QLabel("Share internet", hotspot);
++    share_label->setFont(this->arbiter.forge().font(14));
++    share_row->addWidget(share_label, 1);
++    this->share = new Switch(hotspot);
++    this->share->scale(scale);
++    share_row->addWidget(this->share);
++    static_cast<QVBoxLayout *>(hotspot->layout())->addLayout(share_row);
++    connect(this->share, &Switch::stateChanged, [this](bool on) {
+         if (this->loading)
+             return;
+-        this->set_busy(true, true);
+-        this->run({"wifi", on ? "yes" : "no"}, [this, on](bool ok, const QString &message) {
+-            this->set_busy(false, true);
+-            this->report_wifi(ok, ok ? (on ? "Wi-Fi is on." : "Wi-Fi is off.") : message);
++        this->run({"share", on ? "yes" : "no"}, [this](bool ok, const QString &message) {
++            if (!ok)
++                this->report(false, message);
+             this->refresh();
+         });
+     });
+-    wifi_layout->addWidget(this->row("Use Wi-Fi", this->wifi_enabled));
+-    auto network = new QWidget(this->wifi_rows);
+-    auto network_layout = new QHBoxLayout(network);
+-    network_layout->setContentsMargins(0, 0, 0, 0);
+-    this->wifi_ssid = new TextEntry(this->arbiter, "Wi-Fi network name", TextEntry::Text, network);
+-    network_layout->addWidget(this->wifi_ssid, 1);
+-    auto find = new QPushButton("Find", network);
+-    find->setFont(font14);
+-    connect(find, &QPushButton::clicked, [this] { this->find_networks(); });
+-    this->buttons.append(find);
+-    network_layout->addWidget(find);
+-    wifi_layout->addWidget(this->row("Network", network, true));
+-    this->wifi_password = new TextEntry(this->arbiter, "Wi-Fi password", TextEntry::Password, this->wifi_rows);
+-    this->wifi_password->set_placeholder("None (open network)");
+-    wifi_layout->addWidget(this->row("Password", this->wifi_password, true));
+-    wifi_layout->addWidget(this->apply_button("Join network", [this] { this->join_wifi(); }), 0, Qt::AlignRight);
+-    // The Wi-Fi section's own messages: the page's result line is out of
+-    // sight this far down
+-    this->wifi_result = new QLabel(this->wifi_rows);
+-    this->wifi_result->setWordWrap(true);
+-    this->wifi_result->setFont(font11);
+-    this->wifi_result->hide();
+-    wifi_layout->addWidget(this->wifi_result);
+-    auto saved = new QWidget(this->wifi_rows);
+-    auto saved_layout = new QHBoxLayout(saved);
+-    saved_layout->setContentsMargins(0, 0, 0, 0);
+-    this->wifi_saved = new Selector({}, QString(), font14, this->arbiter, saved, "None");
+-    saved_layout->addWidget(this->wifi_saved, 1);
+-    auto forget = new QPushButton("Forget", saved);
+-    forget->setFont(font14);
+-    connect(forget, &QPushButton::clicked, [this] { this->forget_wifi(); });
+-    this->buttons.append(forget);
+-    saved_layout->addWidget(forget);
+-    wifi_layout->addWidget(this->row("Saved", saved, true));
+-    auto wifi_hint = new QLabel("The radio joins a saved network by itself when it's in range, and uses it "
+-                                "before LTE. The hotspot for Android Auto stays on the built-in Wi-Fi.", this->wifi_rows);
+-    wifi_hint->setWordWrap(true);
+-    wifi_hint->setFont(font11);
+-    wifi_layout->addWidget(wifi_hint);
+-    layout->addWidget(this->wifi_rows);
+-
+-    // Ethernet
+-    layout->addWidget(Session::Forge::br());
+-    layout->addWidget(this->heading("Ethernet"));
+-    this->ethernet_state = new QLabel(widget);
+-    layout->addWidget(this->row("Status", this->ethernet_state));
+-    this->ethernet_mode = new Selector({kDhcp, kStatic}, kDhcp, font14, this->arbiter, widget);
+-    layout->addWidget(this->row("Address", this->ethernet_mode));
+-    this->static_rows = new QWidget(widget);
+-    auto static_layout = new QVBoxLayout(this->static_rows);
+-    static_layout->setContentsMargins(0, 0, 0, 0);
+-    this->ethernet_address = new TextEntry(this->arbiter, "IP address / prefix", TextEntry::Number, this->static_rows);
+-    this->ethernet_address->set_placeholder("e.g. 192.168.1.50/24");
+-    static_layout->addWidget(this->row("IP address", this->ethernet_address, true));
+-    this->ethernet_gateway = new TextEntry(this->arbiter, "Gateway", TextEntry::Number, this->static_rows);
+-    this->ethernet_gateway->set_placeholder("e.g. 192.168.1.1");
+-    static_layout->addWidget(this->row("Gateway", this->ethernet_gateway, true));
+-    this->ethernet_dns = new TextEntry(this->arbiter, "DNS server", TextEntry::Number, this->static_rows);
+-    this->ethernet_dns->set_placeholder("Optional");
+-    static_layout->addWidget(this->row("DNS server", this->ethernet_dns, true));
+-    layout->addWidget(this->static_rows);
+-    connect(this->ethernet_mode, &Selector::item_changed, [this](QString mode) {
+-        this->static_rows->setVisible(mode == kStatic);
+-    });
+-    this->static_rows->hide();
+-    layout->addWidget(this->apply_button("Apply Ethernet settings", [this] { this->apply_ethernet(); }), 0, Qt::AlignRight);
++    auto hotspot_hint = this->detail(hotspot);
++    hotspot_hint->setText("Gives devices on the hotspot the radio's internet. Android Auto phones get the hotspot's "
++                          "name and password by themselves.");
++    hotspot->layout()->addWidget(this->action("Change hotspot", hotspot, [this] { this->open_hotspot(); }));
++    hotspot->layout()->setAlignment(this->buttons.last(), Qt::AlignRight);
+ 
+     // LTE
+-    layout->addWidget(Session::Forge::br());
+-    layout->addWidget(this->heading("LTE"));
+-    this->lte_state = new QLabel(widget);
+-    this->lte_state->setWordWrap(true);
+-    layout->addWidget(this->row("Status", this->lte_state, true));
+-    this->lte_enabled = new Switch(widget);
++    this->lte_enabled = new Switch();
+     this->lte_enabled->scale(scale);
+-    layout->addWidget(this->row("Use LTE", this->lte_enabled));
+-    this->apn = new TextEntry(this->arbiter, "APN (from your carrier)", TextEntry::Text, widget);
+-    this->apn->set_placeholder("Carrier default");
+-    layout->addWidget(this->row("APN", this->apn, true));
+-    this->pin = new TextEntry(this->arbiter, "SIM PIN", TextEntry::Password, widget);
+-    this->pin->set_placeholder("None");
+-    layout->addWidget(this->row("SIM PIN", this->pin, true));
+-    layout->addWidget(this->apply_button("Apply LTE settings", [this] { this->apply_lte(); }), 0, Qt::AlignRight);
++    auto lte = this->card(page, "LTE", this->lte_enabled);
++    this->lte_title = this->headline(lte);
++    this->lte_detail = this->detail(lte);
++    connect(this->lte_enabled, &Switch::stateChanged, [this](bool on) {
++        if (this->loading)
++            return;
++        this->run({"lte", on ? "yes" : "no", this->status.value("lte.apn"), this->status.value("lte.pin")},
++                  [this](bool ok, const QString &message) {
++            if (!ok)
++                this->report(false, message);
++            this->refresh();
++        });
++    });
++    lte->layout()->addWidget(this->action("LTE settings", lte, [this] { this->open_lte(); }));
++    lte->layout()->setAlignment(this->buttons.last(), Qt::AlignRight);
+ 
++    // Ethernet (only with a port)
++    this->ethernet_card = this->card(page, "Ethernet");
++    this->ethernet_title = this->headline(this->ethernet_card);
++    this->ethernet_detail = this->detail(this->ethernet_card);
++    this->ethernet_card->layout()->addWidget(
++        this->action("Ethernet settings", this->ethernet_card, [this] { this->open_ethernet(); }));
++    this->ethernet_card->layout()->setAlignment(this->buttons.last(), Qt::AlignRight);
+ 
+     // SSH: off until turned on through a wizard (the risk, then a root
+     // password); turned off with one tap
+-    layout->addWidget(Session::Forge::br());
+-    layout->addWidget(this->heading("SSH"));
+-    this->ssh_state = new QLabel(widget);
+-    this->ssh_state->setWordWrap(true);
+-    layout->addWidget(this->row("Status", this->ssh_state, true));
+-    // One button: Enable SSH (the wizard) when it's off, Disable SSH when on
+-    this->ssh_toggle = new QPushButton("Enable SSH", widget);
+-    this->ssh_toggle->setFont(font14);
+-    this->buttons.append(this->ssh_toggle);
+-    connect(this->ssh_toggle, &QPushButton::clicked, [this] {
++    auto ssh = this->card(page, "SSH");
++    this->ssh_state = this->headline(ssh);
++    this->ssh_result = this->detail(ssh);
++    this->ssh_result->hide();
++    this->ssh_toggle = this->action("Enable SSH", ssh, [this] {
+         if (!this->ssh_on) {
+             this->open_ssh_wizard();
+             return;
+         }
+-        this->set_busy(true, true);
++        this->ssh_toggle->setEnabled(false);
+         this->run({"ssh", "no"}, [this](bool ok, const QString &message) {
+-            this->set_busy(false, true);
++            this->ssh_toggle->setEnabled(true);
+             this->report_ssh(ok, ok ? QString("SSH is disabled.") : message);
+             this->refresh();
+         });
+     });
+-    layout->addWidget(this->ssh_toggle, 0, Qt::AlignRight);
+-    this->ssh_result = new QLabel(widget);
+-    this->ssh_result->setWordWrap(true);
+-    this->ssh_result->setFont(font11);
+-    this->ssh_result->hide();
+-    layout->addWidget(this->ssh_result);
+-    layout->addStretch();
++    ssh->layout()->addWidget(this->ssh_toggle);
++    ssh->layout()->setAlignment(this->ssh_toggle, Qt::AlignRight);
++
++    page->addStretch();
+     return widget;
+ }
+ 
+@@ -306,85 +320,160 @@ void NetworkSettingsTab::run(const QStringList &args, std::function<void(bool, c
+     process->closeWriteChannel();
+ }
+ 
+-void NetworkSettingsTab::refresh()
++void NetworkSettingsTab::capture(const QStringList &args,
++                                 std::function<void(bool, const QString &, const QString &)> done)
+ {
+     auto process = new QProcess(this);
+-    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), [this, process](int, QProcess::ExitStatus) {
+-        QMap<QString, QString> status;
+-        for (const QString &line : QString::fromUtf8(process->readAllStandardOutput()).split('\n')) {
+-            const int eq = line.indexOf('=');
+-            if (eq > 0)
+-                status[line.left(eq)] = line.mid(eq + 1);
+-        }
++    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
++            [process, done](int code, QProcess::ExitStatus exit_status) {
++        const QString out = QString::fromUtf8(process->readAllStandardOutput());
++        const QString err = QString::fromUtf8(process->readAllStandardError()).trimmed().split('\n').last();
++        const bool ok = exit_status == QProcess::NormalExit && code == 0;
++        done(ok, out, ok ? QString() : (err.isEmpty() ? QString("Failed (exit code %1)").arg(code) : err));
+         process->deleteLater();
+-        this->show_status(status);
+-        if (!this->filled && !this->busy) {
+-            this->fill_fields(status);
+-            this->filled = true;
+-        }
+     });
+-    connect(process, &QProcess::errorOccurred, [this, process](QProcess::ProcessError error) {
++    connect(process, &QProcess::errorOccurred, [process, done](QProcess::ProcessError error) {
+         if (error == QProcess::FailedToStart) {
+-            this->internet->setText("Unknown");
+-            this->report(false, "Network settings are not available on this system.");
++            done(false, QString(), "Network settings are not available on this system.");
++            process->deleteLater();
++        }
++    });
++    process->start(kTool, args);
++    process->closeWriteChannel();
++}
++
++void NetworkSettingsTab::refresh()
++{
++    this->capture({"status"}, [this](bool, const QString &out, const QString &error) {
++        if (out.isEmpty() && !error.isEmpty()) {
++            this->internet_title->setText("Unknown");
++            this->report(false, error);
+             for (auto button : this->buttons)
+                 button->setEnabled(false);
+             this->timer->stop();
+-            process->deleteLater();
++            return;
++        }
++        QMap<QString, QString> status;
++        for (const QString &line : out.split('\n')) {
++            const int eq = line.indexOf('=');
++            if (eq > 0)
++                status[line.left(eq)] = line.mid(eq + 1);
+         }
++        this->status = status;
++        this->show_status(status);
+     });
+-    process->start(kTool, {"status"});
+ }
+ 
+ void NetworkSettingsTab::show_status(const QMap<QString, QString> &s)
+ {
+-    const QString via = s.value("internet.via");
+-    this->internet->setText(via.isEmpty() ? QString("Not connected") : QString("Via %1").arg(interface_name(via)));
++    this->loading = true;
+ 
+-    if (s.value("hotspot.running") == "active") {
+-        // bands: "5 GHz", or "5 GHz + 2.4 GHz" with a USB adapter as a second radio
+-        const int clients = s.value("hotspot.clients").toInt();
+-        const QString bands = s.value("hotspot.bands");
+-        this->hotspot_state->setText(QString("On%1, %2 %3 connected%4")
+-            .arg(bands.isEmpty() ? QString() : QString(" (%1)").arg(bands))
+-            .arg(clients).arg(clients == 1 ? "device" : "devices")
+-            .arg(s.value("hotspot.share") == "yes" ? ", sharing internet" : ""));
++    // Internet
++    const QString via = interface_name(s.value("internet.via"));
++    if (s.value("internet.via").isEmpty()) {
++        this->internet_title->setText("Offline");
++        this->internet_detail->setText("No Wi-Fi, LTE or Ethernet connection");
+     }
+     else {
+-        this->hotspot_state->setText("Off");
++        this->internet_title->setText(QString("Online via %1").arg(via));
++        if (via == "Wi-Fi")
++            this->internet_detail->setText(s.value("wifi.ssid"));
++        else if (via == "LTE")
++            this->internet_detail->setText(s.value("lte.operator"));
++        else
++            this->internet_detail->setText(s.value("ethernet.address"));
++        this->internet_detail->setVisible(!this->internet_detail->text().isEmpty());
+     }
+ 
++    // Wi-Fi
+     const QString radio = s.value("wifi.radio");
+-    this->wifi_rows->setVisible(!radio.isEmpty());
++    const bool wifi_on = s.value("wifi.enabled") == "yes";
++    this->wifi_enabled->setVisible(!radio.isEmpty());
++    this->wifi_enabled->setChecked(wifi_on);
++    this->wifi_actions->setVisible(!radio.isEmpty() && wifi_on);
++    this->wifi_detail->show();
+     if (radio.isEmpty()) {
+-        this->wifi_state->setText("Needs a second Wi-Fi card (the built-in one runs the hotspot)");
++        this->wifi_title->setText("No Wi-Fi card");
++        this->wifi_detail->setText("Joining networks needs a second Wi-Fi card: the built-in one runs the hotspot.");
+     }
+-    else if (s.value("wifi.enabled") != "yes") {
+-        this->wifi_state->setText("Off");
++    else if (!wifi_on) {
++        this->wifi_title->setText("Off");
++        this->wifi_detail->setText("Turn it on to join Wi-Fi networks.");
+     }
+     else if (s.value("wifi.state") == "COMPLETED") {
+-        QStringList wifi{QString("Connected to %1").arg(s.value("wifi.ssid"))};
++        this->wifi_title->setText(s.value("wifi.ssid"));
++        QStringList d;
+         if (!s.value("wifi.signal").isEmpty())
+-            wifi << QString("signal %1%").arg(s.value("wifi.signal"));
+-        wifi << (s.value("wifi.address").isEmpty() ? QString("waiting for an address") : s.value("wifi.address"));
+-        this->wifi_state->setText(wifi.join(", "));
++            d << QString("%1% signal").arg(s.value("wifi.signal"));
++        d << (s.value("wifi.address").isEmpty() ? QString("Waiting for an address") : s.value("wifi.address"));
++        this->wifi_detail->setText(d.join("  ·  "));
+     }
+     else if (s.value("wifi.state").isEmpty()) {
+-        this->wifi_state->setText("Starting");
++        this->wifi_title->setText("Starting");
++        this->wifi_detail->hide();
+     }
+     else {
+-        this->wifi_state->setText("Not connected (no saved network in range)");
++        this->wifi_title->setText("Not connected");
++        this->wifi_detail->setText("Joins a saved network by itself when it's in range, before using LTE.");
+     }
+     QStringList saved;
+     for (int i = 0; s.contains(QString("wifi.saved.%1").arg(i)); ++i)
+         saved << s.value(QString("wifi.saved.%1").arg(i));
+-    if (saved != this->wifi_saved_list) {
+-        const QString current = this->wifi_saved->get_current();
+-        this->wifi_saved_list = saved;
+-        this->wifi_saved->set_options(saved);
+-        this->wifi_saved->set_current(saved.contains(current) ? current : saved.value(0));
++    this->wifi_saved_list = saved;
++
++    // Hotspot
++    const QString ssid = s.value("hotspot.ssid");
++    this->hotspot_title->setText(ssid.isEmpty() ? QString("Not set up") : ssid);
++    if (s.value("hotspot.running") == "active") {
++        const int clients = s.value("hotspot.clients").toInt();
++        QStringList d;
++        if (!s.value("hotspot.bands").isEmpty())
++            d << s.value("hotspot.bands");
++        if (!s.value("hotspot.channel").isEmpty())
++            d << QString("Channel %1").arg(s.value("hotspot.channel"));
++        d << QString("%1 %2").arg(clients).arg(clients == 1 ? "device" : "devices");
++        this->hotspot_detail->setText(d.join("  ·  "));
+     }
++    else {
++        this->hotspot_detail->setText("Off");
++    }
++    this->share->setChecked(s.value("hotspot.share") == "yes");
+ 
++    // LTE
++    this->lte_enabled->setChecked(s.value("lte.enabled") == "yes");
++    if (s.value("lte.modem").trimmed().isEmpty() && s.value("lte.state") != "off") {
++        this->lte_title->setText("No modem");
++        this->lte_detail->hide();
++    }
++    else {
++        QString message = s.value("lte.message", "Off");
++        if (!message.isEmpty())
++            message[0] = message[0].toUpper();  // ModemManager's, lowercase
++        this->lte_title->setText(message);
++        QStringList d;
++        for (const QString &key : {"lte.operator", "lte.technology"})
++            if (!s.value(key).isEmpty())
++                d << (QString(key) == "lte.technology" ? s.value(key).toUpper() : s.value(key));
++        if (!s.value("lte.signal").isEmpty())
++            d << QString("%1% signal").arg(s.value("lte.signal"));
++        if (!s.value("lte.address").isEmpty())
++            d << s.value("lte.address");
++        this->lte_detail->setText(d.join("  ·  "));
++        this->lte_detail->setVisible(!d.isEmpty());
++    }
++
++    // Ethernet
++    const QString link = s.value("ethernet.link");
++    this->ethernet_card->setVisible(link != "none");
++    if (link == "down")
++        this->ethernet_title->setText("No cable");
++    else if (s.value("ethernet.address").isEmpty())
++        this->ethernet_title->setText("Waiting for an address");
++    else
++        this->ethernet_title->setText(s.value("ethernet.address"));
++    this->ethernet_detail->setText(s.value("ethernet.mode") == "static" ? "Static address" : "Automatic address (DHCP)");
++
++    // SSH
+     const bool ssh_on = s.value("ssh.enabled") == "yes";
+     if (!ssh_on) {
+         this->ssh_state->setText("Disabled");
+@@ -400,239 +489,600 @@ void NetworkSettingsTab::show_status(const QMap<QString, QString> &s)
+     this->ssh_on = ssh_on;
+     this->ssh_toggle->setText(ssh_on ? "Disable SSH" : "Enable SSH");
+ 
+-    const QString link = s.value("ethernet.link");
+-    if (link == "none")
+-        this->ethernet_state->setText("No Ethernet port");
+-    else if (link == "down")
+-        this->ethernet_state->setText("No cable");
+-    else if (s.value("ethernet.address").isEmpty())
+-        this->ethernet_state->setText("Connected, waiting for an address");
+-    else
+-        this->ethernet_state->setText(QString("Connected, %1").arg(s.value("ethernet.address")));
+-
+-    QStringList lte;
+-    if (s.value("lte.modem").trimmed().isEmpty() && s.value("lte.state") != "off") {
+-        lte << "No modem found";
+-    }
+-    else {
+-        lte << s.value("lte.message", "off").toLower();
+-        if (!s.value("lte.operator").isEmpty())
+-            lte << s.value("lte.operator");
+-        if (!s.value("lte.technology").isEmpty())
+-            lte << s.value("lte.technology").toUpper();
+-        if (!s.value("lte.signal").isEmpty())
+-            lte << QString("signal %1%").arg(s.value("lte.signal"));
+-        if (!s.value("lte.address").isEmpty())
+-            lte << s.value("lte.address");
+-    }
+-    QString lte_text = lte.join(", ");
+-    if (!lte_text.isEmpty())
+-        lte_text[0] = lte_text[0].toUpper();  // ModemManager's message, lowercased
+-    this->lte_state->setText(lte_text);
+-}
+-
+-void NetworkSettingsTab::fill_fields(const QMap<QString, QString> &s)
+-{
+-    this->loading = true;
+-    this->ssid->set_value(s.value("hotspot.ssid"));
+-    this->password->set_value(s.value("hotspot.password"));
+-    this->channel = s.value("hotspot.channel", "36");
+-    this->band->set_current(this->channel.toInt() > 14 ? kBand5 : kBand24);
+-    this->country->set_value(s.value("hotspot.country", "US"));
+-    this->share->setChecked(s.value("hotspot.share") == "yes");
+-
+-    const bool fixed = s.value("ethernet.mode") == "static";
+-    this->ethernet_mode->set_current(fixed ? kStatic : kDhcp);
+-    this->static_rows->setVisible(fixed);
+-    this->ethernet_address->set_value(s.value("ethernet.static_address"));
+-    this->ethernet_gateway->set_value(s.value("ethernet.static_gateway"));
+-    this->ethernet_dns->set_value(s.value("ethernet.static_dns"));
+-
+-    this->wifi_enabled->setChecked(s.value("wifi.enabled") == "yes");
+-
+-    this->lte_enabled->setChecked(s.value("lte.enabled") == "yes");
+-    this->apn->set_value(s.value("lte.apn"));
+-    this->pin->set_value(s.value("lte.pin"));
+     this->loading = false;
+ }
+ 
+-void NetworkSettingsTab::set_busy(bool busy, bool wifi)
+-{
+-    this->busy = busy;
+-    for (auto button : this->buttons)
+-        button->setEnabled(!busy);
+-    if (busy && !wifi)
+-        this->report(true, "Applying...");
+-}
+-
+ void NetworkSettingsTab::report(bool ok, const QString &message)
+ {
+     this->result->setText(message);
+-    this->result->setStyleSheet(ok ? QString() : QString("color: %1;").arg(this->arbiter.theme().scheme().error.name()));
++    this->result->setStyleSheet(QString("color: %1;").arg(
++        (ok ? this->arbiter.theme().scheme().on_surface_variant : this->arbiter.theme().scheme().error).name()));
+     this->result->setVisible(!message.isEmpty());
+ }
+ 
+-void NetworkSettingsTab::apply_hotspot()
++// A pop-up of fields with Save: Saving... with a spinner while it runs, then
++// closed; or the error, and Save again
++void NetworkSettingsTab::form(const QString &title, QWidget *fields,
++                              std::function<void(std::function<void(bool, const QString &)>)> save)
+ {
+-    const QString ssid = this->ssid->value();
+-    const QString password = this->password->value();
+-    // Keep a 5 GHz channel other than 36 (e.g. 149) if the band didn't change
+-    QString channel = (this->band->get_current() == kBand5) ? "36" : "6";
+-    if ((this->channel.toInt() > 14) == (channel.toInt() > 14))
+-        channel = this->channel;
+-    this->set_busy(true);
+-    this->run({"hotspot", ssid, password, channel, this->country->value().toUpper()},
+-              [this, ssid, password, channel](bool ok, const QString &message) {
+-        this->set_busy(false);
+-        if (ok) {
+-            this->channel = channel;
+-            // OpenAuto sends these to the phone; it read them at startup
+-            auto config = Config::get_instance()->openauto_config;
+-            config->setWifiSSID(ssid.toStdString());
+-            config->setWifiPassword(password.toStdString());
+-        }
+-        this->report(ok, ok ? "Hotspot updated." : message);
+-        this->refresh();
++    const double scale = this->arbiter.layout().scale;
++    const Md3 m = this->arbiter.theme().scheme();
++    auto dialog = new Dialog(this->arbiter, true, this->arbiter.window());
++    dialog->setAttribute(Qt::WA_DeleteOnClose);
++    dialog->set_title(title);
++    auto body = new QWidget(dialog);
++    body->setMinimumWidth(int(640 * scale));
++    auto layout = new QVBoxLayout(body);
++    layout->setContentsMargins(0, 0, 0, 0);
++    layout->setSpacing(int(12 * scale));
++    fields->setParent(body);
++    layout->addWidget(fields);
++    layout->addStretch();
++    // Saving... or the error, beside Save (the pop-up keeps its height)
++    auto bottom = new QHBoxLayout();
++    bottom->setSpacing(int(10 * scale));
++    auto spinner = new Spinner(m.primary, int(24 * scale), body);
++    spinner->hide();
++    bottom->addWidget(spinner);
++    auto saving = new QLabel("Saving...", body);
++    saving->setFont(this->arbiter.forge().font(13));
++    saving->hide();
++    bottom->addWidget(saving);
++    auto error = new QLabel(body);
++    error->setWordWrap(true);
++    error->setFont(this->arbiter.forge().font(12));
++    error->setStyleSheet(QString("color: %1;").arg(m.error.name()));
++    error->hide();
++    bottom->addWidget(error, 1);
++    bottom->addStretch();
++    auto button = new QPushButton("Save", body);
++    button->setFont(this->arbiter.forge().font(14));
++    button->setProperty("md", "filled");
++    bottom->addWidget(button);
++    layout->addLayout(bottom);
++    connect(button, &QPushButton::clicked, dialog, [dialog, button, spinner, saving, error, save] {
++        button->setEnabled(false);
++        error->hide();
++        spinner->show();
++        saving->show();
++        QPointer<Dialog> alive(dialog);
++        save([alive, button, spinner, saving, error](bool ok, const QString &message) {
++            if (!alive)
++                return;
++            if (ok) {
++                alive->close();
++                return;
++            }
++            spinner->hide();
++            saving->hide();
++            error->setText(message);
++            error->show();
++            button->setEnabled(true);
++        });
+     });
++    dialog->set_body(body);
++    dialog->set_cancel_text("Cancel");
++    dialog->open();
+ }
+ 
+-void NetworkSettingsTab::apply_ethernet()
++// A labelled field in a form
++static QWidget *field(Arbiter &arbiter, const QString &label, QWidget *control, QWidget *parent)
+ {
+-    QStringList args{"ethernet"};
+-    if (this->ethernet_mode->get_current() == kStatic) {
+-        args << "static" << this->ethernet_address->value() << this->ethernet_gateway->value();
+-        if (!this->ethernet_dns->value().isEmpty())
+-            args << this->ethernet_dns->value();
+-    }
+-    else {
+-        args << "dhcp";
+-    }
+-    this->set_busy(true);
+-    this->run(args, [this](bool ok, const QString &message) {
+-        this->set_busy(false);
+-        this->report(ok, ok ? "Ethernet updated." : message);
+-        this->refresh();
++    auto row = new QWidget(parent);
++    auto layout = new QHBoxLayout(row);
++    layout->setContentsMargins(0, 0, 0, 0);
++    auto name = new QLabel(label, row);
++    name->setFont(arbiter.forge().font(14));
++    layout->addWidget(name, 2);
++    control->setParent(row);
++    layout->addWidget(control, 3);
++    return row;
++}
++
++void NetworkSettingsTab::open_hotspot()
++{
++    const QFont font14 = this->arbiter.forge().font(14);
++    auto fields = new QWidget();
++    auto layout = new QVBoxLayout(fields);
++    layout->setContentsMargins(0, 0, 0, 0);
++    auto ssid = new TextEntry(this->arbiter, "Hotspot name", TextEntry::Text);
++    ssid->set_value(this->status.value("hotspot.ssid"));
++    auto password = new TextEntry(this->arbiter, "Hotspot password", TextEntry::Password);
++    password->set_value(this->status.value("hotspot.password"));
++    const QString channel = this->status.value("hotspot.channel", "36");
++    auto band = new Selector({kBand5, kBand24}, channel.toInt() > 14 ? kBand5 : kBand24, font14, this->arbiter);
++    auto country = new TextEntry(this->arbiter, "Country code (two letters, e.g. US)", TextEntry::Text);
++    country->set_value(this->status.value("hotspot.country", "US"));
++    for (auto entry : {ssid, password, country})
++        entry->setProperty("md", "chip");
++    layout->addWidget(field(this->arbiter, "Name", ssid, fields));
++    layout->addWidget(field(this->arbiter, "Password", password, fields));
++    layout->addWidget(field(this->arbiter, "Band", band, fields));
++    layout->addWidget(field(this->arbiter, "Country", country, fields));
++    this->form("Hotspot", fields, [this, ssid, password, band, country, channel](auto done) {
++        const QString name = ssid->value();
++        const QString pass = password->value();
++        // Keep a 5 GHz channel other than 36 (e.g. 149) if the band didn't change
++        QString next = band->get_current() == kBand5 ? "36" : "6";
++        if ((channel.toInt() > 14) == (next.toInt() > 14))
++            next = channel;
++        this->run({"hotspot", name, pass, next, country->value().toUpper()},
++                  [this, name, pass, done](bool ok, const QString &message) {
++            if (ok) {
++                // OpenAuto sends these to the phone; it read them at startup
++                auto config = Config::get_instance()->openauto_config;
++                config->setWifiSSID(name.toStdString());
++                config->setWifiPassword(pass.toStdString());
++            }
++            done(ok, message);
++            this->refresh();
++        });
+     });
+ }
+ 
+-void NetworkSettingsTab::apply_lte()
++void NetworkSettingsTab::open_lte()
+ {
+-    this->set_busy(true);
+-    this->run({"lte", this->lte_enabled->isChecked() ? "yes" : "no", this->apn->value(), this->pin->value()},
+-              [this](bool ok, const QString &message) {
+-        this->set_busy(false);
+-        this->report(ok, ok ? "LTE updated." : message);
+-        this->refresh();
++    auto fields = new QWidget();
++    auto layout = new QVBoxLayout(fields);
++    layout->setContentsMargins(0, 0, 0, 0);
++    auto apn = new TextEntry(this->arbiter, "APN (from your carrier)", TextEntry::Text);
++    apn->set_placeholder("Carrier default");
++    apn->set_value(this->status.value("lte.apn"));
++    auto pin = new TextEntry(this->arbiter, "SIM PIN", TextEntry::Password);
++    pin->set_placeholder("None");
++    pin->set_value(this->status.value("lte.pin"));
++    for (auto entry : {apn, pin})
++        entry->setProperty("md", "chip");
++    layout->addWidget(field(this->arbiter, "APN", apn, fields));
++    layout->addWidget(field(this->arbiter, "SIM PIN", pin, fields));
++    this->form("LTE", fields, [this, apn, pin](auto done) {
++        this->run({"lte", this->status.value("lte.enabled") == "yes" ? "yes" : "no", apn->value(), pin->value()},
++                  [this, done](bool ok, const QString &message) {
++            done(ok, message);
++            this->refresh();
++        });
+     });
+ }
+ 
+-// Networks in range, strongest first: tapping one fills in its name. The
+-// dialog opens with the list (it sizes itself when it opens).
+-void NetworkSettingsTab::find_networks()
++void NetworkSettingsTab::open_ethernet()
+ {
+-    this->set_busy(true, true);
+-    this->report_wifi(true, "Looking for Wi-Fi networks...");
+-    auto process = new QProcess(this);
+-    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+-            [this, process](int code, QProcess::ExitStatus) {
+-        const QString out = QString::fromUtf8(process->readAllStandardOutput());
+-        const QString err = QString::fromUtf8(process->readAllStandardError()).trimmed().split('\n').last();
+-        process->deleteLater();
+-        this->set_busy(false, true);
+-        if (code != 0) {
+-            this->report_wifi(false, err.isEmpty() ? QString("Couldn't look for networks.") : err);
+-            return;
+-        }
+-        QList<QStringList> networks;
+-        for (const QString &line : out.split('\n', Qt::SkipEmptyParts)) {
+-            const QStringList f = line.split('\t');
+-            if (f.size() >= 3)
+-                networks << f;
+-        }
+-        if (networks.isEmpty()) {
+-            this->report_wifi(false, "No Wi-Fi networks found.");
+-            return;
++    const QFont font14 = this->arbiter.forge().font(14);
++    auto fields = new QWidget();
++    auto layout = new QVBoxLayout(fields);
++    layout->setContentsMargins(0, 0, 0, 0);
++    const bool fixed = this->status.value("ethernet.mode") == "static";
++    auto mode = new Selector({kDhcp, kStatic}, fixed ? kStatic : kDhcp, font14, this->arbiter);
++    layout->addWidget(field(this->arbiter, "Address", mode, fields));
++    auto rows = new QWidget(fields);
++    auto rows_layout = new QVBoxLayout(rows);
++    rows_layout->setContentsMargins(0, 0, 0, 0);
++    auto address = new TextEntry(this->arbiter, "IP address / prefix", TextEntry::Number);
++    address->set_placeholder("e.g. 192.168.1.50/24");
++    address->set_value(this->status.value("ethernet.static_address"));
++    auto gateway = new TextEntry(this->arbiter, "Gateway", TextEntry::Number);
++    gateway->set_placeholder("e.g. 192.168.1.1");
++    gateway->set_value(this->status.value("ethernet.static_gateway"));
++    auto dns = new TextEntry(this->arbiter, "DNS server", TextEntry::Number);
++    dns->set_placeholder("Optional");
++    dns->set_value(this->status.value("ethernet.static_dns"));
++    for (auto entry : {address, gateway, dns})
++        entry->setProperty("md", "chip");
++    rows_layout->addWidget(field(this->arbiter, "IP address", address, rows));
++    rows_layout->addWidget(field(this->arbiter, "Gateway", gateway, rows));
++    rows_layout->addWidget(field(this->arbiter, "DNS server", dns, rows));
++    rows->setVisible(fixed);
++    layout->addWidget(rows);
++    connect(mode, &Selector::item_changed, rows, [rows](QString m) { rows->setVisible(m == kStatic); });
++    this->form("Ethernet", fields, [this, mode, address, gateway, dns](auto done) {
++        QStringList args{"ethernet"};
++        if (mode->get_current() == kStatic) {
++            args << "static" << address->value() << gateway->value();
++            if (!dns->value().isEmpty())
++                args << dns->value();
+         }
+-        this->report_wifi(true, QString());
+-
+-        auto dialog = new Dialog(this->arbiter, true, this->arbiter.window());
+-        dialog->setAttribute(Qt::WA_DeleteOnClose);
+-        dialog->set_title("Wi-Fi networks");
+-        auto body = new QWidget(dialog);
+-        auto list = new QVBoxLayout(body);
+-        list->setContentsMargins(0, 0, 0, 0);
+-        const QFont font = this->arbiter.forge().font(14);
+-        for (const QStringList &f : networks) {
+-            const QString ssid = f[0];
+-            auto button = new QPushButton(body);
+-            auto row = new QHBoxLayout(button);
+-            row->setContentsMargins(16, 0, 16, 0);
+-            auto name = new QLabel(ssid, button);
+-            name->setFont(font);
+-            row->addWidget(name, 1);
+-            auto detail = new QLabel(QString("%1%%2").arg(f[1], f[2] == "open" ? QString(", open") : QString()), button);
+-            detail->setFont(this->arbiter.forge().font(11));
+-            row->addWidget(detail);
+-            button->setMinimumHeight(QFontMetrics(font).height() * 2);
+-            // Wide enough for a long name beside its signal (the dialog
+-            // sizes itself from these)
+-            button->setMinimumWidth(int(460 * this->arbiter.layout().scale));
+-            for (auto label : {name, detail})
+-                label->setAttribute(Qt::WA_TransparentForMouseEvents);
+-            connect(button, &QPushButton::clicked, [this, ssid, dialog] {
+-                this->wifi_ssid->set_value(ssid);
+-                this->wifi_password->set_value(QString());
+-                this->report_wifi(true, QString("Enter the password for %1 (none if it's open), then join.").arg(ssid));
+-                dialog->close();
+-            });
+-            list->addWidget(button);
++        else {
++            args << "dhcp";
+         }
+-        dialog->set_body(body);
+-        dialog->set_cancel_text("Close");
+-        dialog->open();
++        this->run(args, [this, done](bool ok, const QString &message) {
++            done(ok, message);
++            this->refresh();
++        });
+     });
+-    process->start(kTool, {"wifi", "scan"});
+ }
+ 
+-void NetworkSettingsTab::join_wifi()
++// Saved networks, each with Forget
++void NetworkSettingsTab::open_saved()
+ {
+-    const QString ssid = this->wifi_ssid->value();
+-    if (ssid.isEmpty()) {
+-        this->report_wifi(false, "Pick a network first (find), or type its name.");
+-        return;
++    const double scale = this->arbiter.layout().scale;
++    const QFont font14 = this->arbiter.forge().font(14);
++    auto dialog = new Dialog(this->arbiter, true, this->arbiter.window());
++    dialog->setAttribute(Qt::WA_DeleteOnClose);
++    dialog->set_title("Saved networks");
++    auto body = new QWidget(dialog);
++    body->setMinimumWidth(int(640 * scale));
++    auto layout = new QVBoxLayout(body);
++    layout->setContentsMargins(0, 0, 0, 0);
++    layout->setSpacing(int(8 * scale));
++    auto empty = new QLabel("No saved networks. A network is saved when the radio joins it.", body);
++    empty->setWordWrap(true);
++    empty->setFont(this->arbiter.forge().font(13));
++    empty->setMinimumWidth(int(600 * scale));
++    empty->setVisible(this->wifi_saved_list.isEmpty());
++    layout->addWidget(empty);
++    for (const QString &ssid : this->wifi_saved_list) {
++        auto row = new QFrame(body);
++        row->setProperty("md", "card");
++        auto r = new QHBoxLayout(row);
++        r->setContentsMargins(int(16 * scale), int(6 * scale), int(8 * scale), int(6 * scale));
++        auto name = new QLabel(ssid, row);
++        name->setFont(font14);
++        r->addWidget(name, 1);
++        if (ssid == this->status.value("wifi.ssid") && this->status.value("wifi.state") == "COMPLETED") {
++            auto now = new QLabel("Connected", row);
++            now->setFont(this->arbiter.forge().font(12));
++            now->setStyleSheet(QString("color: %1;").arg(this->arbiter.theme().scheme().primary.name()));
++            r->addWidget(now);
++        }
++        auto forget = new QPushButton("Forget", row);
++        forget->setFont(font14);
++        r->addWidget(forget);
++        connect(forget, &QPushButton::clicked, row, [this, row, forget, ssid, empty, layout] {
++            forget->setEnabled(false);
++            QPointer<QFrame> alive(row);
++            this->run({"wifi", "forget", ssid}, [this, alive, forget, empty, layout](bool ok, const QString &message) {
++                this->refresh();
++                if (!alive)
++                    return;
++                if (!ok) {
++                    forget->setEnabled(true);
++                    forget->setText("Retry");
++                    alive->setToolTip(message);
++                    return;
++                }
++                alive->deleteLater();
++                if (layout->count() <= 2)  // the hint and this row
++                    empty->show();
++            });
++        });
++        layout->addWidget(row);
+     }
+-    QStringList args{"wifi", "join", ssid};
+-    if (!this->wifi_password->value().isEmpty())
+-        args << this->wifi_password->value();
+-    this->set_busy(true, true);
+-    this->report_wifi(true, QString("Joining %1...").arg(ssid));
+-    this->run(args, [this, ssid](bool ok, const QString &message) {
+-        this->set_busy(false, true);
+-        if (ok)
+-            this->wifi_password->set_value(QString());
+-        this->report_wifi(ok, ok ? QString("Joined %1, and saved it.").arg(ssid) : message);
+-        this->refresh();
+-    });
++    layout->addStretch();
++    dialog->set_body(body);
++    dialog->set_cancel_text("Close");
++    dialog->open();
+ }
+ 
+-void NetworkSettingsTab::forget_wifi()
++// Joining a network: the networks in range; tap one, its password (Join on
++// the keyboard); Joining... with a spinner; then Connected and Done, or the
++// error. A refused password asks for it again.
++void NetworkSettingsTab::open_join()
+ {
+-    const QString ssid = this->wifi_saved->get_current();
+-    if (ssid.isEmpty() || !this->wifi_saved_list.contains(ssid))
+-        return;
+-    this->set_busy(true, true);
+-    this->run({"wifi", "forget", ssid}, [this, ssid](bool ok, const QString &message) {
+-        this->set_busy(false, true);
+-        this->report_wifi(ok, ok ? QString("Forgot %1.").arg(ssid) : message);
+-        this->refresh();
++    const double scale = this->arbiter.layout().scale;
++    const Md3 m = this->arbiter.theme().scheme();
++    const QFont font14 = this->arbiter.forge().font(14);
++    auto dialog = new Dialog(this->arbiter, true, this->arbiter.window());
++    dialog->setAttribute(Qt::WA_DeleteOnClose);
++    dialog->set_title("Join a network");
++    QPointer<Dialog> alive(dialog);
++    // One size for every step (the window may cap it), so it doesn't jump
++    auto steps = new QStackedWidget(dialog);
++    steps->setMinimumSize(int(760 * scale), int(360 * scale));
++
++    // A page centred on a spinner and a line of text
++    auto waiting = [&](QLabel **text) {
++        auto page = new QWidget(steps);
++        auto l = new QVBoxLayout(page);
++        l->addStretch();
++        l->addWidget(new Spinner(m.primary, int(44 * scale), page), 0, Qt::AlignHCenter);
++        *text = new QLabel(page);
++        (*text)->setFont(font14);
++        (*text)->setAlignment(Qt::AlignCenter);
++        (*text)->setWordWrap(true);
++        l->addSpacing(int(12 * scale));
++        l->addWidget(*text);
++        l->addStretch();
++        steps->addWidget(page);
++        return page;
++    };
++
++    // 0: looking
++    QLabel *scanning_text;
++    auto scanning = waiting(&scanning_text);
++    scanning_text->setText("Looking for networks...");
++
++    // 1: the networks in range, scrolling on their own; Scan again below
++    auto list_page = new QWidget(steps);
++    auto list_page_layout = new QVBoxLayout(list_page);
++    list_page_layout->setContentsMargins(0, 0, 0, 0);
++    list_page_layout->setSpacing(int(8 * scale));
++    auto list_scroll = new QScrollArea(list_page);
++    Session::Forge::to_touch_scroller(list_scroll);
++    list_scroll->setWidgetResizable(true);
++    list_scroll->setFrameShape(QFrame::NoFrame);
++    list_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
++    auto list_body = new QWidget(list_scroll);
++    auto list = new QVBoxLayout(list_body);
++    list->setContentsMargins(0, 0, int(8 * scale), 0);
++    list->setSpacing(int(8 * scale));
++    list_scroll->setWidget(list_body);
++    list_page_layout->addWidget(list_scroll, 1);
++    auto rescan = new QPushButton("Scan again", list_page);
++    rescan->setFont(font14);
++    rescan->setProperty("md", "outlined");
++    list_page_layout->addWidget(rescan, 0, Qt::AlignRight);
++    steps->addWidget(list_page);
++
++    // 2: the password
++    auto password_page = new QWidget(steps);
++    auto pl = new QVBoxLayout(password_page);
++    pl->setContentsMargins(0, 0, 0, 0);
++    pl->setSpacing(int(12 * scale));
++    auto password_for = new QLabel(password_page);
++    password_for->setFont(font14);
++    password_for->setWordWrap(true);
++    pl->addWidget(password_for);
++    auto entry = new QPushButton(password_page);
++    entry->setFont(font14);
++    entry->setProperty("md", "chip");
++    entry->setMinimumHeight(int(52 * scale));
++    pl->addWidget(entry);
++    auto password_error = new QLabel(password_page);
++    password_error->setWordWrap(true);
++    password_error->setFont(this->arbiter.forge().font(12));
++    password_error->setStyleSheet(QString("color: %1;").arg(m.error.name()));
++    password_error->hide();
++    pl->addWidget(password_error);
++    pl->addStretch();
++    auto password_buttons = new QHBoxLayout();
++    auto back = new QPushButton("Back", password_page);
++    back->setFont(font14);
++    back->setProperty("md", "outlined");
++    password_buttons->addWidget(back);
++    password_buttons->addStretch();
++    auto join = new QPushButton("Join", password_page);
++    join->setFont(font14);
++    join->setProperty("md", "filled");
++    password_buttons->addWidget(join);
++    pl->addLayout(password_buttons);
++    steps->addWidget(password_page);
++
++    // 3: joining
++    QLabel *joining_text;
++    auto joining = waiting(&joining_text);
++
++    // 4: the outcome
++    auto outcome = new QWidget(steps);
++    auto ol = new QVBoxLayout(outcome);
++    ol->addStretch();
++    auto outcome_icon = new QLabel(outcome);
++    outcome_icon->setAlignment(Qt::AlignCenter);
++    ol->addWidget(outcome_icon);
++    auto outcome_title = new QLabel(outcome);
++    QFont title_font = this->arbiter.forge().font(18);
++    title_font.setWeight(QFont::DemiBold);
++    outcome_title->setFont(title_font);
++    outcome_title->setAlignment(Qt::AlignCenter);
++    outcome_title->setWordWrap(true);
++    ol->addWidget(outcome_title);
++    auto outcome_text = new QLabel(outcome);
++    outcome_text->setFont(this->arbiter.forge().font(13));
++    outcome_text->setAlignment(Qt::AlignCenter);
++    outcome_text->setWordWrap(true);
++    ol->addWidget(outcome_text);
++    ol->addSpacing(int(8 * scale));
++    auto again_row = new QHBoxLayout();
++    again_row->addStretch();
++    auto to_list = new QPushButton("Other networks", outcome);
++    to_list->setFont(font14);
++    to_list->setProperty("md", "outlined");
++    again_row->addWidget(to_list);
++    auto again = new QPushButton("Try again", outcome);
++    again->setFont(font14);
++    again->setProperty("md", "filled");
++    again_row->addWidget(again);
++    again_row->addStretch();
++    ol->addLayout(again_row);
++    ol->addStretch();
++    steps->addWidget(outcome);
++
++    // The network being joined, and its password
++    struct Target {
++        QString ssid;
++        bool secured = false;
++        bool saved = false;
++        QString password;
++    };
++    auto target = std::make_shared<Target>();
++
++    auto show_password = [entry, join](const QString &password) {
++        entry->setText(password.isEmpty() ? QString("Enter password") : QString(password.size(), QChar(0x2022)));
++        join->setEnabled(password.size() >= 8);
++    };
++
++    // Joins target: Joining...; then Connected, the password again (refused),
++    // or the error
++    auto start = std::make_shared<std::function<void(bool)>>();
++    auto ask = std::make_shared<std::function<void(const QString &)>>();
++    *start = [this, alive, steps, joining, joining_text, outcome, outcome_icon, outcome_title, outcome_text, again,
++              to_list, target, ask, m](bool with_saved) {
++        joining_text->setText(QString("Joining %1...").arg(target->ssid));
++        steps->setCurrentWidget(joining);
++        alive->set_cancel_text("Cancel");
++        QStringList args{"wifi", with_saved ? "connect" : "join", target->ssid};
++        if (!with_saved && target->secured)
++            args << target->password;
++        this->run(args, [this, alive, steps, outcome, outcome_icon, outcome_title, outcome_text, again, to_list,
++                         target, ask, m](bool ok, const QString &message) {
++            this->refresh();
++            if (!alive)
++                return;
++            if (ok) {
++                outcome_icon->setPixmap(this->icon("check", m.primary, 56));
++                outcome_title->setText("Connected");
++                outcome_text->setText(QString("The radio joined %1 and saved it. It joins it again by itself "
++                                              "whenever it's in range.").arg(target->ssid));
++                again->hide();
++                to_list->hide();
++                steps->setCurrentWidget(outcome);
++                alive->set_cancel_text("Done");
++                return;
++            }
++            QString why = message;
++            why.remove(QRegularExpression("^Couldn't join [^:]*: "));
++            if (!why.isEmpty())
++                why[0] = why[0].toUpper();
++            if (target->secured && message.contains("password was refused")) {
++                (*ask)("The password was refused. Enter it again.");
++                return;
++            }
++            outcome_icon->setPixmap(this->icon("report_problem", m.error, 56));
++            outcome_title->setText(QString("Couldn't join %1").arg(target->ssid));
++            outcome_text->setText(why.isEmpty() ? QString("Something went wrong.") : why);
++            again->show();
++            to_list->show();
++            steps->setCurrentWidget(outcome);
++            alive->set_cancel_text("Close");
++        });
++    };
++
++    // The password page, and the keyboard over it; Join on the keyboard joins
++    *ask = [this, alive, steps, password_page, password_for, password_error, target, show_password,
++            start](const QString &error) {
++        password_for->setText(QString("Password for %1").arg(target->ssid));
++        password_error->setText(error);
++        password_error->setVisible(!error.isEmpty());
++        if (!error.isEmpty())
++            target->password.clear();
++        show_password(target->password);
++        steps->setCurrentWidget(password_page);
++        alive->set_cancel_text("Cancel");
++        TextEntry::edit(this->arbiter, alive, error.isEmpty() ? QString("Password for %1").arg(target->ssid) : error,
++                        target->password, false, [alive, password_error, target, show_password, start](const QString &value) {
++            if (!alive)
++                return;
++            target->password = value;
++            show_password(value);
++            if (value.size() < 8) {
++                password_error->setText("Wi-Fi passwords are at least 8 characters.");
++                password_error->show();
++                return;
++            }
++            password_error->hide();
++            (*start)(false);
++        }, "Join");
++    };
++    connect(entry, &QPushButton::clicked, dialog, [ask] { (*ask)(QString()); });
++    connect(join, &QPushButton::clicked, dialog, [start] { (*start)(false); });
++
++    // Scans, and fills the list
++    auto scan = std::make_shared<std::function<void()>>();
++    *scan = [this, alive, steps, scanning, scanning_text, list_page, list, target, ask, start, scale, font14, m,
++             scan]() {
++        scanning_text->setText("Looking for networks...");
++        steps->setCurrentWidget(scanning);
++        alive->set_cancel_text("Cancel");
++        this->capture({"wifi", "scan"}, [this, alive, steps, list_page, list, target, ask, start, scale, font14, m,
++                                         scan](bool ok, const QString &out, const QString &error) {
++            if (!alive)
++                return;
++            QLayoutItem *item;
++            while ((item = list->takeAt(0))) {
++                if (item->widget())
++                    item->widget()->deleteLater();
++                delete item;
++            }
++            QList<QStringList> networks;
++            for (const QString &line : out.split('\n', Qt::SkipEmptyParts)) {
++                const QStringList f = line.split('\t');
++                if (f.size() >= 3)
++                    networks << f;
++            }
++            if (!ok || networks.isEmpty()) {
++                auto none = new QLabel(ok ? QString("No networks in range.") : error, list->parentWidget());
++                none->setFont(font14);
++                none->setWordWrap(true);
++                list->addWidget(none);
++            }
++            const QString current = this->status.value("wifi.state") == "COMPLETED" ? this->status.value("wifi.ssid")
++                                                                                     : QString();
++            for (const QStringList &f : networks) {
++                const QString ssid = f[0];
++                const int signal = f[1].toInt();
++                const bool secured = f[2] != "open";
++                const bool saved = this->wifi_saved_list.contains(ssid);
++                auto row = list_row(list->parentWidget(), int(56 * scale));
++                auto r = new QHBoxLayout(row);
++                r->setContentsMargins(int(16 * scale), 0, int(16 * scale), 0);
++                r->setSpacing(int(12 * scale));
++                auto bars = new QLabel(row);
++                QPixmap wifi_icon = this->icon("wifi", m.on_surface, 24);
++                if (signal < 40) {  // a weak network, dimmed
++                    QPixmap dim(wifi_icon.size());
++                    dim.fill(Qt::transparent);
++                    QPainter p(&dim);
++                    p.setOpacity(0.45);
++                    p.drawPixmap(0, 0, wifi_icon);
++                    wifi_icon = dim;
++                }
++                bars->setPixmap(wifi_icon);
++                r->addWidget(bars);
++                auto name = new QLabel(ssid, row);
++                name->setFont(font14);
++                r->addWidget(name, 1);
++                QString tag = ssid == current ? QString("Connected") : saved ? QString("Saved") : QString();
++                if (!tag.isEmpty()) {
++                    auto t = new QLabel(tag, row);
++                    t->setFont(this->arbiter.forge().font(12));
++                    t->setStyleSheet(QString("color: %1;").arg(m.primary.name()));
++                    r->addWidget(t);
++                }
++                auto percent = new QLabel(QString("%1%").arg(signal), row);
++                percent->setFont(this->arbiter.forge().font(12));
++                percent->setStyleSheet(QString("color: %1;").arg(m.on_surface_variant.name()));
++                r->addWidget(percent);
++                auto lock = new QLabel(row);
++                lock->setFixedWidth(int(20 * scale));
++                if (secured)
++                    lock->setPixmap(this->icon("lock", m.on_surface_variant, 18));
++                r->addWidget(lock);
++                pass_taps(row);
++                connect(row, &QPushButton::clicked, alive, [ssid, secured, saved, current, target, ask, start] {
++                    if (ssid == current)
++                        return;
++                    target->ssid = ssid;
++                    target->secured = secured;
++                    target->saved = saved;
++                    target->password.clear();
++                    if (saved)
++                        (*start)(true);
++                    else if (secured)
++                        (*ask)(QString());
++                    else
++                        (*start)(false);
++                });
++                list->addWidget(row);
++            }
++            list->addStretch();
++            steps->setCurrentWidget(list_page);
++        });
++    };
++    connect(rescan, &QPushButton::clicked, dialog, [scan] { (*scan)(); });
++    connect(back, &QPushButton::clicked, dialog, [steps, list_page] { steps->setCurrentWidget(list_page); });
++    connect(to_list, &QPushButton::clicked, dialog, [steps, list_page] { steps->setCurrentWidget(list_page); });
++    // Try again: a saved network again, or a secured one's password again
++    connect(again, &QPushButton::clicked, dialog, [target, ask, start] {
++        if (target->saved)
++            (*start)(true);
++        else if (target->secured)
++            (*ask)(QString());
++        else
++            (*start)(false);
+     });
+-}
+ 
+-void NetworkSettingsTab::report_wifi(bool ok, const QString &message)
+-{
+-    this->wifi_result->setText(message);
+-    this->wifi_result->setStyleSheet(ok ? QString() : QString("color: %1;").arg(this->arbiter.theme().scheme().error.name()));
+-    this->wifi_result->setVisible(!message.isEmpty());
++    dialog->set_body(steps);
++    dialog->set_cancel_text("Cancel");
++    dialog->open();
++    (*scan)();
+ }
+ 
+ // Enabling SSH: the risk, agreed to; then a root password, and Enable SSH.
+diff --git a/src/app/widgets/dialog.cpp b/src/app/widgets/dialog.cpp
+index 86dffed..a252921 100644
+--- a/src/app/widgets/dialog.cpp
++++ b/src/app/widgets/dialog.cpp
+@@ -64,7 +64,8 @@ void Dialog::fit_body()
+     if (body->layout())
+         body->layout()->activate();
+     const int frame = this->scroll->frameWidth() * 2;
+-    const QSize want = body->sizeHint().expandedTo(body->minimumSizeHint()) + QSize(frame, frame);
++    const QSize want = body->sizeHint().expandedTo(body->minimumSizeHint()).expandedTo(body->minimumSize()) +
++                       QSize(frame, frame);
+     this->scroll->setMinimumSize(want.boundedTo(room.expandedTo(QSize(0, 0))));
+     this->setMinimumSize(0, 0);
+     this->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+-- 
+2.43.0
+

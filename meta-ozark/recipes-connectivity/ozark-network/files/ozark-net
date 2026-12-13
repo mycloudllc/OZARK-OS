@@ -10,6 +10,7 @@
 #   ozark-net lte yes|no [APN [PIN]]
 #   ozark-net wifi yes|no                 use the Wi-Fi client radio or not
 #   ozark-net wifi scan                   networks in range: SSID, signal %, open|secured
+#   ozark-net wifi connect SSID           a saved network, now (its saved password)
 #   ozark-net wifi join SSID [PASSWORD]   join (and save) a network; no password: open
 #   ozark-net wifi forget SSID            remove a saved network
 #   ozark-net wifi run                    the client (ozark-wifi.service)
@@ -412,16 +413,7 @@ wifi_join() {
     else
         wpa set_network "$id" key_mgmt NONE >/dev/null
     fi
-    # This one now, then the others back on for later (select disables them)
-    wpa select_network "$id" >/dev/null
-    i=0
-    while [ $i -lt 20 ]; do
-        sleep 1
-        i=$((i + 1))
-        [ "$(wpa status | sed -n 's/^wpa_state=//p')" = COMPLETED ] && break
-    done
-    wpa enable_network all >/dev/null
-    if [ "$(wpa status | sed -n 's/^wpa_state=//p')" != COMPLETED ]; then
+    if ! select_and_wait "$id"; then
         why=$(join_failure "$ssid" "$id")
         [ -n "$new" ] && wpa remove_network "$id" >/dev/null
         wpa save_config >/dev/null
@@ -429,6 +421,34 @@ wifi_join() {
         fail "Couldn't join $ssid: $why"
     fi
     wpa save_config >/dev/null || fail "Joined, but couldn't save it"
+    return 0
+}
+
+# Joins saved network $1 (an id): true once connected, within 20 s. The
+# others are back on afterwards, for later (select disables them).
+select_and_wait() {
+    wpa select_network "$1" >/dev/null
+    i=0
+    while [ $i -lt 20 ]; do
+        sleep 1
+        i=$((i + 1))
+        [ "$(wpa status | sed -n 's/^wpa_state=//p')" = COMPLETED ] && break
+    done
+    wpa enable_network all >/dev/null
+    [ "$(wpa status | sed -n 's/^wpa_state=//p')" = COMPLETED ]
+}
+
+# A saved network, now, with its saved password
+wifi_connect() {
+    [ $# -eq 1 ] || fail "usage: ozark-net wifi connect SSID"
+    need_wifi
+    id=$(network_id "$1")
+    [ -n "$id" ] || fail "$1 isn't saved"
+    if ! select_and_wait "$id"; then
+        why=$(join_failure "$1" "$id")
+        wpa reassociate >/dev/null
+        fail "Couldn't join $1: $why"
+    fi
     return 0
 }
 
@@ -595,9 +615,10 @@ wifi() {
         yes|no) wifi_enable "$sub" ;;
         scan) wifi_scan ;;
         join) wifi_join "$@" ;;
+        connect) wifi_connect "$@" ;;
         forget) wifi_forget "$@" ;;
         run) wifi_run ;;
-        *) fail "usage: ozark-net wifi yes|no | scan | join SSID [PASSWORD] | forget SSID" ;;
+        *) fail "usage: ozark-net wifi yes|no | scan | join SSID [PASSWORD] | connect SSID | forget SSID" ;;
     esac
 }
 

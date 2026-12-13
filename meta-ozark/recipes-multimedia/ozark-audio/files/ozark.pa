@@ -26,6 +26,16 @@ load-module module-default-device-restore
 load-module module-always-sink
 load-module module-suspend-on-idle
 
+# Orange Pi 3B: the RK809's onboard mic. PulseAudio's card profiles only find
+# its output (stereo-fallback), so Android Auto had no microphone; open the
+# capture side directly and make it the default input (after
+# module-default-device-restore, which would put back the old default).
+# Not there on other boards: .nofail.
+.nofail
+load-module module-alsa-source device=hw:rockchiprk809,0 source_name=alsa_input.rk809 source_properties=device.description=Microphone rate=48000 channels=2
+set-default-source alsa_input.rk809
+.fail
+
 # 10-band equalizer (ozark-eq10) in front of the output, as the default sink.
 # Dash's Media > Equalizer tab sets its bands over PulseAudio's D-Bus interface.
 # .nofail: if the equalizer can't load, sound still plays without it.

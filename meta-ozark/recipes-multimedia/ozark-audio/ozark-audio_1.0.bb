@@ -10,6 +10,7 @@ SRC_URI = " \
     file://ozark-pulseaudio.service \
     file://ozark.pa \
     file://client.conf \
+    file://daemon.conf \
     file://ozark-audio.conf \
     file://ozark-audio-paths \
     file://99-ozark-audio-paths.rules \
@@ -24,6 +25,8 @@ do_install() {
     install -m 0644 ${S}/ozark-pulseaudio.service ${D}${systemd_system_unitdir}/
     install -m 0644 ${S}/ozark.pa ${D}${sysconfdir}/pulse/ozark.pa
     install -m 0644 ${S}/client.conf ${D}${sysconfdir}/pulse/client.conf.d/ozark.conf
+    install -d ${D}${sysconfdir}/pulse/daemon.conf.d
+    install -m 0644 ${S}/daemon.conf ${D}${sysconfdir}/pulse/daemon.conf.d/ozark.conf
     install -m 0644 ${S}/ozark-audio.conf ${D}${datadir}/dbus-1/system.d/
     # Orange Pi 3B: switch on the RK809's jack and mic (a no-op on other cards)
     install -d ${D}${libexecdir} ${D}${nonarch_base_libdir}/udev/rules.d
@@ -35,7 +38,7 @@ SYSTEMD_SERVICE:${PN} = "ozark-pulseaudio.service"
 SYSTEMD_AUTO_ENABLE = "enable"
 
 FILES:${PN} += "${datadir}/dbus-1/system.d ${libexecdir} ${nonarch_base_libdir}/udev/rules.d"
-CONFFILES:${PN} = "${sysconfdir}/pulse/ozark.pa ${sysconfdir}/pulse/client.conf.d/ozark.conf"
+CONFFILES:${PN} = "${sysconfdir}/pulse/ozark.pa ${sysconfdir}/pulse/client.conf.d/ozark.conf ${sysconfdir}/pulse/daemon.conf.d/ozark.conf"
 
 RDEPENDS:${PN} = " \
     pulseaudio-server \
@@ -56,6 +59,7 @@ RDEPENDS:${PN} = " \
     pulseaudio-module-null-sink \
     pulseaudio-module-suspend-on-idle \
     pulseaudio-module-loopback \
+    pulseaudio-module-alsa-source \
     pulseaudio-module-ladspa-sink \
     pulseaudio-module-dbus-protocol \
     ozark-eq10 \

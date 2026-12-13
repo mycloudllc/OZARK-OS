@@ -10,6 +10,7 @@
 #   ozark-net lte yes|no [APN [PIN]]
 #   ozark-net wifi yes|no                 use the Wi-Fi client radio or not
 #   ozark-net wifi scan                   networks in range: SSID, signal %, open|secured
+#   ozark-net wifi connect SSID           a saved network, now (its saved password)
 #   ozark-net wifi join SSID [PASSWORD]   join (and save) a network; no password: open
 #   ozark-net wifi forget SSID            remove a saved network
 #   ozark-net wifi run                    the client (ozark-wifi.service)
@@ -284,13 +285,52 @@ wpa() {
 
 # A string as hex, for wpa_supplicant's ssid (any characters)
 hex() {
-    printf '%s' "$1" | od -An -tx1 | tr -d ' \n'
+    # od -b (octal bytes) is the form BusyBox's od has too; the first field of
+    # each line is the offset
+    printf '%s' "$1" | od -b | awk '{
+        for (i = 2; i <= NF; i++) {
+            o = $i
+            printf "%02x", substr(o, 1, 1) * 64 + substr(o, 2, 1) * 8 + substr(o, 3, 1)
+        }
+    }'
 }
 
-# The saved network's id for an SSID ("" if not saved). list_networks shows
-# SSIDs as printf-escaped text, as scan_results does.
+# wpa_cli's SSIDs (scan_results, list_networks) are printf-escaped: \xHH
+# for bytes outside plain ASCII ("Chris’s iPhone" is Chris\xe2\x80\x99s iPhone),
+# \" \\ \e \n \r \t. Read from stdin, written back as the real bytes, one
+# per line.
+unescape() {
+    awk '{
+        out = ""
+        n = length($0)
+        for (i = 1; i <= n; i++) {
+            c = substr($0, i, 1)
+            if (c != "\\" || i == n) { out = out c; continue }
+            d = substr($0, ++i, 1)
+            if (d == "x" && i + 2 <= n) {
+                v = (index("0123456789abcdef", tolower(substr($0, i + 1, 1))) - 1) * 16 + \
+                    index("0123456789abcdef", tolower(substr($0, i + 2, 1))) - 1
+                out = out sprintf("\\0%o", v)
+                i += 2
+            }
+            else if (d == "e") out = out "\\033"
+            else if (d == "n") out = out "\\012"
+            else if (d == "r") out = out "\\015"
+            else if (d == "t") out = out "\\011"
+            else if (d == "\\") out = out "\\0134"
+            else out = out d
+        }
+        print out
+    }' | while IFS= read -r line; do
+        printf '%b\n' "$line"
+    done
+}
+
+# The saved network's id for an SSID ("" if not saved)
 network_id() {
-    wpa list_networks | awk -F'\t' -v s="$1" 'NR > 1 && $2 == s { print $1; exit }'
+    wpa list_networks | awk -F'\t' 'NR > 1 { print $1 "\t" $2 }' | while IFS="$(printf '\t')" read -r id name; do
+        [ "$(printf '%s\n' "$name" | unescape)" = "$1" ] && { echo "$id"; break; }
+    done
 }
 
 # Needs the client running
@@ -314,7 +354,7 @@ wifi_status() {
     dbm=$(wpa signal_poll 2>/dev/null | sed -n 's/^RSSI=//p')
     [ -n "$dbm" ] && [ "$dbm" -lt 0 ] 2>/dev/null && echo "wifi.signal=$(percent "$dbm")"
     n=0
-    wpa list_networks 2>/dev/null | awk -F'\t' 'NR > 1 && $2 != "" { print $2 }' | while IFS= read -r s; do
+    wpa list_networks 2>/dev/null | awk -F'\t' 'NR > 1 && $2 != "" { print $2 }' | unescape | while IFS= read -r s; do
         echo "wifi.saved.$n=$s"
         n=$((n + 1))
     done
@@ -340,7 +380,7 @@ wifi_scan() {
         }
         END { for (s in best) print best[s] "\t" s "\t" sec[s] }' |
         sort -t "$(printf '\t')" -k1,1nr | while IFS="$(printf '\t')" read -r dbm s sec; do
-            printf '%s\t%s\t%s\n' "$s" "$(percent "$dbm")" "$sec"
+            printf '%s\t%s\t%s\n' "$(printf '%s\n' "$s" | unescape)" "$(percent "$dbm")" "$sec"
         done
 }
 
@@ -358,15 +398,36 @@ wifi_join() {
         id=$(wpa add_network | tail -n 1)
         new=1
     fi
-    wpa set_network "$id" ssid "$(hex "$ssid")" >/dev/null
+    x=$(hex "$ssid")
+    [ -n "$x" ] && [ "$(wpa set_network "$id" ssid "$x")" = OK ] || {
+        [ -n "$new" ] && wpa remove_network "$id" >/dev/null
+        fail "The Wi-Fi card didn't take the network name"
+    }
     if [ -n "$key" ]; then
-        wpa set_network "$id" key_mgmt WPA-PSK >/dev/null
+        # WPA2, WPA3 or both: SAE takes the same password, and needs
+        # management frame protection, optional for WPA2
+        wpa set_network "$id" key_mgmt "WPA-PSK WPA-PSK-SHA256 SAE" >/dev/null ||
+            wpa set_network "$id" key_mgmt WPA-PSK >/dev/null
+        wpa set_network "$id" ieee80211w 1 >/dev/null
         wpa set_network "$id" psk "\"$key\"" >/dev/null || fail "The password wasn't accepted"
     else
         wpa set_network "$id" key_mgmt NONE >/dev/null
     fi
-    # This one now, then the others back on for later (select disables them)
-    wpa select_network "$id" >/dev/null
+    if ! select_and_wait "$id"; then
+        why=$(join_failure "$ssid" "$id")
+        [ -n "$new" ] && wpa remove_network "$id" >/dev/null
+        wpa save_config >/dev/null
+        wpa reassociate >/dev/null
+        fail "Couldn't join $ssid: $why"
+    fi
+    wpa save_config >/dev/null || fail "Joined, but couldn't save it"
+    return 0
+}
+
+# Joins saved network $1 (an id): true once connected, within 20 s. The
+# others are back on afterwards, for later (select disables them).
+select_and_wait() {
+    wpa select_network "$1" >/dev/null
     i=0
     while [ $i -lt 20 ]; do
         sleep 1
@@ -374,14 +435,41 @@ wifi_join() {
         [ "$(wpa status | sed -n 's/^wpa_state=//p')" = COMPLETED ] && break
     done
     wpa enable_network all >/dev/null
-    if [ "$(wpa status | sed -n 's/^wpa_state=//p')" != COMPLETED ]; then
-        [ -n "$new" ] && wpa remove_network "$id" >/dev/null
-        wpa save_config >/dev/null
+    [ "$(wpa status | sed -n 's/^wpa_state=//p')" = COMPLETED ]
+}
+
+# A saved network, now, with its saved password
+wifi_connect() {
+    [ $# -eq 1 ] || fail "usage: ozark-net wifi connect SSID"
+    need_wifi
+    id=$(network_id "$1")
+    [ -n "$id" ] || fail "$1 isn't saved"
+    if ! select_and_wait "$id"; then
+        why=$(join_failure "$1" "$id")
         wpa reassociate >/dev/null
-        fail "Couldn't join $ssid: check the password, and that it's in range"
+        fail "Couldn't join $1: $why"
     fi
-    wpa save_config >/dev/null || fail "Joined, but couldn't save it"
     return 0
+}
+
+# Why joining failed, from what the radio saw
+join_failure() {
+    seen=$(wpa scan_results | awk -F'\t' 'NR > 1 { print $3 "\t" $4 "\t" $5 }' | while IFS="$(printf '\t')" read -r dbm flags name; do
+        [ "$(printf '%s\n' "$name" | unescape)" = "$1" ] && printf '%s\t%s\n' "$dbm" "$flags"
+    done | sort -nr | head -n 1)
+    if [ -z "$seen" ]; then
+        echo "the Wi-Fi card can't see it. Check that it's in range (a 5 GHz network reaches less far than 2.4 GHz)"
+        return
+    fi
+    flags=$(printf '%s' "$seen" | cut -f2)
+    case "$(wpa list_networks | awk -F'\t' -v id="$2" '$1 == id { print $4 }')" in
+        *TEMP-DISABLED*) echo "the password was refused"; return ;;
+    esac
+    case "$flags" in
+        *EAP*) echo "it uses a WPA Enterprise sign-in, which isn't supported"; return ;;
+        *WEP*) echo "it uses WEP, which isn't supported"; return ;;
+    esac
+    echo "it didn't answer in time ($(percent "$(printf '%s' "$seen" | cut -f1)")% signal). Check the password and try again"
 }
 
 wifi_forget() {
@@ -527,9 +615,10 @@ wifi() {
         yes|no) wifi_enable "$sub" ;;
         scan) wifi_scan ;;
         join) wifi_join "$@" ;;
+        connect) wifi_connect "$@" ;;
         forget) wifi_forget "$@" ;;
         run) wifi_run ;;
-        *) fail "usage: ozark-net wifi yes|no | scan | join SSID [PASSWORD] | forget SSID" ;;
+        *) fail "usage: ozark-net wifi yes|no | scan | join SSID [PASSWORD] | connect SSID | forget SSID" ;;
     esac
 }
 

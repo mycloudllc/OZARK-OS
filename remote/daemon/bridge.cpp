@@ -439,12 +439,23 @@ void Bridge::on_vehicle_status(const QDBusMessage &message)
 
 void Bridge::on_vehicle_values(const QDBusMessage &message)
 {
-    const QVariantMap changed = first_map(message.arguments());
-    for (auto it = changed.begin(); it != changed.end(); ++it)
-        this->vehicle_values[it.key()] = it.value();
+    // The vehicle service sends all its values each time: what it no longer
+    // has (the car switched off, a dropout) goes from the app too
+    this->vehicle_values = first_map(message.arguments());
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    if (now - this->values_sent < kValuesEveryMs)
+    const qint64 wait = this->values_sent + kValuesEveryMs - now;
+    if (wait > 0) {
+        // Too soon: send the latest a little later, so the last change isn't lost
+        if (!this->values_pending) {
+            this->values_pending = true;
+            QTimer::singleShot(int(wait), this, [this] {
+                this->values_pending = false;
+                this->values_sent = QDateTime::currentMSecsSinceEpoch();
+                emit event("vehicle.values", this->vehicle_values);
+            });
+        }
         return;
+    }
     this->values_sent = now;
     emit event("vehicle.values", this->vehicle_values);
 }

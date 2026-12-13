@@ -52,7 +52,10 @@ constexpr int kAdapterVoltage = 0x10042;
 // x 100 / 255, as PID 2F. From captures on a Trailblazer (a raw 0x95 read as
 // 58.4 %). Fuel changes slowly: listened for at most every 30 s.
 constexpr int kClass2Fuel = 0x1002F;
-constexpr int kFuelEveryMs = 30000, kFuelRetryMs = 60000, kFuelListenMs = 4000;
+constexpr int kFuelEveryMs = 30000, kFuelListenMs = 4000;
+// Not heard yet: listen longer and sooner, then back off if the PCM stays quiet
+constexpr int kFuelSearchMs = 10000, kFuelSearchEveryMs = 30000, kFuelSearchTries = 6;
+constexpr int kFuelRetryMs = 60000;
 
 const Pid *pid_info(int pid)
 {
@@ -119,9 +122,13 @@ void Obd::set_transport(ObdTransport *t, const QString &description)
     adapter_voltage = false;
     class2_fuel = false;
     fuel_read.invalidate();
+    fuel_misses = 0;
+    fuel_heard = false;
     ecus.clear();
     vin.clear();
-    values_.clear();
+    if (!t)
+        last_fuel = QVariant();  // OBD turned off
+    clear_values();
     changed.clear();
     emit values_changed(values_);
     if (!transport) {
@@ -262,7 +269,7 @@ void Obd::on_lost(const QString &text)
     probe_timer.stop();
     queue.clear();
     busy = false;
-    values_.clear();
+    clear_values();
     emit values_changed(values_);
     set_state(State::Error, text);
     reopen_later(5000);
@@ -333,6 +340,10 @@ void Obd::discover(int range)
                 class2_fuel = !supported.contains(0x2F) && transport && transport->can_listen_class2();
                 if (class2_fuel)
                     slow << kClass2Fuel;
+                // (Re)connected: listen for it straight away, and for longer
+                fuel_read.invalidate();
+                fuel_heard = false;
+                fuel_misses = 0;
                 qInfo().noquote() << "[obd]" << supported.size() << "PIDs supported;" << fast.size() << "fast,"
                                   << slow.size() << "slow;"
                                   << (supported.contains(0x42) ? "battery voltage from the car"
@@ -410,17 +421,24 @@ void Obd::poll()
             return;
         }
         fuel_read.start();
-        enqueue_listen(0x83, 0x10, 0x12, kFuelListenMs, [this](bool ok, const QByteArray &data) {
+        const bool searching = !fuel_heard && fuel_misses < kFuelSearchTries;
+        enqueue_listen(0x83, 0x10, 0x12, searching ? kFuelSearchMs : kFuelListenMs,
+                       [this, searching](bool ok, const QByteArray &data) {
             if (ok && !data.isEmpty()) {
                 const int raw = quint8(data[0]);
                 const double pct = qRound(raw * 1000.0 / 255) / 10.0;
-                if (!values_.contains("fuel_pct"))
+                if (!fuel_heard)
                     qInfo().noquote() << "[obd] Fuel level from Class 2: raw" << QString("0x%1").arg(raw, 2, 16, QChar('0'))
                                       << "=" << pct << "%";
+                fuel_heard = true;
+                fuel_misses = 0;
+                last_fuel = pct;
                 set_value("fuel_pct", pct);
                 fuel_wait_ms = kFuelEveryMs;
             } else {
-                fuel_wait_ms = kFuelRetryMs;
+                if (++fuel_misses == kFuelSearchTries && !fuel_heard)
+                    qInfo().noquote() << "[obd] No Class 2 fuel message yet; listening less often";
+                fuel_wait_ms = searching ? kFuelSearchEveryMs : kFuelRetryMs;
             }
             poll_timer.start(20);
         });
@@ -461,7 +479,7 @@ void Obd::poll()
             misses = 0;
         } else if (++misses >= 8) {
             // Engine and ignition off: stop polling, wait for it to wake
-            values_.clear();
+            clear_values();
             emit values_changed(values_);
             set_state(State::NoCar, ok ? QString("The car stopped answering (ignition off?)") : error);
             probe_timer.start();
@@ -477,6 +495,15 @@ void Obd::set_value(const QString &key, const QVariant &value)
         return;
     values_[key] = value;
     changed[key] = value;
+}
+
+// Everything goes when the car or adapter does, except the fuel level: it
+// changes slowly, and on Class 2 trucks it can take a while to hear again
+void Obd::clear_values()
+{
+    values_.clear();
+    if (last_fuel.isValid())
+        values_["fuel_pct"] = last_fuel;
 }
 
 void Obd::flush_values()

@@ -284,7 +284,14 @@ wpa() {
 
 # A string as hex, for wpa_supplicant's ssid (any characters)
 hex() {
-    printf '%s' "$1" | od -An -tx1 | tr -d ' \n'
+    # od -b (octal bytes) is the form BusyBox's od has too; the first field of
+    # each line is the offset
+    printf '%s' "$1" | od -b | awk '{
+        for (i = 2; i <= NF; i++) {
+            o = $i
+            printf "%02x", substr(o, 1, 1) * 64 + substr(o, 2, 1) * 8 + substr(o, 3, 1)
+        }
+    }'
 }
 
 # wpa_cli's SSIDs (scan_results, list_networks) are printf-escaped: \xHH
@@ -390,7 +397,11 @@ wifi_join() {
         id=$(wpa add_network | tail -n 1)
         new=1
     fi
-    wpa set_network "$id" ssid "$(hex "$ssid")" >/dev/null
+    x=$(hex "$ssid")
+    [ -n "$x" ] && [ "$(wpa set_network "$id" ssid "$x")" = OK ] || {
+        [ -n "$new" ] && wpa remove_network "$id" >/dev/null
+        fail "The Wi-Fi card didn't take the network name"
+    }
     if [ -n "$key" ]; then
         # WPA2, WPA3 or both: SAE takes the same password, and needs
         # management frame protection, optional for WPA2

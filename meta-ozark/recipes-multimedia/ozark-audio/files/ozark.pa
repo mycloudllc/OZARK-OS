@@ -1,36 +1,56 @@
 #!/usr/bin/pulseaudio -nF
 # Ozark OS: PulseAudio startup script for the system-wide server
 # (ozark-pulseaudio.service).
+#
+# Where sound goes:
+#
+#   Dash, Android Auto, Bluetooth music ─► ozark_eq (equalizer) ─► sound card
+#   Android Auto's voice input ◄─ alsa_input.rk809 (Orange Pi 3B onboard mic)
+#   Phone call (Bluetooth HFP, through oFono):
+#       phone's voice  bluez_source…handsfree_audio_gateway ─► ozark_eq ─► card
+#       our voice      mic ─► bluez_sink…handsfree_audio_gateway ─► phone
+#       (both loopbacks made by module-bluetooth-policy, from the defaults)
+#
+# The defaults are set here on every start and never follow a device that
+# appears: the phone's hands-free link is a sink and a source too, and when it
+# became the default (module-switch-on-connect, then remembered by
+# module-default-device-restore) Android Auto played into the call link and
+# both call loopbacks ran between the phone and itself.
 
 .fail
 
-# Remember volumes, the default sink and card profiles across reboots
+# Remember volumes and card profiles across reboots. Streams keep their
+# volume but not their device, so nothing is put back onto a phone's link.
 load-module module-device-restore
-load-module module-stream-restore
+load-module module-stream-restore restore_device=false
 load-module module-card-restore
 
-# Sound cards (Pi headphone jack/HDMI, USB DACs and microphones)
+# Sound cards (Pi headphone jack/HDMI, Orange Pi RK809, USB DACs)
 load-module module-udev-detect
 
-# Phones over Bluetooth: music (A2DP sink) and calls through oFono (HFP)
-load-module module-bluetooth-policy
+# Phones over Bluetooth: music (A2DP sink) and calls through oFono (HFP).
+# auto_switch=0: we're the car, not a headset; never change a phone's profile
+# because something here records.
+load-module module-bluetooth-policy auto_switch=0
 load-module module-bluetooth-discover headset=ofono
 
 # Local clients. Every process on the unit is trusted (no login users), so no
 # cookie or group check.
 load-module module-native-protocol-unix auth-anonymous=1
 
-# Move playback to a newly connected output, keep a sink even with no card
-load-module module-switch-on-connect
-load-module module-default-device-restore
+# Keep a sink even with no card; let the card sleep when nothing plays
 load-module module-always-sink
 load-module module-suspend-on-idle
 
+# During a call (media.role=phone, the policy's loopbacks), turn music down
+.nofail
+load-module module-role-ducking trigger_roles=phone ducking_roles=music,video volume=20%
+.fail
+
 # Orange Pi 3B: the RK809's onboard mic. PulseAudio's card profiles only find
-# its output (stereo-fallback), so Android Auto had no microphone; open the
-# capture side directly and make it the default input (after
-# module-default-device-restore, which would put back the old default).
-# Not there on other boards: .nofail.
+# its output (stereo-fallback), so open the capture side directly. The name
+# starts with alsa_input. because OpenAuto only takes a sound card's input as
+# a microphone. Not there on other boards: .nofail.
 .nofail
 load-module module-alsa-source device=hw:rockchiprk809,0 source_name=alsa_input.rk809 source_properties=device.description=Microphone rate=48000 channels=2
 set-default-source alsa_input.rk809

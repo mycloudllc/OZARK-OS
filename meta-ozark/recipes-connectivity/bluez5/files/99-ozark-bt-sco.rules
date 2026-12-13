@@ -1,0 +1,2 @@
+# Ozark OS: route call audio over HCI again whenever the adapter (re)appears
+SUBSYSTEM=="bluetooth", ACTION=="add", KERNEL=="hci[0-9]*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="ozark-bt-sco.service"

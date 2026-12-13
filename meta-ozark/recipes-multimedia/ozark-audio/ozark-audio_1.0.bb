@@ -53,12 +53,11 @@ RDEPENDS:${PN} = " \
     pulseaudio-module-bluez5-discover \
     pulseaudio-module-bluez5-device \
     pulseaudio-module-native-protocol-unix \
-    pulseaudio-module-switch-on-connect \
-    pulseaudio-module-default-device-restore \
     pulseaudio-module-always-sink \
     pulseaudio-module-null-sink \
     pulseaudio-module-suspend-on-idle \
     pulseaudio-module-loopback \
+    pulseaudio-module-role-ducking \
     pulseaudio-module-alsa-source \
     pulseaudio-module-ladspa-sink \
     pulseaudio-module-dbus-protocol \

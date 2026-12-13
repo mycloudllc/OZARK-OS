@@ -90,6 +90,7 @@ SRC_URI = " \
     file://0070-Settings-Network-SSH-turned-on-through-a-wizard.patch \
     file://0071-SSH-one-Enable-Disable-button-the-password-typed-Nex.patch \
     file://0072-Settings-Network-cards-like-the-phone-app-and-pop-up.patch \
+    file://0073-Settings-every-page-as-cards-like-the-Network-page-a.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \

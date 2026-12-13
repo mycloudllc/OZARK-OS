@@ -1,0 +1,29 @@
+From: Ozark <ozark@localhost>
+Subject: [PATCH] Ozark: Orange Pi 3B v2.1 Bluetooth at 1.5 Mbit/s, call audio over HCI
+
+The board's BCM4345C5 is on UART1 with no max-speed, so hci_bcm leaves the
+link at 115200 baud after loading the firmware: about 11.5 kB/s each way,
+less than a phone call's audio needs (CVSD SCO, 16 kB/s each way), and
+calls came through as static. Run it at 1.5 Mbit/s, as other RK356x boards
+with this chip do.
+
+Also have the driver route SCO over HCI (brcm,bt-pcm-int-params) at every
+setup, instead of to the chip's PCM pins, which go nowhere on this board.
+---
+--- a/arch/arm64/boot/dts/rockchip/rk3566-orangepi-3b-v2.1.dts
++++ b/arch/arm64/boot/dts/rockchip/rk3566-orangepi-3b-v2.1.dts
+@@ -633,6 +633,14 @@
+ 		compatible = "brcm,bcm4345c5";
+ 		clocks = <&rk809 1>;
+ 		clock-names = "lpo";
++		/* Ozark: run the UART at 1.5 Mbit/s once the firmware is loaded.
++		 * Without it the link stays at 115200, too slow for a call's
++		 * audio (SCO, 16 kB/s each way): calls were only static. */
++		max-speed = <1500000>;
++		/* Call audio (SCO) over HCI to Linux, not the unconnected PCM
++		 * pins: routing 1 (transport), 512 kHz, short frame, sync,
++		 * clock master (Write_SCO_PCM_Int_Param), sent at every setup */
++		brcm,bt-pcm-int-params = [01 02 00 01 01];
+ 		device-wakeup-gpios = <&gpio2 RK_PC1 GPIO_ACTIVE_HIGH>;
+ 		host-wakeup-gpios = <&gpio2 RK_PC0 GPIO_ACTIVE_HIGH>;
+ 		shutdown-gpios = <&gpio2 RK_PB7 GPIO_ACTIVE_HIGH>;

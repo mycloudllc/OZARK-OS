@@ -1,0 +1,131 @@
+From c9fb3220aa69d7881b67ae8e8ab3d50b4d6ce68c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 11:08:04 -0600
+Subject: [PATCH] Android Auto: fills its page when the phone connects before
+ it's opened
+
+The phone lays Android Auto out for the video margins it's told when it
+connects, worked out from the video area's size. Qt sizes only the page on
+screen, so a phone that connected (wirelessly, at start) before the Android
+Auto page had been opened was told margins for Qt's default 640x480: Android
+Auto stayed in a narrower box, black down the sides, until it reconnected.
+
+The Android Auto page now follows the window's page area while hidden, and
+OpenAuto works the margins out again whenever that changes.
+
+The side bar keeps one width: every page name is as wide as the widest can
+be. It was a little wider on pages with longer names (Settings), so the
+pages beside it, Android Auto's included, changed width as you switched.
+---
+ include/app/pages/openauto.hpp |  3 ++
+ src/app/pages/openauto.cpp     | 50 ++++++++++++++++++++++++++++++++++
+ src/app/window.cpp             |  5 ++++
+ 3 files changed, 58 insertions(+)
+
+diff --git a/include/app/pages/openauto.hpp b/include/app/pages/openauto.hpp
+index 77f2ecc..8a8b0fd 100644
+--- a/include/app/pages/openauto.hpp
++++ b/include/app/pages/openauto.hpp
+@@ -96,8 +96,11 @@ class OpenAutoPage : public QStackedWidget, public Page {
+ 
+    protected:
+     void resizeEvent(QResizeEvent *event);
++    bool eventFilter(QObject *watched, QEvent *event) override;
+ 
+    private:
++    void fit_to_window();
++
+     QWidget *connect_msg();
+ 
+     Config *config;
+diff --git a/src/app/pages/openauto.cpp b/src/app/pages/openauto.cpp
+index 81d82aa..583c1fd 100644
+--- a/src/app/pages/openauto.cpp
++++ b/src/app/pages/openauto.cpp
+@@ -1,3 +1,4 @@
++#include <QStackedLayout>
+ #include "app/widgets/card.hpp"
+ #include "app/widgets/selector.hpp"
+ #include "app/pages/openauto.hpp"
+@@ -296,6 +297,17 @@ void OpenAutoPage::init()
+ 
+     this->addWidget(this->connect_msg());
+     this->addWidget(this->frame);
++
++    // The phone lays Android Auto out for the margins it's told when it
++    // connects, and they're worked out from the video area's size. Qt sizes
++    // only the page on screen: if the phone connected before this page had
++    // been shown, it was told margins for Qt's default 640x480 and kept
++    // Android Auto in a narrower box, black down the sides, until it
++    // reconnected. So this page follows the window's page area even while
++    // it's hidden.
++    if (auto area = this->container()->parentWidget())
++        area->installEventFilter(this);
++    QTimer::singleShot(0, this, [this] { this->fit_to_window(); });
+ }
+ 
+ void OpenAutoPage::resizeEvent(QResizeEvent *event)
+@@ -305,6 +317,44 @@ void OpenAutoPage::resizeEvent(QResizeEvent *event)
+     this->worker->update_size();
+ }
+ 
++bool OpenAutoPage::eventFilter(QObject *watched, QEvent *event)
++{
++    if (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest)
++        QTimer::singleShot(0, this, [this] { this->fit_to_window(); });
++    return QStackedWidget::eventFilter(watched, event);
++}
++
++// While hidden: the size this page has when it's shown (its container gets
++// the page stack's rectangle), and the video area and margins to match
++void OpenAutoPage::fit_to_window()
++{
++    auto container = this->container();
++    auto area = container->parentWidget();
++    if (!area || container->isVisible())
++        return;  // on screen, resizeEvent keeps it in step
++    for (auto stack : area->findChildren<QStackedLayout *>()) {
++        if (stack->indexOf(container) < 0)
++            continue;
++        // The page on screen has the stack's rectangle (the layout keeps none
++        // of its own)
++        QWidget *shown = stack->currentWidget();
++        if (!shown || shown == container)
++            return;
++        const QRect rect = shown->geometry();
++        if (!rect.isValid() || rect.isEmpty())
++            return;
++        container->setGeometry(rect);
++        if (container->layout())
++            container->layout()->activate();
++        if (this->size() != this->frame->size()) {
++            this->frame->resize(this->size());
++            this->worker->update_size();
++            qInfo() << "[OpenAutoPage] sized to" << this->size() << "while hidden, for the video margins";
++        }
++        return;
++    }
++}
++
+ QWidget *OpenAutoPage::connect_msg()
+ {
+     QWidget *widget = new QWidget(this);
+diff --git a/src/app/window.cpp b/src/app/window.cpp
+index ad18285..9bce55a 100644
+--- a/src/app/window.cpp
++++ b/src/app/window.cpp
+@@ -145,6 +145,11 @@ void Dash::init()
+         // name (which then looks like it runs off it)
+         const int side = int(6 * this->arbiter.layout().scale * this->arbiter.layout().bar_scale);
+         name->setContentsMargins(side, 0, side, 0);
++        // Every name as wide as the widest can be, so the bar (and the pages
++        // beside it) keeps one width whichever page is chosen: a page sized
++        // while hidden then has the size it's shown at (Android Auto's video
++        // margins are worked out from it)
++        name->setFixedWidth(room + 2 * side);
+         name->setVisible(false);
+         column->addWidget(name);
+         connect(button, &QPushButton::toggled, name, &QLabel::setVisible);
+-- 
+2.43.0
+

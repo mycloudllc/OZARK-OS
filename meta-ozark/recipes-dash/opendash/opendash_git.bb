@@ -91,6 +91,7 @@ SRC_URI = " \
     file://0071-SSH-one-Enable-Disable-button-the-password-typed-Nex.patch \
     file://0072-Settings-Network-cards-like-the-phone-app-and-pop-up.patch \
     file://0073-Settings-every-page-as-cards-like-the-Network-page-a.patch \
+    file://0074-Android-Auto-fills-its-page-when-the-phone-connects-.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \

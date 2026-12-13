@@ -1,0 +1,80 @@
+From 44be49fe27f23bfbd1d0e421e65c114e5febaeaf Mon Sep 17 00:00:00 2001
+From: Ozark <ozark@localhost>
+Date: Sun, 13 Dec 2026 16:18:44 -0600
+Subject: [PATCH] RtAudio: silence instead of repeated sound when the phone's
+ audio runs late
+
+While Android Auto's microphone is on (Gemini, Assistant), the phone sends
+its speech in bursts, and RtAudio's callback ran dry. It only copied what
+was queued and left the rest of the buffer as it was, so old sound repeated:
+a stutter over the voice. Start (and restart after running dry) with two
+buffers queued, and fill any gap with silence.
+---
+ include/openauto/Projection/RtAudioOutput.hpp |  1 +
+ openauto/Projection/RtAudioOutput.cpp         | 24 ++++++++++++++++++-
+ 2 files changed, 24 insertions(+), 1 deletion(-)
+
+diff --git a/include/openauto/Projection/RtAudioOutput.hpp b/include/openauto/Projection/RtAudioOutput.hpp
+index 27bffde..06c09bc 100644
+--- a/include/openauto/Projection/RtAudioOutput.hpp
++++ b/include/openauto/Projection/RtAudioOutput.hpp
+@@ -49,6 +49,7 @@ private:
+     uint32_t sampleSize_;
+     uint32_t sampleRate_;
+     SequentialBuffer audioBuffer_;
++    bool primed_ = false;  // enough queued to start (again) after running dry
+     std::unique_ptr<RtAudio> dac_;
+     static std::mutex mutex_;
+ };
+diff --git a/openauto/Projection/RtAudioOutput.cpp b/openauto/Projection/RtAudioOutput.cpp
+index 68ae27e..41a5c8d 100644
+--- a/openauto/Projection/RtAudioOutput.cpp
++++ b/openauto/Projection/RtAudioOutput.cpp
+@@ -16,6 +16,8 @@
+ *  along with openauto. If not, see <http://www.gnu.org/licenses/>.
+ */
+ 
++#include <algorithm>
++#include <cstring>
+ #include "openauto/Projection/RtAudioOutput.hpp"
+ #include "OpenautoLog.hpp"
+ 
+@@ -93,6 +95,7 @@ void RtAudioOutput::start()
+ void RtAudioOutput::stop()
+ {
+     std::lock_guard<decltype(mutex_)> lock(mutex_);
++    primed_ = false;
+ 
+     this->doSuspend();
+ 
+@@ -144,7 +147,26 @@ int RtAudioOutput::audioBufferReadHandler(void* outputBuffer, void* inputBuffer,
+     std::lock_guard<decltype(self->mutex_)> lock(self->mutex_);
+ 
+     const auto bufferSize = nBufferFrames * (self->sampleSize_ / 8) * self->channelCount_;
+-    self->audioBuffer_.read(reinterpret_cast<char*>(outputBuffer), bufferSize);
++    char* out = reinterpret_cast<char*>(outputBuffer);
++
++    // The phone's audio arrives in bursts (more so while the microphone is
++    // sending). Start, and start again after running dry, only with two
++    // buffers' worth queued, and fill any gap with silence: RtAudio leaves
++    // the rest of the buffer as it was, which repeated old sound (stutter).
++    const qint64 queued = self->audioBuffer_.bytesAvailable() > 1 ? self->audioBuffer_.bytesAvailable() : 0;
++    if(!self->primed_ && queued < qint64(2 * bufferSize))
++    {
++        std::memset(out, 0, bufferSize);
++        return 0;
++    }
++    self->primed_ = true;
++
++    const qint64 got = std::max<qint64>(0, self->audioBuffer_.read(out, bufferSize));
++    if(got < qint64(bufferSize))
++    {
++        std::memset(out + got, 0, bufferSize - got);
++        self->primed_ = false;
++    }
+     return 0;
+ }
+ 
+-- 
+2.43.0
+

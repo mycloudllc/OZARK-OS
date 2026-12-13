@@ -7,8 +7,10 @@
 // own USB) and on Wi-Fi (boards running ArduinoOTA, found over mDNS). Each is
 // matched with the firmware bundled in Ozark OS (/usr/share/ozark/modules/<id>/
 // manifest.json and its image files): the lighting controller by the port
-// ozark-lightd has open, the OBD reader by ozark-vehicled's, a Wi-Fi board by
-// its mDNS name. USB boards are written with esptool (ozark-lightd or
+// ozark-lightd has open and the firmware version it answered with, the OBD
+// reader by an ATI reply naming Ozark, a Wi-Fi board by its mDNS name. Boards
+// not recognised as one of them aren't listed, and a module is only ever
+// written with its own firmware. USB boards are written with esptool (ozark-lightd or
 // ozark-vehicled stopped meanwhile, as they hold the port); Wi-Fi boards with
 // the ArduinoOTA protocol.
 
@@ -31,7 +33,7 @@ public:
 public slots:
     // Each module: id, name, transport ("usb" or "wifi"), location (port or
     // address), firmware (its version, "" if unknown), kind (the bundled
-    // firmware it runs, "" if unknown), update (the bundled version newer than
+    // firmware it runs; a module is listed only once that's known), update (the bundled version newer than
     // firmware, ""), busy, percent, stage, message (the last update's result)
     Q_SCRIPTABLE QVariantList List() const;
     // The bundled firmware: id, name, version, chip, usb (has a full image),
@@ -39,11 +41,8 @@ public slots:
     Q_SCRIPTABLE QVariantList Firmware() const;
     // Look again: USB ports now, Wi-Fi in about 3 s; Changed() when done
     Q_SCRIPTABLE void Scan();
-    // A Wi-Fi board that mDNS doesn't find, by address ("192.168.4.20" or
-    // "192.168.4.20:3232")
-    Q_SCRIPTABLE void AddAddress(const QString &address);
-    // Write bundled firmware to a module; firmware "" means the one it runs
-    // (kind). Progress() as it goes, Finished() at the end.
+    // Write a module's own firmware (firmware: "" or its kind; anything else
+    // is refused). Progress() as it goes, Finished() at the end.
     Q_SCRIPTABLE void Update(const QString &id, const QString &firmware);
 
 signals:
@@ -81,7 +80,6 @@ private:
     QString bundle_dir;
     QMap<QString, Bundle> bundles;
     QMap<QString, Module> modules;       // id -> module
-    QMap<QString, Module> manual;        // Wi-Fi boards added by address
     // What was last written to each module: stands in for what a board doesn't
     // report yet (a USB board whose service hasn't reconnected, a Wi-Fi board
     // without a version in its mDNS record). id -> kind, name, firmware

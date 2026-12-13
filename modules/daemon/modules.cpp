@@ -69,7 +69,9 @@ Modules::Modules(const QString &bundle_dir, QObject *parent)
 //  "flash": [{"offset": "0x0", "file": "lighting-3.1.0.bin"}],   esptool, over USB
 //  "ota": "lighting-3.1.0-app.bin",                              ArduinoOTA, over Wi-Fi
 //  "password": "",                                               the board's OTA password
-//  "match": {"service": "lighting" | "vehicle", "mdns": "ozark-obd", "board": "esp32dev"}}
+//  "match": {"service": "lighting" | "vehicle", "mdns": "ozark-obd"}}
+// A board is listed only when it's recognised as one of these; it's only ever
+// written with its own.
 void Modules::load_bundles()
 {
     bundles.clear();
@@ -140,24 +142,31 @@ void Modules::scan_usb()
                     return b.id;
             return QString();
         };
+        // Only a board that says what it is, itself: the controller
+        // ozark-lightd talks to once it has answered with its firmware version
+        // (a port it merely has open could be anything), or a reader whose
+        // ATI reply names Ozark ("ELM327 v1.5 Ozark OBD 1.2.0"; a plain
+        // ELM327's "v1.5" is the chip's, and it isn't ours to write)
         if (!light_device.isEmpty() && real == light_device) {
             m.service = "ozark-lightd.service";
-            m.kind = match("lighting");
             m.firmware = light.value("firmware").toString();
-            m.name = "Lighting controller";
+            if (!m.firmware.isEmpty())
+                m.kind = match("lighting");
         } else if (!obd_link.isEmpty() && obd_link.contains(port.portName())) {
             m.service = "ozark-vehicled.service";
-            m.kind = match("vehicle");
-            m.name = "OBD reader";
-            // Ozark's reader puts its version in the ATI reply: "ELM327 v1.5 Ozark OBD 1.2.0".
-            // A plain ELM327's "v1.5" is the chip's, not the board's: unknown.
             static const QRegularExpression ozark("Ozark\\D*(\\d+(\\.\\d+)+)", QRegularExpression::CaseInsensitiveOption);
             const QRegularExpressionMatch version = ozark.match(obd.value("adapter").toString());
-            if (version.hasMatch())
+            if (version.hasMatch()) {
                 m.firmware = version.captured(1);
+                m.kind = match("vehicle");
+            }
         }
-        if (bundles.contains(m.kind))
-            m.name = bundles[m.kind].name;
+        fill_in(m);  // one just written, whose service hasn't reconnected yet
+        // Any other board isn't listed: not until Ozark OS has a module
+        // (modules/firmware/<id>/manifest.json) that recognises it
+        if (!bundles.contains(m.kind))
+            continue;
+        m.name = bundles[m.kind].name;
         found[m.id] = m;
     }
     // Tests: a pty standing in for a board's port
@@ -172,8 +181,6 @@ void Modules::scan_usb()
         m.firmware = written.contains(m.id) ? written[m.id].firmware : "3.0.0";
         found[m.id] = m;
     }
-    for (Module &m : found)
-        fill_in(m);
     // Keep USB modules being written (the port can vanish while the board resets)
     for (auto it = modules.begin(); it != modules.end(); ++it) {
         if (it->transport == "usb" && it->busy)
@@ -188,7 +195,7 @@ void Modules::scan_usb()
 
 void Modules::on_found(const QList<Finder::Board> &boards)
 {
-    QMap<QString, Module> wifi = manual;
+    QMap<QString, Module> wifi;
     for (const Finder::Board &board : boards) {
         Module m;
         m.id = "wifi:" + board.address;
@@ -197,17 +204,19 @@ void Modules::on_found(const QList<Finder::Board> &boards)
         m.port = board.port;
         m.name = board.name;
         m.firmware = board.txt.value("fw").toString();
+        // By the name the module's own firmware gives itself ("ozark-obd-…");
+        // a board type (esp32dev) is any ESP32's, not a module's
         for (const Bundle &b : bundles) {
             const QString prefix = b.match.value("mdns").toString();
-            const QString kind = b.match.value("board").toString();
-            if ((!prefix.isEmpty() && board.name.startsWith(prefix, Qt::CaseInsensitive)) ||
-                (!kind.isEmpty() && board.txt.value("board").toString() == kind && !b.match.contains("mdns"))) {
+            if (!prefix.isEmpty() && board.name.startsWith(prefix, Qt::CaseInsensitive)) {
                 m.kind = b.id;
                 m.name = b.name;
                 break;
             }
         }
         fill_in(m);
+        if (!bundles.contains(m.kind))
+            continue;  // not a module Ozark OS knows: not listed
         wifi[m.id] = m;
     }
     // Drop Wi-Fi boards that went away (not ones being written), keep results
@@ -276,24 +285,6 @@ void Modules::Scan()
     finder.find();
 }
 
-void Modules::AddAddress(const QString &address)
-{
-    const QString host = address.section(':', 0, 0).trimmed();
-    if (host.isEmpty())
-        return;
-    Module m;
-    m.id = "wifi:" + host;
-    m.transport = "wifi";
-    m.location = host;
-    m.port = quint16(address.section(':', 1, 1).toUInt());
-    if (m.port == 0)
-        m.port = 3232;
-    m.name = "ESP32 board (" + host + ")";
-    manual[m.id] = m;
-    modules[m.id] = m;
-    emit Changed();
-}
-
 void Modules::Update(const QString &id, const QString &firmware)
 {
     if (!modules.contains(id)) {
@@ -303,7 +294,13 @@ void Modules::Update(const QString &id, const QString &firmware)
     Module &m = modules[id];
     if (m.busy)
         return;
-    const QString which = firmware.isEmpty() ? m.kind : firmware;
+    // Only the module's own firmware: a board gets nothing written that
+    // isn't for it
+    if (!firmware.isEmpty() && firmware != m.kind) {
+        emit Finished(id, false, "That firmware isn't for this module");
+        return;
+    }
+    const QString which = m.kind;
     if (!bundles.contains(which)) {
         emit Finished(id, false, "No firmware for this module in this version of Ozark OS");
         return;

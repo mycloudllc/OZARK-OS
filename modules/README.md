@@ -1,9 +1,11 @@
 # Modules
 
-The ESP32 boards connected to the radio are its *modules*: the lighting controller, the OBD
-reader, or any other ESP32 board on USB or on the radio's Wi-Fi. Each version of Ozark OS
-carries firmware for them. **Settings → Update → Modules** lists the boards it finds, shows
-the firmware each one runs, and offers an update when the bundled version is newer.
+The ESP32 boards connected to the radio are its *modules*: the lighting controller and the OBD
+reader, on USB or on the radio's Wi-Fi. Each version of Ozark OS carries their firmware.
+**Settings → Update → Modules** lists the modules it recognises, shows the firmware each one
+runs, and offers an update when the bundled version is newer. Each module is only ever written
+with its own firmware, and a board that isn't recognised as one of them isn't listed: a new kind
+of board shows up once Ozark OS carries a module (`firmware/<id>/manifest.json`) for it.
 
 ```
 daemon/     ozark-modulesd: finds the boards and writes their firmware (D-Bus org.ozark.Modules1)
@@ -12,16 +14,19 @@ firmware/   The bundled firmware: one folder per module, a manifest.json and its
 
 ## How a board is found
 
-- **USB**: any serial port from an ESP32 or its USB bridge (Espressif's own USB, Silicon Labs
-  CP210x, WCH CH34x, FTDI). A board that `ozark-lightd` uses is the lighting controller, and its
-  version comes from the lighting service. A board that `ozark-vehicled` uses for OBD is the OBD
-  reader. Any other board is listed as "ESP32 board".
-- **Wi-Fi**: boards running ArduinoOTA, which advertise `_arduino._tcp` over mDNS. A board's
-  name matches a module when it starts with the manifest's `mdns` prefix. For a board that mDNS
-  doesn't find, use **add by address**.
+A board is recognised by what it reports about itself, never by its USB chip or board type:
 
-A board the radio doesn't recognise gets a firmware picker. Only put firmware on a board it's
-written for: the radio can't tell what a board is for, and the update replaces whatever it runs.
+- **USB**: a serial port from an ESP32 or its USB bridge (Espressif's own USB, Silicon Labs
+  CP210x, WCH CH34x, FTDI). The board `ozark-lightd` talks to is the lighting controller once it
+  has answered with its firmware version (`READY fw=…`). The board `ozark-vehicled` uses for
+  OBD is the OBD reader when its `ATI` reply names Ozark. Any other board (a plain ELM327, a
+  blank or unknown ESP32) isn't listed.
+- **Wi-Fi**: boards running ArduinoOTA, which advertise `_arduino._tcp` over mDNS, when the
+  name starts with a manifest's `mdns` prefix (the name the module's firmware gives itself).
+
+So a board can't be given firmware that isn't for it, and the radio can't put its firmware on a
+board that's blank: write a new or wiped board once from a PC (`esptool` and the bundle's
+`<id>-<version>.bin`, or `pio run -t upload`); the radio takes it from there.
 
 ## How a board is updated
 
@@ -55,8 +60,8 @@ should report that same string, so the radio can compare it with the bundle:
 
 - the lighting controller: in `GetStatus` (`firmware`)
 - the OBD reader: in its reply to `ATI`, after "Ozark" (`ELM327 v1.5 Ozark OBD 1.2.0`).
-  `ozark-vehicled` passes the reply on. A plain ELM327 shows as "unknown", since its "v1.5"
-  belongs to the chip, not the board.
+  `ozark-vehicled` passes the reply on. A plain ELM327 isn't listed: its "v1.5" belongs to the
+  chip, and it isn't a module.
 - a Wi-Fi board: in its mDNS TXT record as `fw=<version>`
 
 `ozark-modulesd`'s recipe installs every `firmware/*/` that has a manifest into
@@ -95,11 +100,10 @@ System bus, object `/org/ozark/Modules1`.
 
 | Method | Returns |
 |---|---|
-| `List()` | `aa{sv}`: `id`, `name`, `transport` (`usb`/`wifi`), `location`, `firmware`, `kind` (the matching bundle's id), `update` (a newer bundled version, or empty), `busy`, `percent`, `stage`, `message` |
+| `List()` | `aa{sv}`: the recognised modules only: `id`, `name`, `transport` (`usb`/`wifi`), `location`, `firmware`, `kind` (its bundle's id), `update` (a newer bundled version, or empty), `busy`, `percent`, `stage`, `message` |
 | `Firmware()` | `aa{sv}`: the bundles, with `id`, `name`, `version`, `chip`, `usb`, `wifi` (which images it has) |
 | `Scan()` | Looks for boards again |
-| `AddAddress(s address)` | Adds a Wi-Fi board by address (`host` or `host:port`) |
-| `Update(s id, s firmware)` | Writes the module's own bundle (`firmware` empty), or the named bundle |
+| `Update(s id, s firmware)` | Writes the module's own bundle (`firmware` empty or its `kind`); any other is refused |
 
 | Signal | |
 |---|---|

@@ -6,7 +6,8 @@ before it is ignored). Numbers are decimal. The controller answers commands in o
 
 Version 3 is v2 (the RGBIC plugin's firmware) with a third output, **exterior**. 3.1 (firmware
 3.1.0) adds the background colour (`COLOR3`) and patterns 11–19; firmware 3.0 answers those
-with `ERR`.
+with `ERR`. 3.2 (firmware 3.2.0) adds Candy Cane (pattern 20); earlier firmware answers it with
+`ERR`.
 
 ## Zones
 
@@ -23,7 +24,7 @@ with `ERR`.
 
 | Line | Meaning |
 |---|---|
-| `READY fw=3.1.0 zones=F,R,E` | Booted (also after `FACTORY`). Its look and config are loaded from flash. |
+| `READY fw=3.2.0 zones=F,R,E` | Booted (also after `FACTORY`). Its look and config are loaded from flash. |
 
 ## Commands
 
@@ -33,7 +34,7 @@ Each answers with one line unless noted. `ERR <reason>` on any bad input. A line
 | Command | Answer | |
 |---|---|---|
 | `PING` | `PONG` | Handshake; the head unit sends it until it gets `PONG` or `READY`. |
-| `INFO` | `INFO fw=3.1.0 max_leds=600 zones=F,R,E pins=2,4,5,13,… orders=RGB,RBG,GRB,GBR,BRG,BGR` | `max_leds` is per zone. `pins` are the GPIOs a zone may use. |
+| `INFO` | `INFO fw=3.2.0 max_leds=600 zones=F,R,E pins=2,4,5,13,… orders=RGB,RBG,GRB,GBR,BRG,BGR` | `max_leds` is per zone. `pins` are the GPIOs a zone may use. |
 
 ### Look (per zone, live; `SAVE` makes it survive a reboot)
 

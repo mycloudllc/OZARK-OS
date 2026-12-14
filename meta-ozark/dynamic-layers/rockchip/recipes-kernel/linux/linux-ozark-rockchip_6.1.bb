@@ -24,6 +24,7 @@ SRC_URI = " \
     https://github.com/armbian/linux-rockchip/archive/${RK_COMMIT}.tar.gz;downloadfilename=linux-rockchip-${RK_COMMIT}.tar.gz \
     file://0001-Ozark-Orange-Pi-3B-v2.1-with-a-Waveshare-8-DSI-panel.patch \
     file://0002-Ozark-decode-video-through-V4L2-hantro-vpu.patch \
+    file://0003-Ozark-Orange-Pi-3B-v2.1-Bluetooth-at-1.5-Mbit-s-call.patch \
     file://defconfig \
     file://ozark-rockchip-vendor.cfg \
 "

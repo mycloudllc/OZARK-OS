@@ -54,6 +54,11 @@ jobs:
         with:
           fetch-depth: 0   # tags and history, for the notes
 
+      # The radio updates a module only to a newer FW_VERSION: firmware that
+      # changed under the same version would never reach the boards
+      - name: Check the module firmware versions
+        run: sh scripts/check-firmware-versions.sh
+
       - name: Find the build cache
         env:
           OZARK_CACHE_DIR: ${{ vars.OZARK_CACHE_DIR }}

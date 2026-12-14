@@ -1,0 +1,3079 @@
+From 7a513dd18e2db57f80d95e793fa5ca350f310589 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 12 Dec 2026 22:24:30 -0600
+Subject: [PATCH] Settings: every page as cards, like the Network page and the
+ phone app
+
+A shared Card helper (app/widgets/card): a scrolling column of Material
+cards, each a small title (a switch at its right where one fits), a status
+headline, a line of detail, rows of settings with a hint under the name,
+dividers and buttons; and a spinner. Network uses it too.
+
+General: Appearance (dark mode, theme color, mouse pointer), Sound, Screen
+(brightness, what controls it), Dash API (was Server, explained).
+Layout: Pages (each with its icon and a switch), Side bar size, Control bar
+(switch and quick view), Full screen (start in it; the way out).
+Android Auto: Phone, Picture (resolution and frame rate as selectors, size),
+Sound (music, navigation and voice, RtAudio), Controls, Bluetooth.
+Bluetooth: the radio's status with Add device and Pair new phone; Nearby
+devices; Paired devices; Ozark Remote app. Connect/Disconnect capitalized.
+Lighting: Controller, a card per strip (Test in its title), All lighting
+with Apply. LED counts are typed: the spin boxes changed as the page
+scrolled over them.
+Vehicle: OBD adapter, Headlights, Tire sensors, TrailCommand hub, each with
+its status; the tire warnings are typed, in the radio's units (same spin
+box problem). A card without a status hides the line.
+Date & time: one Clock card; the time comes from Android Auto too.
+Actions: Android Auto, Radio and Pages cards; Not set for an empty one.
+Update: This radio, Online update, USB drive, Modules. A newer version
+available is said in the status (it said up to date).
+About: the badge beside the wordmark; This radio (system, board); Credits
+with the Ozark OS repository.
+---
+ include/app/pages/date_time_settings.hpp |   1 -
+ include/app/pages/lighting_settings.hpp  |   5 +-
+ include/app/pages/openauto.hpp           |  14 +-
+ include/app/pages/settings.hpp           |  17 -
+ include/app/pages/update_settings.hpp    |   2 -
+ include/app/pages/vehicle_settings.hpp   |   7 +-
+ include/app/widgets/card.hpp             |  51 ++
+ src/app/pages/date_time_settings.cpp     |  73 +--
+ src/app/pages/lighting_settings.cpp      | 223 ++++-----
+ src/app/pages/network_settings.cpp       |  83 +---
+ src/app/pages/openauto.cpp               | 378 ++++----------
+ src/app/pages/phone.cpp                  | 126 ++---
+ src/app/pages/settings.cpp               | 604 +++++++++--------------
+ src/app/pages/update_settings.cpp        | 131 ++---
+ src/app/pages/vehicle_settings.cpp       | 232 ++++-----
+ src/app/widgets/card.cpp                 | 161 ++++++
+ src/app/widgets/modules_section.cpp      |  14 +-
+ 17 files changed, 869 insertions(+), 1253 deletions(-)
+ create mode 100644 include/app/widgets/card.hpp
+ create mode 100644 src/app/widgets/card.cpp
+
+diff --git a/include/app/pages/date_time_settings.hpp b/include/app/pages/date_time_settings.hpp
+index aa0c01e..8f392c2 100644
+--- a/include/app/pages/date_time_settings.hpp
++++ b/include/app/pages/date_time_settings.hpp
+@@ -27,7 +27,6 @@ class DateTimeSettingsTab : public QWidget {
+ 
+    private:
+     QWidget *settings_widget();
+-    QWidget *row(const QString &label, QWidget *control, bool stretch = false);
+     // One part of the date or time with − and + (held down, they repeat)
+     QWidget *stepper(QLabel *&value, std::function<void(int)> step);
+ 
+diff --git a/include/app/pages/lighting_settings.hpp b/include/app/pages/lighting_settings.hpp
+index ed8834b..674358d 100644
+--- a/include/app/pages/lighting_settings.hpp
++++ b/include/app/pages/lighting_settings.hpp
+@@ -35,7 +35,7 @@ class LightingSettingsTab : public QWidget {
+    private:
+     struct StripUi {
+         Selector *pin = nullptr;
+-        QSpinBox *count = nullptr;
++        TextEntry *count = nullptr;
+         Selector *order = nullptr;
+         Switch *rgbw = nullptr;
+         Selector *khz = nullptr;
+@@ -46,8 +46,6 @@ class LightingSettingsTab : public QWidget {
+     };
+ 
+     QWidget *settings_widget();
+-    QWidget *row(const QString &label, QWidget *control, bool stretch = false);
+-    QLabel *heading(const QString &text);
+ 
+     void call(const QString &method, const QVariantList &args = {},
+               std::function<void(const QDBusMessage &)> done = nullptr);
+@@ -83,4 +81,5 @@ class LightingSettingsTab : public QWidget {
+     QSlider *max_brightness;
+     QSlider *sensitivity;
+     QLabel *result;
++    int max_leds = 600;  // the controller's limit, from its status
+ };
+diff --git a/include/app/pages/openauto.hpp b/include/app/pages/openauto.hpp
+index b217c7e..77f2ecc 100644
+--- a/include/app/pages/openauto.hpp
++++ b/include/app/pages/openauto.hpp
+@@ -86,19 +86,7 @@ class OpenAutoPage : public QStackedWidget, public Page {
+         QSize sizeHint() const override;
+ 
+        private:
+-        QLayout *settings_widget();
+-        QLayout *rhd_row_widget();
+-        QLayout *frame_rate_row_widget();
+-        QLayout *resolution_row_widget();
+-        QLayout *dpi_row_widget();
+-        QLayout *dpi_widget();
+-        QLayout *rt_audio_row_widget();
+-        QLayout *audio_channels_row_widget();
+-        QLayout *bluetooth_row_widget();
+-        QLayout *autoconnect_row_widget();
+-        QLayout *touchscreen_row_widget();
+-        QLayout *connected_indicator_widget();
+-        QLayout *switch_to_aa_widget();
++        void settings_widget();
+         QCheckBox *button_checkbox(QString name, QString key, aasdk::proto::enums::ButtonCode::Enum code);
+         QLayout *buttons_row_widget();
+ 
+diff --git a/include/app/pages/settings.hpp b/include/app/pages/settings.hpp
+index f827013..0addfab 100644
+--- a/include/app/pages/settings.hpp
++++ b/include/app/pages/settings.hpp
+@@ -54,15 +54,6 @@ class MainSettingsTab : public QWidget {
+ 
+    private:
+     QWidget *settings_widget();
+-    QWidget *dark_mode_row_widget();
+-    QWidget *brightness_plugin_row_widget();
+-    QWidget *brightness_row_widget();
+-    QWidget *brightness_widget();
+-    QWidget *color_row_widget();
+-    QWidget *color_select_widget();
+-    QWidget *cursor_row_widget();
+-    QWidget *volume_row_widget();
+-    QWidget *server_row_widget();
+ 
+     Arbiter &arbiter;
+     Config *config;
+@@ -76,12 +67,6 @@ class LayoutSettingsTab : public QWidget {
+ 
+    private:
+     QWidget *settings_widget();
+-    QWidget *pages_widget();
+-    QWidget *fullscreen_widget();
+-    QWidget *fullscreen_on_start_widget();
+-    QWidget *control_bar_widget();
+-    QWidget *quick_view_row_widget();
+-    QWidget *scale_row_widget();
+     QWidget *scale_widget();
+ 
+     Arbiter &arbiter;
+@@ -112,7 +97,6 @@ class ActionsSettingsTab : public QWidget {
+ 
+    private:
+     QWidget *settings();
+-    QWidget *action_row(Action *action);
+     QWidget *action_input(Action *action);
+ 
+     Arbiter &arbiter;
+@@ -131,7 +115,6 @@ class AboutSettingsTab : public QWidget {
+    private:
+     QWidget *load_msg();
+     QWidget *settings();
+-    QWidget *action_row(Action *action);
+     QWidget *action_input(Action *action);
+ 
+     QLabel *logo;
+diff --git a/include/app/pages/update_settings.hpp b/include/app/pages/update_settings.hpp
+index 22e1c3d..bdf097b 100644
+--- a/include/app/pages/update_settings.hpp
++++ b/include/app/pages/update_settings.hpp
+@@ -32,8 +32,6 @@ class UpdateSettingsTab : public QWidget {
+ 
+    private:
+     QWidget *settings_widget();
+-    QWidget *row(const QString &label, QWidget *control, bool stretch = false);
+-    QLabel *heading(const QString &text);
+     QPushButton *button(const QString &text, std::function<void()> clicked);
+ 
+     // Runs ozark-update; line(text) for each line it prints as it goes,
+diff --git a/include/app/pages/vehicle_settings.hpp b/include/app/pages/vehicle_settings.hpp
+index 2fed172..69f7e50 100644
+--- a/include/app/pages/vehicle_settings.hpp
++++ b/include/app/pages/vehicle_settings.hpp
+@@ -24,9 +24,6 @@ class VehicleSettingsTab : public QWidget {
+ 
+    private:
+     QWidget *settings_widget();
+-    QWidget *row(const QString &label, QWidget *control, bool stretch = false);
+-    QLabel *heading(const QString &text);
+-    QLabel *note(const QString &text);
+ 
+     void refresh();
+     void show_config(const QVariantMap &config);
+@@ -70,8 +67,8 @@ class VehicleSettingsTab : public QWidget {
+     QLabel *tpms_state;
+     Switch *ble;
+     Switch *hub_tires;
+-    QSpinBox *low;
+-    QSpinBox *hot;
++    TextEntry *low;
++    TextEntry *hot;
+     QWidget *sensors;
+     QVBoxLayout *sensors_layout;
+     struct SensorRow {
+diff --git a/include/app/widgets/card.hpp b/include/app/widgets/card.hpp
+new file mode 100644
+index 0000000..46d46af
+--- /dev/null
++++ b/include/app/widgets/card.hpp
+@@ -0,0 +1,51 @@
++#pragma once
++
++#include <QtWidgets>
++
++class Arbiter;
++
++// The settings pages' look, as in Ozark Remote: a scrolling column of
++// Material cards. Each card has a small title (and optionally a control at
++// its right), then a headline, a line of detail, rows of settings, and
++// buttons.
++namespace Card {
++
++// The scrolling column; add cards to *column
++QScrollArea *page(Arbiter &arbiter, QWidget *parent, QVBoxLayout **column);
++
++// A card with a small title, optionally a control (a switch) at its right
++QFrame *card(Arbiter &arbiter, QVBoxLayout *column, const QString &title, QWidget *control = nullptr);
++
++// A big status line, and a line of detail (on-surface-variant), in a card
++QLabel *headline(Arbiter &arbiter, QFrame *card);
++QLabel *detail(Arbiter &arbiter, QFrame *card);
++
++// A setting in a card: its name (and a hint under it), the control at its
++// right. wide: the control takes half the row (sliders, selectors).
++QWidget *row(Arbiter &arbiter, QFrame *card, const QString &name, QWidget *control,
++             const QString &hint = QString(), bool wide = false);
++
++// An icon from the resources, tinted
++QPixmap icon(Arbiter &arbiter, const QString &name, const QColor &color, int size);
++
++// A thin divider between rows in a card
++void divider(Arbiter &arbiter, QFrame *card);
++
++// Buttons at a card's bottom right
++QHBoxLayout *buttons(QFrame *card);
++QPushButton *button(Arbiter &arbiter, const QString &text, QHBoxLayout *buttons, const char *md = "tonal");
++
++// A turning arc, while something runs
++class Spinner : public QWidget {
++   public:
++    Spinner(const QColor &color, int size, QWidget *parent = nullptr);
++
++   protected:
++    void paintEvent(QPaintEvent *) override;
++
++   private:
++    QColor color;
++    int angle = 0;
++};
++
++}  // namespace Card
+diff --git a/src/app/pages/date_time_settings.cpp b/src/app/pages/date_time_settings.cpp
+index 4477f3b..c21037a 100644
+--- a/src/app/pages/date_time_settings.cpp
++++ b/src/app/pages/date_time_settings.cpp
+@@ -1,5 +1,6 @@
+ #include "app/arbiter.hpp"
+ #include "app/session.hpp"
++#include "app/widgets/card.hpp"
+ #include "app/widgets/dialog.hpp"
+ #include "app/widgets/selector.hpp"
+ 
+@@ -53,12 +54,7 @@ DateTimeSettingsTab::DateTimeSettingsTab(Arbiter &arbiter, QWidget *parent)
+ {
+     auto layout = new QVBoxLayout(this);
+     layout->setContentsMargins(6, 0, 6, 0);
+-
+-    auto scroll = new QScrollArea(this);
+-    Session::Forge::to_touch_scroller(scroll);
+-    scroll->setWidgetResizable(true);
+-    scroll->setWidget(this->settings_widget());
+-    layout->addWidget(scroll);
++    layout->addWidget(this->settings_widget());
+ 
+     this->timer->setInterval(1000);
+     connect(this->timer, &QTimer::timeout, this, &DateTimeSettingsTab::refresh);
+@@ -77,39 +73,24 @@ void DateTimeSettingsTab::hideEvent(QHideEvent *event)
+     this->timer->stop();
+ }
+ 
+-QWidget *DateTimeSettingsTab::row(const QString &label, QWidget *control, bool stretch)
+-{
+-    auto widget = new QWidget(this);
+-    auto layout = new QHBoxLayout(widget);
+-    layout->addWidget(new QLabel(label, widget), 1);
+-    if (stretch)
+-        layout->addWidget(control, 1);
+-    else
+-        layout->addWidget(control, 1, Qt::AlignHCenter);
+-    return widget;
+-}
+-
++// The clock as a card: the time, the date, the zone, where the time comes
++// from, and Set date & time
+ QWidget *DateTimeSettingsTab::settings_widget()
+ {
+     const QFont font14 = this->arbiter.forge().font(14);
+-    const QFont font11 = this->arbiter.forge().font(11);
+-
+-    auto widget = new QWidget(this);
+-    auto layout = new QVBoxLayout(widget);
++    QVBoxLayout *column;
++    auto page = Card::page(this->arbiter, this, &column);
+ 
+-    this->date_label = new QLabel(widget);
+-    this->date_label->setFont(font14);
+-    layout->addWidget(this->row("Date", this->date_label));
+-    this->time_label = new QLabel(widget);
+-    this->time_label->setFont(font14);
+-    layout->addWidget(this->row("Time", this->time_label));
++    auto clock = Card::card(this->arbiter, column, "Clock");
++    this->time_label = Card::headline(this->arbiter, clock);
++    this->date_label = Card::detail(this->arbiter, clock);
+ 
+     for (const auto &z : kZones)
+         this->zone_labels << z.first;
+     const QString zone = this->current_zone();
+     if (!this->zone_labels.contains(zone_label(zone)))
+         this->zone_labels << zone;
+-    this->zone_selector = new Selector(this->zone_labels, zone_label(zone), font14, this->arbiter, widget);
++    this->zone_selector = new Selector(this->zone_labels, zone_label(zone), font14, this->arbiter);
+     connect(this->zone_selector, &Selector::item_changed, this, [this](const QString &label) {
+         if (this->loading)
+             return;
+@@ -122,34 +103,26 @@ QWidget *DateTimeSettingsTab::settings_widget()
+         this->result->show();
+         this->refresh();
+     });
+-    layout->addWidget(this->row("Time zone", this->zone_selector));
+-    layout->addWidget(Session::Forge::br());
+-
+-    this->set_button = new QPushButton("Set date && time", widget);
+-    this->set_button->setFont(font14);
+-    connect(this->set_button, &QPushButton::clicked, this, &DateTimeSettingsTab::open_set_dialog);
+-    layout->addWidget(this->row("Set manually", this->set_button));
++    Card::divider(this->arbiter, clock);
++    Card::row(this->arbiter, clock, "Time zone", this->zone_selector, QString(), true);
++    Card::divider(this->arbiter, clock);
+ 
+-    this->source_label = new QLabel(widget);
+-    this->source_label->setWordWrap(true);
+-    this->source_label->setFont(font11);
+-    layout->addWidget(this->source_label);
+-
+-    this->result = new QLabel(widget);
+-    this->result->setWordWrap(true);
+-    this->result->setFont(font11);
++    this->source_label = Card::detail(this->arbiter, clock);
++    this->result = Card::detail(this->arbiter, clock);
+     this->result->hide();
+-    layout->addWidget(this->result);
++    auto buttons = Card::buttons(clock);
++    this->set_button = Card::button(this->arbiter, "Set date && time", buttons);
++    connect(this->set_button, &QPushButton::clicked, this, &DateTimeSettingsTab::open_set_dialog);
+ 
+-    layout->addStretch();
+-    return widget;
++    column->addStretch();
++    return page;
+ }
+ 
+ void DateTimeSettingsTab::refresh()
+ {
+     const QDateTime now = QDateTime::currentDateTime();
+     this->date_label->setText(QLocale(QLocale::English, QLocale::UnitedStates).toString(now.date(), "dddd, MMMM d, yyyy"));
+-    this->time_label->setText(now.toString("h:mm:ss AP"));
++    this->time_label->setText(now.toString("h:mm AP"));
+ 
+     // The zone may have been changed by the app meanwhile
+     const QString label = zone_label(this->current_zone());
+@@ -167,8 +140,8 @@ void DateTimeSettingsTab::refresh()
+     this->set_button->setEnabled(!network);
+     this->source_label->setText(
+         network ? "Internet time is keeping the clock right."
+-                : "No internet time: the Ozark Remote app sets the date, time and time zone from the phone each time it "
+-                  "connects, or set them here. The radio keeps time only while it's on.");
++                : "No internet time: the radio takes the time from the phone when Android Auto or the Ozark Remote app "
++                  "connects (the app sets the time zone too), or set them here. It keeps time only while it's on.");
+ }
+ 
+ QString DateTimeSettingsTab::current_zone() const
+diff --git a/src/app/pages/lighting_settings.cpp b/src/app/pages/lighting_settings.cpp
+index fc027ca..99b062f 100644
+--- a/src/app/pages/lighting_settings.cpp
++++ b/src/app/pages/lighting_settings.cpp
+@@ -1,4 +1,5 @@
+ #include "app/arbiter.hpp"
++#include "app/widgets/card.hpp"
+ #include "app/widgets/selector.hpp"
+ #include "app/widgets/switch.hpp"
+ #include "app/widgets/text_entry.hpp"
+@@ -55,15 +56,7 @@ LightingSettingsTab::LightingSettingsTab(Arbiter &arbiter, QWidget *parent)
+ {
+     auto layout = new QVBoxLayout(this);
+     layout->setContentsMargins(6, 0, 6, 0);
+-
+-    auto scroll = new QScrollArea(this);
+-    Session::Forge::to_touch_scroller(scroll);
+-    scroll->setWidgetResizable(true);
+-    // Fit the width: rows shrink (long selector options are shortened)
+-    // instead of running off the right edge
+-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+-    scroll->setWidget(this->settings_widget());
+-    layout->addWidget(scroll);
++    layout->addWidget(this->settings_widget());
+ 
+     QDBusConnection bus = QDBusConnection::systemBus();
+     bus.connect(kService, kPath, kInterface, "StatusChanged", this, SLOT(on_status_changed(QVariantMap)));
+@@ -72,193 +65,142 @@ LightingSettingsTab::LightingSettingsTab(Arbiter &arbiter, QWidget *parent)
+     bus.connect(kService, kPath, kInterface, "WledFound", this, SLOT(on_wled_found(QStringList)));
+ }
+ 
+-QWidget *LightingSettingsTab::row(const QString &label, QWidget *control, bool stretch)
+-{
+-    auto widget = new QWidget(this);
+-    auto layout = new QHBoxLayout(widget);
+-    // Wraps when the row is short of room, before the control has to shrink
+-    auto text = new QLabel(label, widget);
+-    text->setWordWrap(true);
+-    layout->addWidget(text, 1);
+-    if (stretch)
+-        layout->addWidget(control, 1);
+-    else
+-        layout->addWidget(control, 1, Qt::AlignHCenter);
+-    return widget;
+-}
+-
+-QLabel *LightingSettingsTab::heading(const QString &text)
+-{
+-    auto label = new QLabel(text, this);
+-    QFont font(label->font());
+-    font.setBold(true);
+-    label->setFont(font);
+-    return label;
+-}
+-
++// Controller, a card per strip, and All lighting (with Apply)
+ QWidget *LightingSettingsTab::settings_widget()
+ {
+     const QFont font14 = this->arbiter.forge().font(14);
+     const double scale = this->arbiter.layout().scale;
+-
+-    auto widget = new QWidget(this);
+-    auto layout = new QVBoxLayout(widget);
++    QVBoxLayout *column;
++    auto page = Card::page(this->arbiter, this, &column);
+ 
+     // Controller: the Ozark firmware (found automatically; the port can be
+     // pinned here) or WLED. Each choice applies at once.
+-    layout->addWidget(this->heading("Controller"));
+-    this->state = new QLabel("Lighting service not running", widget);
+-    this->state->setWordWrap(true);
+-    layout->addWidget(this->row("Status", this->state));
++    auto controller = Card::card(this->arbiter, column, "Controller");
++    this->state = Card::headline(this->arbiter, controller);
++    this->state->setText("Lighting service not running");
+ 
+-    this->type = new Selector({kOzark, kWled}, kOzark, font14, this->arbiter, widget);
++    this->type = new Selector({kOzark, kWled}, kOzark, font14, this->arbiter);
+     connect(this->type, &Selector::item_changed, [this](QString type) {
+         if (!this->loading)
+             this->set_controller({{"type", type == kWled ? "wled" : "ozark"}});
+     });
+-    layout->addWidget(this->row("Controller", this->type));
++    Card::row(this->arbiter, controller, "Controller", this->type, QString(), true);
+ 
+-    this->link = new Selector({kNetwork, kUsb, kAdalight}, kNetwork, font14, this->arbiter, widget);
++    this->link = new Selector({kNetwork, kUsb, kAdalight}, kNetwork, font14, this->arbiter);
+     connect(this->link, &Selector::item_changed, [this](QString link) {
+         if (!this->loading)
+             this->set_controller({{"link", link == kUsb ? "serial" : link == kAdalight ? "adalight" : "network"}});
+     });
+-    this->link_row = this->row("Connection", this->link);
+-    layout->addWidget(this->link_row);
++    this->link_row = Card::row(this->arbiter, controller, "Connection", this->link, QString(), true);
+ 
+-    this->host = new TextEntry(this->arbiter, "WLED address (e.g. 10.42.0.23)", TextEntry::Text, widget);
++    this->host = new TextEntry(this->arbiter, "WLED address (e.g. 10.42.0.23)", TextEntry::Text);
+     this->host->set_placeholder("Not set");
++    this->host->setProperty("md", "chip");
+     connect(this->host, &TextEntry::edited, [this](const QString &host) { this->set_controller({{"host", host}}); });
+-    this->host_row = this->row("Address", this->host, true);
+-    layout->addWidget(this->host_row);
++    this->host_row = Card::row(this->arbiter, controller, "Address", this->host, QString(), true);
+ 
+-    this->find = new QPushButton("Find", widget);
+-    this->find->setFlat(true);
++    this->find = new QPushButton("Find");
++    this->find->setFont(font14);
++    this->find->setProperty("md", "outlined");
+     connect(this->find, &QPushButton::clicked, [this] {
+         this->find->setEnabled(false);
+         this->find->setText("Searching...");
+         this->call("FindWled");
+     });
+-    this->find_row = this->row("Find WLED on the network", this->find);
+-    layout->addWidget(this->find_row);
++    this->find_row = Card::row(this->arbiter, controller, "Find WLED on the network", this->find);
+ 
+-    this->found = new Selector(QList<QString>{}, QString(), font14, this->arbiter, widget);
++    this->found = new Selector(QList<QString>{}, QString(), font14, this->arbiter);
+     connect(this->found, &Selector::idx_changed, [this](int index) {
+         if (!this->loading && index >= 0 && index < this->found_hosts.size())
+             this->set_controller({{"host", this->found_hosts[index]}});
+     });
+-    this->found_row = this->row("Found", this->found);
++    this->found_row = Card::row(this->arbiter, controller, "Found", this->found, QString(), true);
+     this->found_row->hide();
+-    layout->addWidget(this->found_row);
+ 
+-    this->port = new Selector(QList<QString>{"auto"}, QString("auto"), font14, this->arbiter, widget);
++    this->port = new Selector(QList<QString>{"auto"}, QString("auto"), font14, this->arbiter);
+     connect(this->port, &Selector::item_changed, [this](QString port) {
+         if (!this->loading && port != this->status.value("port", "auto").toString())
+             this->call("SetPort", {port});
+     });
+-    this->port_row = this->row("Serial port", this->port);
+-    layout->addWidget(this->port_row);
++    this->port_row = Card::row(this->arbiter, controller, "Serial port", this->port, "Auto finds the controller on USB", true);
+ 
+     // Must match WLED's serial baud rate
+-    this->baud = new Selector(kBauds, kBauds.first(), font14, this->arbiter, widget);
++    this->baud = new Selector(kBauds, kBauds.first(), font14, this->arbiter);
+     connect(this->baud, &Selector::item_changed, [this](QString baud) {
+         if (!this->loading)
+             this->set_controller({{"baud", baud.toInt()}});
+     });
+-    this->baud_row = this->row("USB speed (baud)", this->baud);
+-    layout->addWidget(this->baud_row);
++    this->baud_row = Card::row(this->arbiter, controller, "USB speed (baud)", this->baud, QString(), true);
+ 
+-    this->wled_hint = new QLabel(widget);
+-    this->wled_hint->setWordWrap(true);
+-    this->wled_hint->setFont(this->arbiter.forge().font(11));
+-    layout->addWidget(this->wled_hint);
++    this->wled_hint = Card::detail(this->arbiter, controller);
+ 
+-    // Strips (applied together with "apply")
++    // A card per strip (applied together with Apply)
+     for (const auto &zone : kZones) {
+-        layout->addWidget(Session::Forge::br());
+-        layout->addWidget(this->heading(zone.second));
+-
+         StripUi &s = this->strips[zone.first];
+         const QString name = zone.first;
+-        s.segment = new Selector({kNoSegment}, kNoSegment, font14, this->arbiter, widget);
++        auto test = new QPushButton("Test");
++        test->setFont(font14);
++        test->setProperty("md", "outlined");
++        connect(test, &QPushButton::clicked, [this, name] { this->call("Test", {name}); });
++        auto card = Card::card(this->arbiter, column, zone.second, test);
++
++        s.segment = new Selector({kNoSegment}, kNoSegment, font14, this->arbiter);
+         connect(s.segment, &Selector::item_changed, [this, name](QString option) {
+             if (!this->loading)
+                 this->set_controller({{name, segment_id(option)}});
+         });
+-        s.segment_row = this->row("WLED segment", s.segment);
+-        layout->addWidget(s.segment_row);
+-
+-        s.pin = new Selector(kPins, QString("16"), font14, this->arbiter, widget);
+-        s.rows.append(this->row("Data pin", s.pin));
+-        layout->addWidget(s.rows.last());
+-
+-        s.count = new QSpinBox(widget);
+-        s.count->setRange(1, 600);
+-        s.count->setValue(60);
+-        s.count->setAccelerated(true);
+-        s.count->setFont(font14);
+-        s.count->setMinimumHeight(int(40 * scale));
+-        // Dash's stylesheet fills spin boxes with the accent colour, hiding the number
+-        s.count->setStyleSheet("QSpinBox { background-color: palette(window); color: palette(text); "
+-                               "border: 1px solid palette(mid); border-radius: 4px; padding: 0 8px; }");
+-        s.rows.append(this->row("LED count", s.count, true));
+-        layout->addWidget(s.rows.last());
+-
+-        s.order = new Selector(kOrders, QString("GRB"), font14, this->arbiter, widget);
+-        s.rows.append(this->row("Color order", s.order));
+-        layout->addWidget(s.rows.last());
+-
+-        s.rgbw = new Switch(widget);
+-        s.rgbw->scale(scale);
+-        s.rows.append(this->row("RGBW strip", s.rgbw));
+-        layout->addWidget(s.rows.last());
++        s.segment_row = Card::row(this->arbiter, card, "WLED segment", s.segment, QString(), true);
+ 
+-        s.khz = new Selector(kSpeeds, QString("800"), font14, this->arbiter, widget);
+-        s.rows.append(this->row("Data speed (kHz)", s.khz));
+-        layout->addWidget(s.rows.last());
++        s.pin = new Selector(kPins, QString("16"), font14, this->arbiter);
++        s.rows.append(Card::row(this->arbiter, card, "Data pin", s.pin, "The controller's GPIO", true));
+ 
+-        s.reverse = new Switch(widget);
+-        s.reverse->scale(scale);
+-        s.rows.append(this->row("Reverse direction", s.reverse));
+-        layout->addWidget(s.rows.last());
++        s.count = new TextEntry(this->arbiter, QString("%1: number of LEDs").arg(zone.second), TextEntry::Number);
++        s.count->set_value("60");
++        s.count->setProperty("md", "chip");
++        s.rows.append(Card::row(this->arbiter, card, "LED count", s.count, QString(), true));
+ 
+-        auto test = new QPushButton("Test", widget);
+-        test->setFlat(true);
+-        connect(test, &QPushButton::clicked, [this, name] { this->call("Test", {name}); });
+-        layout->addWidget(this->row("Color test", test));
+-    }
++        s.order = new Selector(kOrders, QString("GRB"), font14, this->arbiter);
++        s.rows.append(Card::row(this->arbiter, card, "Color order", s.order, "If the test shows wrong colors", true));
+ 
+-    this->strip_hint = new QLabel(widget);
+-    this->strip_hint->setWordWrap(true);
+-    this->strip_hint->setFont(this->arbiter.forge().font(11));
+-    layout->addWidget(this->strip_hint);
++        s.khz = new Selector(kSpeeds, QString("800"), font14, this->arbiter);
++        s.rows.append(Card::row(this->arbiter, card, "Data speed (kHz)", s.khz, QString(), true));
+ 
+-    // General
+-    layout->addWidget(Session::Forge::br());
+-    layout->addWidget(this->heading("All lighting"));
+-    this->max_brightness = new QSlider(Qt::Horizontal, widget);
++        s.rgbw = new Switch();
++        s.rgbw->scale(scale);
++        s.rows.append(Card::row(this->arbiter, card, "RGBW strip", s.rgbw, "Has a separate white LED"));
++
++        s.reverse = new Switch();
++        s.reverse->scale(scale);
++        s.rows.append(Card::row(this->arbiter, card, "Reverse direction", s.reverse, "Patterns run from the far end"));
++    }
++
++    // All lighting, and Apply (the strips' settings and max brightness)
++    auto all = Card::card(this->arbiter, column, "All lighting");
++    this->max_brightness = new QSlider(Qt::Horizontal);
+     this->max_brightness->setRange(1, 255);
+     this->max_brightness->setValue(200);
+-    layout->addWidget(this->row("Max brightness", this->max_brightness, true));
++    Card::row(this->arbiter, all, "Max brightness", this->max_brightness, "A cap for every strip", true);
+ 
+-    this->sensitivity = new QSlider(Qt::Horizontal, widget);
++    this->sensitivity = new QSlider(Qt::Horizontal);
+     this->sensitivity->setRange(25, 400);
+     this->sensitivity->setValue(100);
+     connect(this->sensitivity, &QSlider::sliderReleased, [this] {
+         this->call("SetSensitivity", {this->sensitivity->value()});
+     });
+-    layout->addWidget(this->row("Music sensitivity", this->sensitivity, true));
+-
+-    this->apply_button = new QPushButton("Apply strip settings", widget);
+-    this->apply_button->setFont(font14);
++    Card::row(this->arbiter, all, "Music sensitivity", this->sensitivity, "How strongly music patterns react", true);
++
++    this->strip_hint = Card::detail(this->arbiter, all);
++    auto buttons = Card::buttons(all);
++    this->result = new QLabel(all);
++    this->result->setFont(this->arbiter.forge().font(12));
++    this->result->setWordWrap(true);
++    buttons->insertWidget(0, this->result, 1);
++    this->apply_button = Card::button(this->arbiter, "Apply", buttons, "filled");
+     connect(this->apply_button, &QPushButton::clicked, [this] { this->apply(); });
+-    layout->addWidget(this->apply_button, 0, Qt::AlignRight);
+-    this->result = new QLabel(widget);
+-    this->result->setAlignment(Qt::AlignRight);
+-    layout->addWidget(this->result);
+ 
++    column->addStretch();
+     this->show_mode();
+-    return widget;
++    return page;
+ }
+ 
+ void LightingSettingsTab::set_controller(const QVariantMap &changes)
+@@ -286,7 +228,6 @@ void LightingSettingsTab::show_mode()
+         for (QWidget *row : strip.rows)
+             row->setVisible(!wled);
+     }
+-    this->apply_button->setText(wled ? "Apply" : "Apply strip settings");
+ 
+     if (wled) {
+         const QString host = this->status.value("host").toString();
+@@ -310,11 +251,12 @@ void LightingSettingsTab::show_mode()
+         if (network)
+             hint += " On Wi-Fi, WLED needs the hotspot's 2.4 GHz band: a USB Wi-Fi adapter adds it.";
+         this->wled_hint->setText(hint);
+-        this->strip_hint->setText("The test lights a segment red, green, then blue.");
++        this->strip_hint->setText("Test lights a segment red, green, then blue.");
+     }
+     else {
+-        this->strip_hint->setText("The test lights a strip red, green, then blue from start to end. "
+-                                  "If the colors are wrong, change the color order and apply.");
++        this->strip_hint->setText("Apply sends the strips' settings and max brightness to the controller. "
++                                  "Test lights a strip red, green, then blue from start to end: if the colors "
++                                  "are wrong, change its color order and apply.");
+     }
+ }
+ 
+@@ -444,10 +386,8 @@ void LightingSettingsTab::on_status_changed(const QVariantMap &status)
+         this->sensitivity->setValue(status.value("sensitivity", 100).toInt());
+ 
+     const int max_leds = status.value("max_leds").toInt();
+-    if (max_leds > 0) {
+-        for (auto &strip : this->strips)
+-            strip.count->setMaximum(max_leds);
+-    }
++    if (max_leds > 0)
++        this->max_leds = max_leds;
+ }
+ 
+ void LightingSettingsTab::on_config_changed(const QDBusMessage &message)
+@@ -463,7 +403,7 @@ void LightingSettingsTab::show_config(const QVariantMap &config)
+             continue;
+         StripUi &s = it.value();
+         s.pin->set_current(QString::number(m.value("pin").toInt()));
+-        s.count->setValue(m.value("count").toInt());
++        s.count->set_value(QString::number(m.value("count").toInt()));
+         s.order->set_current(m.value("order").toString());
+         s.rgbw->setChecked(m.value("rgbw").toInt() == 1);
+         s.khz->set_current(QString::number(m.value("khz").toInt()));
+@@ -480,8 +420,15 @@ void LightingSettingsTab::apply()
+     QVariantMap config;
+     for (auto it = this->strips.begin(); it != this->strips.end(); ++it) {
+         const StripUi &s = it.value();
++        // A typed count, within what the controller takes
++        bool ok = false;
++        const int count = s.count->value().toInt(&ok);
++        if (!ok || count < 1 || count > this->max_leds) {
++            this->result->setText(QString("LED counts are 1 to %1.").arg(this->max_leds));
++            return;
++        }
+         config[it.key()] = QVariantMap{{"pin", s.pin->get_current().toInt()},
+-                                       {"count", s.count->value()},
++                                       {"count", count},
+                                        {"order", s.order->get_current()},
+                                        {"rgbw", s.rgbw->isChecked() ? 1 : 0},
+                                        {"khz", s.khz->get_current().toInt()},
+diff --git a/src/app/pages/network_settings.cpp b/src/app/pages/network_settings.cpp
+index 3a51856..3490afa 100644
+--- a/src/app/pages/network_settings.cpp
++++ b/src/app/pages/network_settings.cpp
+@@ -1,8 +1,8 @@
+ #include "app/arbiter.hpp"
+ #include "app/config.hpp"
+ #include <QStackedWidget>
+-#include <QSvgRenderer>
+ 
++#include "app/widgets/card.hpp"
+ #include "app/widgets/dialog.hpp"
+ #include "app/widgets/selector.hpp"
+ #include "app/widgets/switch.hpp"
+@@ -30,39 +30,6 @@ QString interface_name(const QString &iface)
+     return iface;
+ }
+ 
+-// A turning arc, while something runs
+-class Spinner : public QWidget {
+-   public:
+-    Spinner(const QColor &color, int size, QWidget *parent = nullptr)
+-        : QWidget(parent), color(color)
+-    {
+-        this->setFixedSize(size, size);
+-        auto timer = new QTimer(this);
+-        connect(timer, &QTimer::timeout, this, [this] {
+-            this->angle = (this->angle + 12) % 360;
+-            this->update();
+-        });
+-        timer->start(30);
+-    }
+-
+-   protected:
+-    void paintEvent(QPaintEvent *) override
+-    {
+-        QPainter p(this);
+-        p.setRenderHint(QPainter::Antialiasing);
+-        const int w = qMax(3, this->width() / 10);
+-        QPen pen(this->color, w);
+-        pen.setCapStyle(Qt::RoundCap);
+-        p.setPen(pen);
+-        const QRectF r = QRectF(this->rect()).adjusted(w, w, -w, -w);
+-        p.drawArc(r, -this->angle * 16, 270 * 16);
+-    }
+-
+-   private:
+-    QColor color;
+-    int angle = 0;
+-};
+-
+ // A tappable list row: whatever's laid out in it ignores taps itself
+ QPushButton *list_row(QWidget *parent, int height)
+ {
+@@ -113,58 +80,22 @@ void NetworkSettingsTab::hideEvent(QHideEvent *event)
+ 
+ QPixmap NetworkSettingsTab::icon(const QString &name, const QColor &color, int size) const
+ {
+-    const int px = int(size * this->arbiter.layout().scale);
+-    QPixmap pixmap(px, px);
+-    pixmap.fill(Qt::transparent);
+-    QPainter p(&pixmap);
+-    QSvgRenderer(QString(":/icons/%1.svg").arg(name)).render(&p);
+-    p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+-    p.fillRect(pixmap.rect(), color);
+-    return pixmap;
++    return Card::icon(this->arbiter, name, color, size);
+ }
+ 
+ QFrame *NetworkSettingsTab::card(QVBoxLayout *page, const QString &title, QWidget *control)
+ {
+-    const double scale = this->arbiter.layout().scale;
+-    auto frame = new QFrame(this);
+-    frame->setProperty("md", "card");
+-    auto layout = new QVBoxLayout(frame);
+-    layout->setContentsMargins(int(20 * scale), int(14 * scale), int(20 * scale), int(16 * scale));
+-    layout->setSpacing(int(6 * scale));
+-    auto top = new QHBoxLayout();
+-    top->setContentsMargins(0, 0, 0, 0);
+-    auto label = new QLabel(title, frame);
+-    label->setFont(this->arbiter.forge().font(12));
+-    label->setStyleSheet(QString("color: %1;").arg(this->arbiter.theme().scheme().on_surface_variant.name()));
+-    top->addWidget(label, 1);
+-    if (control) {
+-        control->setParent(frame);
+-        top->addWidget(control, 0, Qt::AlignRight | Qt::AlignVCenter);
+-    }
+-    layout->addLayout(top);
+-    page->addWidget(frame);
+-    return frame;
++    return Card::card(this->arbiter, page, title, control);
+ }
+ 
+ QLabel *NetworkSettingsTab::headline(QWidget *parent)
+ {
+-    auto label = new QLabel(parent);
+-    QFont font = this->arbiter.forge().font(18);
+-    font.setWeight(QFont::DemiBold);
+-    label->setFont(font);
+-    label->setWordWrap(true);
+-    parent->layout()->addWidget(label);
+-    return label;
++    return Card::headline(this->arbiter, static_cast<QFrame *>(parent));
+ }
+ 
+ QLabel *NetworkSettingsTab::detail(QWidget *parent)
+ {
+-    auto label = new QLabel(parent);
+-    label->setFont(this->arbiter.forge().font(12));
+-    label->setWordWrap(true);
+-    label->setStyleSheet(QString("color: %1;").arg(this->arbiter.theme().scheme().on_surface_variant.name()));
+-    parent->layout()->addWidget(label);
+-    return label;
++    return Card::detail(this->arbiter, static_cast<QFrame *>(parent));
+ }
+ 
+ QPushButton *NetworkSettingsTab::action(const QString &text, QWidget *parent, std::function<void()> clicked,
+@@ -521,7 +452,7 @@ void NetworkSettingsTab::form(const QString &title, QWidget *fields,
+     // Saving... or the error, beside Save (the pop-up keeps its height)
+     auto bottom = new QHBoxLayout();
+     bottom->setSpacing(int(10 * scale));
+-    auto spinner = new Spinner(m.primary, int(24 * scale), body);
++    auto spinner = new Card::Spinner(m.primary, int(24 * scale), body);
+     spinner->hide();
+     bottom->addWidget(spinner);
+     auto saving = new QLabel("Saving...", body);
+@@ -773,7 +704,7 @@ void NetworkSettingsTab::open_join()
+         auto page = new QWidget(steps);
+         auto l = new QVBoxLayout(page);
+         l->addStretch();
+-        l->addWidget(new Spinner(m.primary, int(44 * scale), page), 0, Qt::AlignHCenter);
++        l->addWidget(new Card::Spinner(m.primary, int(44 * scale), page), 0, Qt::AlignHCenter);
+         *text = new QLabel(page);
+         (*text)->setFont(font14);
+         (*text)->setAlignment(Qt::AlignCenter);
+diff --git a/src/app/pages/openauto.cpp b/src/app/pages/openauto.cpp
+index 9d3b6a5..81d82aa 100644
+--- a/src/app/pages/openauto.cpp
++++ b/src/app/pages/openauto.cpp
+@@ -1,3 +1,5 @@
++#include "app/widgets/card.hpp"
++#include "app/widgets/selector.hpp"
+ #include "app/pages/openauto.hpp"
+ 
+ #include "app/config.hpp"
+@@ -73,9 +75,7 @@ OpenAutoPage::Settings::Settings(Arbiter &arbiter, QWidget *parent)
+     , arbiter(arbiter)
+ {
+     this->config = Config::get_instance();
+-
+-    QVBoxLayout *layout = new QVBoxLayout(this);
+-    layout->addLayout(this->settings_widget());
++    this->settings_widget();
+ }
+ 
+ QSize OpenAutoPage::Settings::sizeHint() const
+@@ -84,292 +84,114 @@ QSize OpenAutoPage::Settings::sizeHint() const
+     return QSize(label_width * 2, this->height());
+ }
+ 
+-QLayout *OpenAutoPage::Settings::settings_widget()
+-{
+-    QVBoxLayout *layout = new QVBoxLayout();
+-
+-    layout->addLayout(this->rhd_row_widget(), 1);
+-    layout->addWidget(Session::Forge::br(), 1);
+-    layout->addLayout(this->frame_rate_row_widget(), 1);
+-    layout->addLayout(this->resolution_row_widget(), 1);
+-    layout->addLayout(this->dpi_row_widget(), 1);
+-    layout->addWidget(Session::Forge::br(), 1);
+-    layout->addLayout(this->rt_audio_row_widget(), 1);
+-    layout->addLayout(this->audio_channels_row_widget(), 1);
+-    layout->addWidget(Session::Forge::br(), 1);
+-    layout->addLayout(this->bluetooth_row_widget(), 1);
+-    layout->addLayout(this->autoconnect_row_widget(), 1);
+-    layout->addWidget(Session::Forge::br(), 1);
+-    layout->addLayout(this->switch_to_aa_widget(), 1);
+-    layout->addLayout(this->connected_indicator_widget(), 1);
+-    layout->addWidget(Session::Forge::br(), 1);
+-    layout->addLayout(this->touchscreen_row_widget(), 1);
+-    // layout->addLayout(this->buttons_row_widget(), 1);
+-
+-    return layout;
+-}
+-
+-QLayout *OpenAutoPage::Settings::rhd_row_widget()
+-{
+-    QHBoxLayout *layout = new QHBoxLayout();
+-
+-    QLabel *label = new QLabel("Right-Hand-Drive");
+-    layout->addWidget(label, 1);
+-
+-    Switch *toggle = new Switch();
+-    toggle->scale(this->arbiter.layout().scale);
+-    toggle->setChecked(this->config->openauto_config->getHandednessOfTrafficType() ==
+-                       openauto::configuration::HandednessOfTrafficType::RIGHT_HAND_DRIVE);
+-    connect(toggle, &Switch::stateChanged, [config = this->config](bool state) {
+-        config->openauto_config->setHandednessOfTrafficType(
+-            state ? openauto::configuration::HandednessOfTrafficType::RIGHT_HAND_DRIVE
+-                  : openauto::configuration::HandednessOfTrafficType::LEFT_HAND_DRIVE);
+-    });
+-    layout->addWidget(toggle, 1, Qt::AlignHCenter);
+-
+-    return layout;
+-}
+-
+-QLayout *OpenAutoPage::Settings::frame_rate_row_widget()
+-{
+-    QHBoxLayout *layout = new QHBoxLayout();
+-
+-    QLabel *label = new QLabel("Frame rate");
+-    layout->addWidget(label, 1);
+-
+-    QGroupBox *group = new QGroupBox();
+-    QVBoxLayout *group_layout = new QVBoxLayout(group);
+-
+-    QRadioButton *fps_30_button = new QRadioButton("30fps", group);
+-    fps_30_button->setChecked(this->config->openauto_config->getVideoFPS() == aasdk::proto::enums::VideoFPS::_30);
+-    connect(fps_30_button, &QRadioButton::clicked,
+-            [config = this->config]() { config->openauto_config->setVideoFPS(aasdk::proto::enums::VideoFPS::_30); });
+-    group_layout->addWidget(fps_30_button);
+-
+-    QRadioButton *fps_60_button = new QRadioButton("60fps", group);
+-    fps_60_button->setChecked(this->config->openauto_config->getVideoFPS() == aasdk::proto::enums::VideoFPS::_60);
+-    connect(fps_60_button, &QRadioButton::clicked,
+-            [config = this->config]() { config->openauto_config->setVideoFPS(aasdk::proto::enums::VideoFPS::_60); });
+-    group_layout->addWidget(fps_60_button);
+-
+-    layout->addWidget(group, 1, Qt::AlignHCenter);
+-
+-    return layout;
+-}
+-
+-QLayout *OpenAutoPage::Settings::resolution_row_widget()
++// Phone, Picture, Sound, Controls and Bluetooth, as cards
++void OpenAutoPage::Settings::settings_widget()
+ {
+-    QHBoxLayout *layout = new QHBoxLayout();
+-
+-    QLabel *label = new QLabel("Resolution");
+-    layout->addWidget(label, 1);
+-
+-    QGroupBox *group = new QGroupBox();
+-    QVBoxLayout *group_layout = new QVBoxLayout(group);
+-
+-    QRadioButton *res_480_button = new QRadioButton("480p", group);
+-    res_480_button->setChecked(this->config->openauto_config->getVideoResolution() ==
+-                               aasdk::proto::enums::VideoResolution::_480p);
+-    connect(res_480_button, &QRadioButton::clicked, [config = this->config]() {
+-        config->openauto_config->setVideoResolution(aasdk::proto::enums::VideoResolution::_480p);
+-    });
+-    group_layout->addWidget(res_480_button);
+-
+-    QRadioButton *res_720_button = new QRadioButton("720p", group);
+-    res_720_button->setChecked(this->config->openauto_config->getVideoResolution() ==
+-                               aasdk::proto::enums::VideoResolution::_720p);
+-    connect(res_720_button, &QRadioButton::clicked, [config = this->config]() {
+-        config->openauto_config->setVideoResolution(aasdk::proto::enums::VideoResolution::_720p);
+-    });
+-    group_layout->addWidget(res_720_button);
++    using namespace openauto::configuration;
++    using namespace aasdk::proto::enums;
++    const double scale = this->arbiter.layout().scale;
++    auto oa = this->config->openauto_config;
++    auto column = new QVBoxLayout(this);
++    column->setContentsMargins(int(4 * scale), int(4 * scale), int(4 * scale), int(12 * scale));
++    column->setSpacing(int(12 * scale));
++    auto toggle = [scale](bool on) {
++        auto s = new Switch();
++        s->scale(scale);
++        s->setChecked(on);
++        return s;
++    };
+ 
+-    QRadioButton *res_1080_button = new QRadioButton("1080p", group);
+-    res_1080_button->setChecked(this->config->openauto_config->getVideoResolution() ==
+-                                aasdk::proto::enums::VideoResolution::_1080p);
+-    connect(res_1080_button, &QRadioButton::clicked, [config = this->config]() {
+-        config->openauto_config->setVideoResolution(aasdk::proto::enums::VideoResolution::_1080p);
++    // Phone
++    auto phone = Card::card(this->arbiter, column, "Phone");
++    auto open = toggle(this->config->get_switch_to_aa());
++    connect(open, &Switch::stateChanged, [config = this->config](bool on) { config->set_switch_to_aa(on); });
++    Card::row(this->arbiter, phone, "Open when connected", open, "Switch to Android Auto when a phone connects");
++    Card::divider(this->arbiter, phone);
++    auto status = toggle(this->config->get_show_aa_connected());
++    connect(status, &Switch::stateChanged, [config = this->config](bool on) { config->set_show_aa_connected(on); });
++    Card::row(this->arbiter, phone, "Show connection status", status, "An icon in the control bar while connected");
++
++    // Picture
++    auto picture = Card::card(this->arbiter, column, "Picture");
++    Card::detail(this->arbiter, picture)->setText("Takes effect the next time a phone connects.");
++    const QStringList resolutions{"480p", "720p", "1080p"};
++    const QList<VideoResolution::Enum> resolution_values{VideoResolution::_480p, VideoResolution::_720p,
++                                                         VideoResolution::_1080p};
++    const int resolution_now = std::max(0, (int)resolution_values.indexOf(oa->getVideoResolution()));
++    auto resolution = new Selector(resolutions, resolutions[resolution_now], this->arbiter.forge().font(14), this->arbiter);
++    connect(resolution, &Selector::idx_changed, [oa, resolution_values](int idx) {
++        oa->setVideoResolution(resolution_values.value(idx, VideoResolution::_480p));
+     });
+-    group_layout->addWidget(res_1080_button);
+-
+-    layout->addWidget(group, 1, Qt::AlignHCenter);
+-
+-    return layout;
+-}
+-
+-QLayout *OpenAutoPage::Settings::dpi_row_widget()
+-{
+-    QHBoxLayout *layout = new QHBoxLayout();
+-
+-    QLabel *label = new QLabel("DPI");
+-    layout->addWidget(label, 1);
+-
+-    layout->addLayout(this->dpi_widget(), 1);
+-
+-    return layout;
+-}
+-
+-QLayout *OpenAutoPage::Settings::dpi_widget()
+-{
+-    QHBoxLayout *layout = new QHBoxLayout();
+-
+-    QSlider *slider = new QSlider(Qt::Orientation::Horizontal);
++    Card::row(this->arbiter, picture, "Resolution", resolution, QString(), true);
++    Card::divider(this->arbiter, picture);
++    const QStringList rates{"30 fps", "60 fps"};
++    auto rate = new Selector(rates, oa->getVideoFPS() == VideoFPS::_60 ? rates[1] : rates[0],
++                             this->arbiter.forge().font(14), this->arbiter);
++    connect(rate, &Selector::idx_changed, [oa](int idx) { oa->setVideoFPS(idx == 1 ? VideoFPS::_60 : VideoFPS::_30); });
++    Card::row(this->arbiter, picture, "Frame rate", rate, QString(), true);
++    Card::divider(this->arbiter, picture);
++    auto density = new QWidget();
++    auto density_layout = new QHBoxLayout(density);
++    density_layout->setContentsMargins(0, 0, 0, 0);
++    auto slider = new QSlider(Qt::Horizontal, density);
+     slider->setTracking(false);
+     slider->setRange(0, 512);
+-    slider->setValue(this->config->openauto_config->getScreenDPI());
+-    QLabel *value = new QLabel(QString::number(slider->value()));
+-    connect(slider, &QSlider::valueChanged, [config = this->config, value](int position) {
+-        config->openauto_config->setScreenDPI(position);
+-        value->setText(QString::number(position));
+-    });
+-    connect(slider, &QSlider::sliderMoved, [value](int position) {
+-        value->setText(QString::number(position));
+-    });
+-
+-    layout->addStretch(2);
+-    layout->addWidget(slider, 4);
+-    layout->addWidget(value, 2);
+-
+-    return layout;
+-}
+-
+-QLayout *OpenAutoPage::Settings::rt_audio_row_widget()
+-{
+-    QHBoxLayout *layout = new QHBoxLayout();
+-
+-    QLabel *label = new QLabel("RtAudio");
+-    layout->addWidget(label, 1);
+-
+-    Switch *toggle = new Switch();
+-    toggle->scale(this->arbiter.layout().scale);
+-    toggle->setChecked(this->config->openauto_config->getAudioOutputBackendType() ==
+-                       openauto::configuration::AudioOutputBackendType::RTAUDIO);
+-    connect(toggle, &Switch::stateChanged, [config = this->config](bool state) {
+-        config->openauto_config->setAudioOutputBackendType(state
+-                                                               ? openauto::configuration::AudioOutputBackendType::RTAUDIO
+-                                                               : openauto::configuration::AudioOutputBackendType::QT);
++    slider->setValue(oa->getScreenDPI());
++    auto value = new QLabel(QString::number(slider->value()), density);
++    value->setFont(this->arbiter.forge().font(14));
++    value->setMinimumWidth(QFontMetrics(value->font()).horizontalAdvance("0000"));
++    value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
++    connect(slider, &QSlider::valueChanged, [oa, value](int v) {
++        oa->setScreenDPI(v);
++        value->setText(QString::number(v));
+     });
+-    layout->addWidget(toggle, 1, Qt::AlignHCenter);
+-
+-    return layout;
+-}
+-
+-QLayout *OpenAutoPage::Settings::audio_channels_row_widget()
+-{
+-    QHBoxLayout *layout = new QHBoxLayout();
+-
+-    QLabel *label = new QLabel("Audio channels");
+-    layout->addWidget(label, 1);
+-
+-    QGroupBox *group = new QGroupBox();
+-    QVBoxLayout *group_layout = new QVBoxLayout(group);
+-
+-    QCheckBox *music_button = new QCheckBox("Music", group);
+-    music_button->setChecked(this->config->openauto_config->musicAudioChannelEnabled());
+-    connect(music_button, &QCheckBox::toggled,
+-            [config = this->config](bool checked) { config->openauto_config->setMusicAudioChannelEnabled(checked); });
+-    group_layout->addWidget(music_button);
+-    group_layout->addStretch(2);
+-
+-    QCheckBox *speech_button = new QCheckBox("Speech", group);
+-    speech_button->setChecked(this->config->openauto_config->speechAudioChannelEnabled());
+-    connect(speech_button, &QCheckBox::toggled,
+-            [config = this->config](bool checked) { config->openauto_config->setSpeechAudioChannelEnabled(checked); });
+-    group_layout->addWidget(speech_button);
+-
+-    layout->addWidget(group, 1, Qt::AlignHCenter);
+-
+-    return layout;
+-}
+-
+-QLayout *OpenAutoPage::Settings::bluetooth_row_widget()
+-{
+-    QHBoxLayout *layout = new QHBoxLayout();
+-
+-    QLabel *label = new QLabel("Bluetooth");
+-    layout->addWidget(label, 1);
+-
+-    Switch *toggle = new Switch();
+-    toggle->scale(this->arbiter.layout().scale);
+-    toggle->setChecked(this->config->openauto_config->getBluetoothAdapterType() ==
+-                       openauto::configuration::BluetoothAdapterType::LOCAL);
+-    connect(toggle, &Switch::stateChanged, [config = this->config](bool state) {
+-        config->openauto_config->setBluetoothAdapterType(state ? openauto::configuration::BluetoothAdapterType::LOCAL
+-                                                               : openauto::configuration::BluetoothAdapterType::NONE);
++    connect(slider, &QSlider::sliderMoved, [value](int v) { value->setText(QString::number(v)); });
++    density_layout->addWidget(slider, 1);
++    density_layout->addWidget(value);
++    Card::row(this->arbiter, picture, "Size (DPI)", density, "Higher makes Android Auto's text and icons bigger", true);
++
++    // Sound
++    auto sound = Card::card(this->arbiter, column, "Sound");
++    auto music = toggle(oa->musicAudioChannelEnabled());
++    connect(music, &Switch::stateChanged, [oa](bool on) { oa->setMusicAudioChannelEnabled(on); });
++    Card::row(this->arbiter, sound, "Music", music, "Media from the phone plays through the radio");
++    Card::divider(this->arbiter, sound);
++    auto speech = toggle(oa->speechAudioChannelEnabled());
++    connect(speech, &Switch::stateChanged, [oa](bool on) { oa->setSpeechAudioChannelEnabled(on); });
++    Card::row(this->arbiter, sound, "Navigation and voice", speech, "Directions and the Assistant");
++    Card::divider(this->arbiter, sound);
++    auto rtaudio = toggle(oa->getAudioOutputBackendType() == AudioOutputBackendType::RTAUDIO);
++    connect(rtaudio, &Switch::stateChanged, [oa](bool on) {
++        oa->setAudioOutputBackendType(on ? AudioOutputBackendType::RTAUDIO : AudioOutputBackendType::QT);
+     });
+-    layout->addWidget(toggle, 1, Qt::AlignHCenter);
+-
+-    return layout;
+-}
+-
+-QLayout *OpenAutoPage::Settings::autoconnect_row_widget()
+-{
+-    QHBoxLayout *layout = new QHBoxLayout();
+-
+-    QLabel *label = new QLabel("Autoconnect last device");
+-    layout->addWidget(label, 1);
+-
+-    Switch *toggle = new Switch();
+-    toggle->scale(this->arbiter.layout().scale);
+-    toggle->setChecked(this->config->openauto_config->getAutoconnectBluetooth());
+-    connect(toggle, &Switch::stateChanged, [config = this->config](bool state){
+-        config->openauto_config->setAutoconnectBluetooth(state);
++    Card::row(this->arbiter, sound, "RtAudio output", rtaudio, "Less delay; off plays through Qt instead");
++
++    // Controls
++    auto controls = Card::card(this->arbiter, column, "Controls");
++    auto touch = toggle(oa->getTouchscreenEnabled());
++    connect(touch, &Switch::stateChanged, [oa](bool on) { oa->setTouchscreenEnabled(on); });
++    Card::row(this->arbiter, controls, "Touchscreen", touch, "Tap and swipe on Android Auto");
++    Card::divider(this->arbiter, controls);
++    auto rhd = toggle(oa->getHandednessOfTrafficType() == HandednessOfTrafficType::RIGHT_HAND_DRIVE);
++    connect(rhd, &Switch::stateChanged, [oa](bool on) {
++        oa->setHandednessOfTrafficType(on ? HandednessOfTrafficType::RIGHT_HAND_DRIVE
++                                          : HandednessOfTrafficType::LEFT_HAND_DRIVE);
+     });
+-    layout->addWidget(toggle, 1, Qt::AlignHCenter);
++    Card::row(this->arbiter, controls, "Right-hand drive", rhd, "Puts Android Auto's controls on the right");
+ 
+-    return layout;
+-}
+-
+-QLayout *OpenAutoPage::Settings::connected_indicator_widget()
+-{
+-    QHBoxLayout *layout = new QHBoxLayout();
+-
+-    QLabel *label = new QLabel("Show connection status");
+-    layout->addWidget(label, 1);
+-
+-    Switch *toggle = new Switch();
+-    toggle->scale(this->arbiter.layout().scale);
+-    toggle->setChecked(this->config->get_show_aa_connected());
+-    connect(toggle, &Switch::stateChanged, [config = this->config](bool state){
+-        config->set_show_aa_connected(state);
++    // Bluetooth
++    auto bluetooth = Card::card(this->arbiter, column, "Bluetooth");
++    auto adapter = toggle(oa->getBluetoothAdapterType() == BluetoothAdapterType::LOCAL);
++    connect(adapter, &Switch::stateChanged, [oa](bool on) {
++        oa->setBluetoothAdapterType(on ? BluetoothAdapterType::LOCAL : BluetoothAdapterType::NONE);
+     });
+-    layout->addWidget(toggle, 1, Qt::AlignHCenter);
++    Card::row(this->arbiter, bluetooth, "Use the radio's Bluetooth", adapter, "For Android Auto's Bluetooth link to the phone");
++    Card::divider(this->arbiter, bluetooth);
++    auto autoconnect = toggle(oa->getAutoconnectBluetooth());
++    connect(autoconnect, &Switch::stateChanged, [oa](bool on) { oa->setAutoconnectBluetooth(on); });
++    Card::row(this->arbiter, bluetooth, "Reconnect the last phone", autoconnect, "When the radio starts");
+ 
+-    return layout;
+-}
+-
+-QLayout *OpenAutoPage::Settings::switch_to_aa_widget()
+-{
+-    QHBoxLayout *layout = new QHBoxLayout();
+-
+-    QLabel *label = new QLabel("Open when connected");
+-    layout->addWidget(label, 1);
+-
+-    Switch *toggle = new Switch();
+-    toggle->scale(this->arbiter.layout().scale);
+-    toggle->setChecked(this->config->get_switch_to_aa());
+-    connect(toggle, &Switch::stateChanged, [config = this->config](bool state){
+-        config->set_switch_to_aa(state);
+-    });
+-    layout->addWidget(toggle, 1, Qt::AlignHCenter);
+-
+-    return layout;
+-}
+-
+-QLayout *OpenAutoPage::Settings::touchscreen_row_widget()
+-{
+-    QHBoxLayout *layout = new QHBoxLayout();
+-
+-    QLabel *label = new QLabel("Touchscreen");
+-    layout->addWidget(label, 1);
+-
+-    Switch *toggle = new Switch();
+-    toggle->scale(this->arbiter.layout().scale);
+-    toggle->setChecked(this->config->openauto_config->getTouchscreenEnabled());
+-    connect(toggle, &Switch::stateChanged,
+-            [config = this->config](bool state) { config->openauto_config->setTouchscreenEnabled(state); });
+-    layout->addWidget(toggle, 1, Qt::AlignHCenter);
+-
+-    return layout;
++    column->addStretch();
+ }
+ 
+ QCheckBox *OpenAutoPage::Settings::button_checkbox(QString name, QString key,
+diff --git a/src/app/pages/phone.cpp b/src/app/pages/phone.cpp
+index 233541a..e852d0f 100644
+--- a/src/app/pages/phone.cpp
++++ b/src/app/pages/phone.cpp
+@@ -14,6 +14,7 @@
+ #include <QDBusPendingReply>
+ #include "app/widgets/dialog.hpp"
+ 
++#include "app/widgets/card.hpp"
+ #include "app/pages/phone.hpp"
+ 
+ namespace {
+@@ -182,7 +183,7 @@ PhoneSettingsTab::PhoneSettingsTab(Arbiter &arbiter, QWidget *parent)
+     , arbiter(arbiter)
+ {
+     auto layout = new QVBoxLayout(this);
+-    layout->setContentsMargins(0, 0, 0, 0);
++    layout->setContentsMargins(6, 0, 6, 0);
+     layout->addWidget(this->phones_tab());
+ 
+     this->countdown = new QTimer(this);
+@@ -222,91 +223,52 @@ PhoneSettingsTab::PhoneSettingsTab(Arbiter &arbiter, QWidget *parent)
+     });
+ }
+ 
++// Bluetooth (status, Pair new phone, Add device), Paired devices, Ozark Remote
++// app and Nearby devices, as cards
+ QWidget *PhoneSettingsTab::phones_tab()
+ {
+-    auto widget = new QWidget(this);
+-    auto layout = new QVBoxLayout(widget);
+-
+-    auto header = new QHBoxLayout();
+-    auto header_text = new QVBoxLayout();
+-    this->status = new QLabel(widget);
+-    this->status->setFont(this->arbiter.forge().font(14));
+-    header_text->addWidget(this->status);
+-    this->hint = new QLabel(widget);
+-    this->hint->setFont(this->arbiter.forge().font(11));
+-    this->hint->setWordWrap(true);
+-    header_text->addWidget(this->hint);
+-    header->addLayout(header_text, 1);
+-
+-    this->pair_button = new QPushButton("Pair new phone", widget);
+-    this->pair_button->setFont(this->arbiter.forge().font(14));
+-    this->pair_button->setCheckable(true);
+-    connect(this->pair_button, &QPushButton::clicked, [this](bool checked){ this->set_pairing(checked); });
+-    header->addWidget(this->pair_button, 0, Qt::AlignTop);
+-
++    QVBoxLayout *column;
++    auto page = Card::page(this->arbiter, this, &column);
++    auto widget = page;
++
++    // The radio's Bluetooth: its status, and the two ways to add something
++    auto top = Card::card(this->arbiter, column, "Bluetooth");
++    this->status = Card::headline(this->arbiter, top);
++    this->hint = Card::detail(this->arbiter, top);
++    auto top_buttons = Card::buttons(top);
+     // The unit looks for devices itself: OBD adapters and tire sensors can't
+     // find it the way a phone does
+-    this->scan_button = new QPushButton("Add device", widget);
+-    this->scan_button->setFont(this->arbiter.forge().font(14));
++    this->scan_button = Card::button(this->arbiter, "Add device", top_buttons, "outlined");
+     this->scan_button->setCheckable(true);
+     connect(this->scan_button, &QPushButton::clicked, [this](bool checked){ this->set_scanning(checked); });
+-    header->addWidget(this->scan_button, 0, Qt::AlignTop);
+-    layout->addLayout(header);
+-    layout->addWidget(Session::Forge::br());
+-
+-    auto scroll = new QScrollArea(widget);
+-    Session::Forge::to_touch_scroller(scroll);
+-    scroll->setWidgetResizable(true);
+-    scroll->setFrameShape(QFrame::NoFrame);
+-    auto list = new QWidget(scroll);
+-    this->device_list = new QVBoxLayout(list);
+-    this->device_list->setContentsMargins(0, 0, 0, 0);
+-    this->no_devices = new QLabel("No paired devices yet.", list);
+-    this->no_devices->setFont(this->arbiter.forge().font(12));
+-    this->no_devices->setAlignment(Qt::AlignCenter);
+-    this->device_list->addWidget(this->no_devices);
++    this->pair_button = Card::button(this->arbiter, "Pair new phone", top_buttons, "filled");
++    this->pair_button->setCheckable(true);
++    connect(this->pair_button, &QPushButton::clicked, [this](bool checked){ this->set_pairing(checked); });
+ 
+-    // Phones paired with the Ozark Remote app (ozark-remoted)
+-    this->app_section = new QWidget(list);
+-    auto app_layout = new QVBoxLayout(this->app_section);
+-    app_layout->setContentsMargins(0, 12, 0, 0);
+-    auto app_title = new QLabel("Phone app", this->app_section);
+-    QFont app_font(this->arbiter.forge().font(14));
+-    app_font.setBold(true);
+-    app_title->setFont(app_font);
+-    app_layout->addWidget(app_title);
+-    this->app_hint = new QLabel(this->app_section);
+-    this->app_hint->setFont(this->arbiter.forge().font(11));
+-    this->app_hint->setProperty("muted", true);
+-    this->app_hint->setWordWrap(true);
+-    app_layout->addWidget(this->app_hint);
+-    this->app_list = new QVBoxLayout();
+-    this->app_list->setContentsMargins(0, 0, 0, 0);
+-    app_layout->addLayout(this->app_list);
+-    this->device_list->addWidget(this->app_section);
+-
+-    // Found by "add device"
+-    this->nearby = new QWidget(list);
+-    auto nearby_layout = new QVBoxLayout(this->nearby);
+-    nearby_layout->setContentsMargins(0, 12, 0, 0);
+-    auto nearby_title = new QLabel("Nearby devices", this->nearby);
+-    QFont title_font(this->arbiter.forge().font(14));
+-    title_font.setBold(true);
+-    nearby_title->setFont(title_font);
+-    nearby_layout->addWidget(nearby_title);
+-    this->nearby_hint = new QLabel(this->nearby);
+-    this->nearby_hint->setFont(this->arbiter.forge().font(11));
+-    this->nearby_hint->setProperty("muted", true);
+-    this->nearby_hint->setWordWrap(true);
+-    nearby_layout->addWidget(this->nearby_hint);
++    // Found by "Add device"
++    this->nearby = Card::card(this->arbiter, column, "Nearby devices");
++    this->nearby_hint = Card::detail(this->arbiter, static_cast<QFrame *>(this->nearby));
+     this->nearby_list = new QVBoxLayout();
+-    this->nearby_list->setContentsMargins(0, 0, 0, 0);
+-    nearby_layout->addLayout(this->nearby_list);
++    this->nearby_list->setContentsMargins(0, 4, 0, 0);
++    static_cast<QVBoxLayout *>(this->nearby->layout())->addLayout(this->nearby_list);
+     this->nearby->hide();
+-    this->device_list->addWidget(this->nearby);
+ 
+-    this->device_list->addStretch();
+-    scroll->setWidget(list);
++    // Paired devices
++    auto paired = Card::card(this->arbiter, column, "Paired devices");
++    this->device_list = new QVBoxLayout();
++    this->device_list->setContentsMargins(0, 4, 0, 0);
++    static_cast<QVBoxLayout *>(paired->layout())->addLayout(this->device_list);
++    this->no_devices = Card::detail(this->arbiter, paired);
++    this->no_devices->setText("No paired devices yet. Pair a phone, or add an OBD adapter or tire sensors.");
++
++    // Phones paired with the Ozark Remote app (ozark-remoted)
++    this->app_section = Card::card(this->arbiter, column, "Ozark Remote app");
++    this->app_hint = Card::detail(this->arbiter, static_cast<QFrame *>(this->app_section));
++    this->app_list = new QVBoxLayout();
++    this->app_list->setContentsMargins(0, 4, 0, 0);
++    static_cast<QVBoxLayout *>(this->app_section->layout())->addLayout(this->app_list);
++
++    column->addStretch();
+ 
+     this->scan_timer = new QTimer(this);
+     this->scan_timer->setSingleShot(true);
+@@ -334,7 +296,6 @@ QWidget *PhoneSettingsTab::phones_tab()
+                                          this, SLOT(app_phones_changed()));
+     this->refresh_app_phones();
+     client.call("GetConfig", {}, [read_config](const QVariantList &r){ read_config(r.value(0).toMap()); });
+-    layout->addWidget(scroll, 1);
+ 
+     this->update_header();
+     return widget;
+@@ -459,7 +420,7 @@ void PhoneSettingsTab::update_device(BluezQt::DevicePtr device)
+     QWidget *row = this->rows.value(address);
+     if (!row) {
+         row = new QFrame();
+-        row->setProperty("md", "card");  // a Material 3 list card per device
++        row->setProperty("md", "card-high");  // a raised row per device, in the card
+         auto layout = new QHBoxLayout(row);
+         layout->setContentsMargins(12, 6, 12, 6);
+         auto icon = new QPushButton(row);
+@@ -507,8 +468,7 @@ void PhoneSettingsTab::update_device(BluezQt::DevicePtr device)
+         });
+         layout->addWidget(forget);
+ 
+-        // Paired devices above the "Phone app" and "Nearby devices" sections
+-        this->device_list->insertWidget(this->device_list->indexOf(this->app_section), row);
++        this->device_list->addWidget(row);
+         this->rows.insert(address, row);
+         this->no_devices->hide();
+     }
+@@ -524,7 +484,7 @@ void PhoneSettingsTab::update_device(BluezQt::DevicePtr device)
+     }
+     else {
+         row->findChild<QLabel *>("state")->setText(device->isConnected() ? "Connected" : "Not connected");
+-        toggle->setText(device->isConnected() ? "disconnect" : "connect");
++        toggle->setText(device->isConnected() ? "Disconnect" : "Connect");
+         toggle->setVisible(true);
+     }
+     this->update_header();
+@@ -614,7 +574,7 @@ void PhoneSettingsTab::update_nearby(BluezQt::DevicePtr device)
+     QWidget *row = this->nearby_rows.value(address);
+     if (!row) {
+         row = new QFrame();
+-        row->setProperty("md", "card");
++        row->setProperty("md", "card-high");
+         auto layout = new QHBoxLayout(row);
+         layout->setContentsMargins(12, 6, 12, 6);
+         auto icon = new QPushButton(row);
+@@ -826,7 +786,7 @@ void PhoneSettingsTab::refresh_app_phones()
+         for (const QVariant &v : clients) {
+             const QVariantMap c = v.toMap();
+             auto row = new QFrame();
+-            row->setProperty("md", "card");
++            row->setProperty("md", "card-high");
+             auto layout = new QHBoxLayout(row);
+             layout->setContentsMargins(12, 6, 12, 6);
+             auto icon = new QPushButton(row);
+diff --git a/src/app/pages/settings.cpp b/src/app/pages/settings.cpp
+index 8da9599..6861038 100644
+--- a/src/app/pages/settings.cpp
++++ b/src/app/pages/settings.cpp
+@@ -29,6 +29,7 @@
+ #include "app/pages/vehicle_settings.hpp"
+ #include "app/services/server.hpp"
+ #include "app/widgets/color_picker.hpp"
++#include "app/widgets/card.hpp"
+ #include "app/widgets/dialog.hpp"
+ #include "app/widgets/selector.hpp"
+ #include "app/widgets/switch.hpp"
+@@ -286,6 +287,8 @@ QWidget *SettingsPage::android_auto_tab()
+             connect(w, &QAbstractButton::toggled, save, later);
+     for (auto w : settings->findChildren<QSlider *>())
+         connect(w, &QSlider::valueChanged, save, later);
++    for (auto w : settings->findChildren<Selector *>())
++        connect(w, &Selector::idx_changed, save, later);
+ 
+     auto scroll = new QScrollArea();
+     scroll->setWidgetResizable(true);
+@@ -294,7 +297,7 @@ QWidget *SettingsPage::android_auto_tab()
+     Session::Forge::to_touch_scroller(scroll);
+     auto body = new QWidget();
+     auto layout = new QVBoxLayout(body);
+-    layout->setContentsMargins(15, 0, 6, 0);  // in line with the other tabs
++    layout->setContentsMargins(6, 0, 6, 0);  // in line with the other tabs
+     layout->addWidget(settings);
+     layout->addStretch();
+     scroll->setWidget(body);
+@@ -313,162 +316,67 @@ MainSettingsTab::MainSettingsTab(Arbiter &arbiter, QWidget *parent)
+     layout->addWidget(this->settings_widget());
+ }
+ 
++// Appearance, Sound, Screen and the Dash API, as cards
+ QWidget *MainSettingsTab::settings_widget()
+ {
+-    QWidget *widget = new QWidget(this);
+-    QVBoxLayout *layout = new QVBoxLayout(widget);
+-
+-    layout->addWidget(this->dark_mode_row_widget(), 1);
+-    layout->addWidget(this->color_row_widget(), 1);
+-    layout->addWidget(Session::Forge::br(), 1);
+-    layout->addWidget(this->cursor_row_widget(), 1);
+-    layout->addWidget(Session::Forge::br(), 1);
+-    layout->addWidget(this->volume_row_widget(), 1);
+-    layout->addWidget(Session::Forge::br(), 1);
+-    layout->addWidget(this->brightness_row_widget(), 1);
+-    layout->addWidget(Session::Forge::br(), 1);
+-    layout->addWidget(this->server_row_widget(), 1);
+-
+-    QScrollArea *scroll_area = new QScrollArea(this);
+-    Session::Forge::to_touch_scroller(scroll_area);
+-    scroll_area->setWidgetResizable(true);
+-    scroll_area->setWidget(widget);
+-
+-    return scroll_area;
+-}
+-
+-QWidget *MainSettingsTab::dark_mode_row_widget()
+-{
+-    QWidget *widget = new QWidget(this);
+-    QHBoxLayout *layout = new QHBoxLayout(widget);
+-
+-    QLabel *label = new QLabel("Dark mode", widget);
+-    layout->addWidget(label, 1);
+-
+-    Switch *toggle = new Switch(widget);
+-    toggle->scale(this->arbiter.layout().scale);
+-    toggle->setChecked(this->arbiter.theme().mode == Session::Theme::Dark);
+-    connect(&this->arbiter, &Arbiter::mode_changed, [toggle, this](Session::Theme::Mode mode){
+-        toggle->setChecked(mode == Session::Theme::Dark);
++    const double scale = this->arbiter.layout().scale;
++    QVBoxLayout *column;
++    auto page = Card::page(this->arbiter, this, &column);
++
++    // Appearance
++    auto appearance = Card::card(this->arbiter, column, "Appearance");
++    auto dark = new Switch();
++    dark->scale(scale);
++    dark->setChecked(this->arbiter.theme().mode == Session::Theme::Dark);
++    connect(&this->arbiter, &Arbiter::mode_changed, dark, [dark](Session::Theme::Mode mode) {
++        dark->setChecked(mode == Session::Theme::Dark);
+     });
+-    connect(toggle, &Switch::stateChanged, [this](bool state){
++    connect(dark, &Switch::stateChanged, [this](bool state) {
+         this->arbiter.set_mode(state ? Session::Theme::Dark : Session::Theme::Light);
+     });
+-
+-    layout->addWidget(toggle, 1, Qt::AlignHCenter);
+-
+-    return widget;
+-}
+-
+-QWidget *MainSettingsTab::brightness_row_widget()
+-{
+-    QWidget *widget = new QWidget(this);
+-    QHBoxLayout *layout = new QHBoxLayout(widget);
+-
+-    QLabel *label = new QLabel("Brightness", widget);
+-    layout->addWidget(label, 1);
+-
+-    layout->addWidget(this->brightness_widget(), 1);
+-
+-    return widget;
+-}
+-
+-QWidget *MainSettingsTab::brightness_widget()
+-{
+-    QWidget *widget = new QWidget(this);
+-    QVBoxLayout *layout = new QVBoxLayout(widget);
+-
++    Card::row(this->arbiter, appearance, "Dark mode", dark);
++    Card::divider(this->arbiter, appearance);
++    auto color = new ColorPicker(this->arbiter, 16, this->arbiter.forge().font(14));
++    color->update(this->arbiter.theme().color());
++    connect(color, &ColorPicker::color_changed, [this](QColor c) { this->arbiter.set_color(c); });
++    connect(&this->arbiter, &Arbiter::color_changed, color, [color](QColor c) { color->update(c); });
++    Card::row(this->arbiter, appearance, "Theme color", color, "The accent the whole screen is tinted from");
++    Card::divider(this->arbiter, appearance);
++    auto cursor = new Switch();
++    cursor->scale(scale);
++    cursor->setChecked(this->arbiter.core().cursor);
++    connect(cursor, &Switch::stateChanged, [this](bool state) { this->arbiter.set_cursor(state); });
++    Card::row(this->arbiter, appearance, "Mouse pointer", cursor, "For a mouse or trackpad; off for touch");
++
++    // Sound
++    auto sound = Card::card(this->arbiter, column, "Sound");
++    Card::row(this->arbiter, sound, "Volume", this->arbiter.forge().volume_slider(), QString(), true);
++
++    // Screen
++    auto screen = Card::card(this->arbiter, column, "Screen");
++    Card::row(this->arbiter, screen, "Brightness", this->arbiter.forge().brightness_slider(), QString(), true);
++    Card::divider(this->arbiter, screen);
+     auto plugins = this->arbiter.system().brightness.plugins();
+-    Selector *selector = new Selector(plugins, this->arbiter.system().brightness.plugin, this->arbiter.forge().font(14), this->arbiter, widget, Session::System::Brightness::AUTO_PLUGIN);
+-    connect(selector, &Selector::item_changed, [this](QString item){ this->arbiter.set_brightness_plugin(item); });
+-
+-    layout->addWidget(selector);
+-    layout->addWidget(this->arbiter.forge().brightness_slider());
+-
+-    return widget;
+-}
+-
+-QWidget *MainSettingsTab::color_row_widget()
+-{
+-    QWidget *widget = new QWidget(this);
+-    QHBoxLayout *layout = new QHBoxLayout(widget);
+-
+-    QLabel *label = new QLabel("Color", widget);
+-    layout->addWidget(label, 1);
+-
+-    layout->addWidget(this->color_select_widget(), 1);
+-
+-    return widget;
+-}
+-
+-QWidget *MainSettingsTab::color_select_widget()
+-{
+-    QWidget *widget = new QWidget(this);
+-    QHBoxLayout *layout = new QHBoxLayout(widget);
+-
+-    ColorPicker *label = new ColorPicker(this->arbiter, 16, this->arbiter.forge().font(14), widget);
+-    label->update(this->arbiter.theme().color());
+-    connect(label, &ColorPicker::color_changed, [this](QColor color){ this->arbiter.set_color(color); });
+-    connect(&this->arbiter, &Arbiter::color_changed, [label](QColor color){ label->update(color); });
+-
+-    layout->addWidget(label);
+-
+-    return widget;
+-}
+-
+-QWidget *MainSettingsTab::cursor_row_widget()
+-{
+-    QWidget *widget = new QWidget(this);
+-    QHBoxLayout *layout = new QHBoxLayout(widget);
+-
+-    QLabel *label = new QLabel("Cursor", widget);
+-    layout->addWidget(label, 1);
+-
+-    Switch *toggle = new Switch(widget);
+-    toggle->scale(this->arbiter.layout().scale);
+-    toggle->setChecked(this->arbiter.core().cursor);
+-    connect(toggle, &Switch::stateChanged, [this](bool state){
+-        this->arbiter.set_cursor(state);
+-    });
+-    layout->addWidget(toggle, 1, Qt::AlignHCenter);
+-
+-    return widget;
+-}
+-
+-QWidget *MainSettingsTab::volume_row_widget()
+-{
+-    QWidget *widget = new QWidget(this);
+-    QHBoxLayout *layout = new QHBoxLayout(widget);
+-
+-    QLabel *label = new QLabel("Volume", widget);
+-    layout->addWidget(label, 1);
+-
+-    layout->addWidget(this->arbiter.forge().volume_slider(), 1);
+-
+-    return widget;
+-}
+-
+-QWidget *MainSettingsTab::server_row_widget()
+-{
+-    QWidget *widget = new QWidget(this);
+-    QHBoxLayout *layout = new QHBoxLayout(widget);
+-
+-    QLabel *label = new QLabel("Server", widget);
+-    layout->addWidget(label, 1);
+-
+-    Switch *toggle = new Switch(widget);
+-    toggle->scale(this->arbiter.layout().scale);
+-    toggle->setChecked(this->arbiter.system().server.enabled());
+-    connect(&this->arbiter.system().server, &Server::changed, [toggle](bool enabled){
+-        toggle->setChecked(enabled);
+-    });
+-    connect(toggle, &Switch::stateChanged, [this](bool state){
+-        this->arbiter.system().server.enable(state);
+-    });
+-
+-    layout->addWidget(toggle, 1, Qt::AlignHCenter);
+-
+-    return widget;
++    auto source = new Selector(plugins, this->arbiter.system().brightness.plugin, this->arbiter.forge().font(14),
++                               this->arbiter, nullptr, Session::System::Brightness::AUTO_PLUGIN);
++    connect(source, &Selector::item_changed, [this](QString item) { this->arbiter.set_brightness_plugin(item); });
++    Card::row(this->arbiter, screen, "Controlled by", source, "What sets the backlight: auto picks the screen's own",
++              true);
++
++    // The Dash API (a WebSocket server for other programs; Ozark Remote
++    // doesn't need it)
++    auto server = new Switch();
++    server->scale(scale);
++    server->setChecked(this->arbiter.system().server.enabled());
++    connect(&this->arbiter.system().server, &Server::changed, server, [server](bool on) { server->setChecked(on); });
++    connect(server, &Switch::stateChanged, [this](bool state) { this->arbiter.system().server.enable(state); });
++    auto api = Card::card(this->arbiter, column, "Dash API", server);
++    Card::detail(this->arbiter, api)->setText(
++        "Lets other programs on the network read the radio's state and run its actions (WebSocket, port 54545). "
++        "The Ozark Remote app doesn't need it.");
++
++    column->addStretch();
++    return page;
+ }
+ 
+ LayoutSettingsTab::LayoutSettingsTab(Arbiter &arbiter, QWidget *parent)
+@@ -483,68 +391,6 @@ LayoutSettingsTab::LayoutSettingsTab(Arbiter &arbiter, QWidget *parent)
+     layout->addWidget(this->settings_widget());
+ }
+ 
+-QWidget *LayoutSettingsTab::settings_widget()
+-{
+-    QWidget *widget = new QWidget(this);
+-    QVBoxLayout *layout = new QVBoxLayout(widget);
+-
+-    layout->addWidget(this->pages_widget());
+-    layout->addWidget(Session::Forge::br(), 1);
+-    layout->addWidget(this->fullscreen_widget(), 1);
+-    layout->addWidget(this->fullscreen_on_start_widget(), 1);
+-    layout->addWidget(Session::Forge::br(), 1);
+-    layout->addWidget(this->control_bar_widget(), 1);
+-
+-    QWidget *controls_bar_row = this->quick_view_row_widget();
+-    controls_bar_row->setVisible(this->arbiter.layout().control_bar.enabled);
+-    connect(&this->arbiter, &Arbiter::control_bar_changed, [controls_bar_row](bool enabled){
+-        controls_bar_row->setVisible(enabled);
+-    });
+-    layout->addWidget(controls_bar_row, 1);
+-
+-    layout->addWidget(Session::Forge::br(), 1);
+-    layout->addWidget(this->scale_row_widget(), 1);
+-
+-    QScrollArea *scroll_area = new QScrollArea(this);
+-    Session::Forge::to_touch_scroller(scroll_area);
+-    scroll_area->setWidgetResizable(true);
+-    scroll_area->setWidget(widget);
+-
+-    return scroll_area;
+-}
+-
+-QWidget *LayoutSettingsTab::pages_widget()
+-{
+-    QWidget *widget = new QWidget(this);
+-    QHBoxLayout *layout = new QHBoxLayout(widget);
+-
+-    QLabel *label = new QLabel("Pages", widget);
+-    layout->addWidget(label, 1);
+-
+-    QGroupBox *group = new QGroupBox(widget);
+-    QVBoxLayout *group_layout = new QVBoxLayout(group);
+-
+-    for (auto page : this->arbiter.layout().pages()) {
+-        if (page->toggleale()) {
+-            QCheckBox *button = new QCheckBox(page->name(), group);
+-            button->setChecked(page->enabled());
+-            connect(button, &QCheckBox::toggled, [this, page](bool checked){
+-                this->arbiter.set_page(page, checked);
+-            });
+-            group_layout->addWidget(button);
+-        }
+-    }
+-    connect(&this->arbiter, &Arbiter::page_changed, [this, group_layout](Page *page, bool enabled){
+-        auto item = group_layout->itemAt(this->arbiter.layout().page_id(page));
+-        if (auto button = qobject_cast<QCheckBox *>(item->widget()))
+-            button->setChecked(enabled);
+-    });
+-
+-    layout->addWidget(group, 1, Qt::AlignHCenter);
+-
+-    return widget;
+-}
+-
+ // A quick view's or fullscreen toggler's name as shown ("android auto" ->
+ // "Android Auto"); the selectors work by position, the names stay as saved
+ static QString display_name(const QString &name)
+@@ -554,97 +400,87 @@ static QString display_name(const QString &name)
+     return name.isEmpty() ? name : name.left(1).toUpper() + name.mid(1);
+ }
+ 
+-QWidget *LayoutSettingsTab::fullscreen_widget()
++// Pages, Side bar, Control bar and Full screen, as cards
++QWidget *LayoutSettingsTab::settings_widget()
+ {
+-    QWidget *widget = new QWidget(this);
+-    QHBoxLayout *layout = new QHBoxLayout(widget);
+-
+-    QLabel *label = new QLabel("Fullscreen toggler", widget);
+-    layout->addWidget(label, 1);
+-
+-    QStringList togglers;
+-    for (auto toggler : this->arbiter.layout().fullscreen.togglers())
+-        togglers.append(display_name(toggler->name()));
+-    Selector *selector = new Selector(togglers, display_name(this->arbiter.layout().fullscreen.curr_toggler->name()), this->arbiter.forge().font(14), this->arbiter, widget);
+-    connect(selector, &Selector::idx_changed, [this](int idx){
+-        this->arbiter.set_curr_fullscreen_toggler(idx);
++    const double scale = this->arbiter.layout().scale;
++    const Md3 m = this->arbiter.theme().scheme();
++    QVBoxLayout *column;
++    auto page = Card::page(this->arbiter, this, &column);
++
++    // Pages: each with its icon and a switch
++    auto pages = Card::card(this->arbiter, column, "Pages");
++    Card::detail(this->arbiter, pages)->setText("The pages in the side bar.");
++    QMap<Page *, Switch *> switches;
++    bool first = true;
++    for (auto p : this->arbiter.layout().pages()) {
++        if (!p->toggleale())
++            continue;
++        if (!first)
++            Card::divider(this->arbiter, pages);
++        first = false;
++        auto toggle = new Switch();
++        toggle->scale(scale);
++        toggle->setChecked(p->enabled());
++        connect(toggle, &Switch::stateChanged, [this, p](bool on) { this->arbiter.set_page(p, on); });
++        switches[p] = toggle;
++        auto row = Card::row(this->arbiter, pages, p->name(), toggle);
++        auto icon = new QLabel(row);
++        icon->setPixmap(Card::icon(this->arbiter, p->icon_name(), m.on_surface_variant, 24));
++        static_cast<QHBoxLayout *>(row->layout())->insertWidget(0, icon);
++    }
++    connect(&this->arbiter, &Arbiter::page_changed, page, [switches](Page *p, bool enabled) {
++        if (auto toggle = switches.value(p))
++            toggle->setChecked(enabled);
+     });
+-    layout->addWidget(selector, 1);
+-
+-    return widget;
+-}
+-
+-QWidget *LayoutSettingsTab::fullscreen_on_start_widget()
+-{
+-    QWidget *widget = new QWidget(this);
+-    QHBoxLayout *layout = new QHBoxLayout(widget);
+-
+-    QLabel *label = new QLabel("Fullscreen on start", widget);
+-    layout->addWidget(label, 1);
+-
+-    Switch *toggle = new Switch(widget);
+-    toggle->scale(this->arbiter.layout().scale);
+-    toggle->setChecked(this->arbiter.layout().fullscreen.on_start);
+-    connect(toggle, &Switch::stateChanged, [this](bool state){ this->arbiter.set_fullscreen_on_start(state); });
+-    layout->addWidget(toggle, 1, Qt::AlignHCenter);
+-
+-    return widget;
+-}
+-
+-QWidget *LayoutSettingsTab::control_bar_widget()
+-{
+-    QWidget *widget = new QWidget(this);
+-    QHBoxLayout *layout = new QHBoxLayout(widget);
+-
+-    QLabel *label = new QLabel("Control bar", widget);
+-    layout->addWidget(label, 1);
+-
+-    Switch *toggle = new Switch(widget);
+-    toggle->scale(this->arbiter.layout().scale);
+-    toggle->setChecked(this->arbiter.layout().control_bar.enabled);
+-    connect(toggle, &Switch::stateChanged, [this](bool state){ this->arbiter.set_control_bar(state); });
+-    layout->addWidget(toggle, 1, Qt::AlignHCenter);
+-
+-    return widget;
+-}
+-
+-QWidget *LayoutSettingsTab::quick_view_row_widget()
+-{
+-    QWidget *widget = new QWidget(this);
+-    QHBoxLayout *layout = new QHBoxLayout(widget);
+-
+-    QLabel *label = new QLabel("Quick view", widget);
+-    layout->addWidget(label, 1);
+ 
++    // Side bar
++    auto bar = Card::card(this->arbiter, column, "Side bar");
++    Card::row(this->arbiter, bar, "Size", this->scale_widget(), QString(), true);
++
++    // Control bar: a switch, and its quick view
++    auto control_bar = new Switch();
++    control_bar->scale(scale);
++    control_bar->setChecked(this->arbiter.layout().control_bar.enabled);
++    connect(control_bar, &Switch::stateChanged, [this](bool on) { this->arbiter.set_control_bar(on); });
++    auto controls = Card::card(this->arbiter, column, "Control bar", control_bar);
++    Card::detail(this->arbiter, controls)->setText("The bar along the bottom: a quick view, the clock and status.");
+     QStringList quick_views;
+     for (auto quick_view : this->arbiter.layout().control_bar.quick_views())
+         quick_views.append(display_name(quick_view->name()));
+-    Selector *selector = new Selector(quick_views, display_name(this->arbiter.layout().control_bar.curr_quick_view->name()), this->arbiter.forge().font(14), this->arbiter, widget);
+-    connect(selector, &Selector::idx_changed, [this](int idx){
+-        this->arbiter.set_curr_quick_view(idx);
+-    });
+-    layout->addWidget(selector, 1);
+-
+-    return widget;
+-}
+-
+-QWidget *LayoutSettingsTab::scale_row_widget()
+-{
+-    QWidget *widget = new QWidget(this);
+-    QHBoxLayout *layout = new QHBoxLayout(widget);
+-
+-    QLabel *label = new QLabel("Side bar scale", widget);
+-    layout->addWidget(label, 1);
+-
+-    layout->addWidget(this->scale_widget(), 1);
++    auto quick_view = new Selector(quick_views, display_name(this->arbiter.layout().control_bar.curr_quick_view->name()),
++                                   this->arbiter.forge().font(14), this->arbiter);
++    connect(quick_view, &Selector::idx_changed, [this](int idx) { this->arbiter.set_curr_quick_view(idx); });
++    auto quick_row = Card::row(this->arbiter, controls, "Quick view", quick_view, "At the bar's left", true);
++    quick_row->setVisible(this->arbiter.layout().control_bar.enabled);
++    connect(&this->arbiter, &Arbiter::control_bar_changed, quick_row, [quick_row](bool on) { quick_row->setVisible(on); });
++
++    // Full screen
++    auto full = Card::card(this->arbiter, column, "Full screen");
++    Card::detail(this->arbiter, full)->setText("Hides the side bar and control bar.");
++    auto on_start = new Switch();
++    on_start->scale(scale);
++    on_start->setChecked(this->arbiter.layout().fullscreen.on_start);
++    connect(on_start, &Switch::stateChanged, [this](bool on) { this->arbiter.set_fullscreen_on_start(on); });
++    Card::row(this->arbiter, full, "Start in full screen", on_start);
++    Card::divider(this->arbiter, full);
++    QStringList togglers;
++    for (auto toggler : this->arbiter.layout().fullscreen.togglers())
++        togglers.append(display_name(toggler->name()));
++    auto toggler = new Selector(togglers, display_name(this->arbiter.layout().fullscreen.curr_toggler->name()),
++                                this->arbiter.forge().font(14), this->arbiter);
++    connect(toggler, &Selector::idx_changed, [this](int idx) { this->arbiter.set_curr_fullscreen_toggler(idx); });
++    Card::row(this->arbiter, full, "Way out", toggler, "What shows in full screen to bring the bars back", true);
+ 
+-    return widget;
++    column->addStretch();
++    return page;
+ }
+ 
+ QWidget *LayoutSettingsTab::scale_widget()
+ {
+     QWidget *widget = new QWidget(this);
+     QHBoxLayout *layout = new QHBoxLayout(widget);
++    layout->setContentsMargins(0, 0, 0, 0);
+ 
+     QSlider *slider = new QSlider(Qt::Orientation::Horizontal, widget);
+     slider->setTracking(false);
+@@ -802,66 +638,83 @@ ActionsSettingsTab::ActionsSettingsTab(Arbiter &arbiter)
+     layout->addWidget(this->settings());
+ }
+ 
++// The actions in three cards: Android Auto's buttons, the radio's, and pages
+ QWidget *ActionsSettingsTab::settings()
+ {
+-    auto widget = new QWidget();
+-    auto layout = new QVBoxLayout(widget);
+-
+-    for (auto action : this->arbiter.core().actions())
+-        layout->addWidget(this->action_row(action));
+-
+-    auto scroll_area = new QScrollArea();
+-    Session::Forge::to_touch_scroller(scroll_area);
+-    scroll_area->setWidgetResizable(true);
+-    scroll_area->setWidget(widget);
+-
+-    return scroll_area;
+-}
+-
+-QWidget *ActionsSettingsTab::action_row(Action *action)
+-{
+-    auto widget = new QWidget();
+-    auto layout = new QHBoxLayout(widget);
++    QVBoxLayout *column;
++    auto page = Card::page(this->arbiter, this, &column);
+ 
+-    auto label = new QLabel(action->name());
+-
+-    layout->addWidget(label, 1);
+-    layout->addWidget(this->action_input(action), 1);
++    QList<Action *> aa, radio, pages;
++    for (auto action : this->arbiter.core().actions()) {
++        if (action->name().startsWith("Android Auto "))
++            aa << action;
++        else if (action->name().endsWith(" page") || action->name() == "Cycle page")
++            pages << action;
++        else
++            radio << action;
++    }
++    const QList<QPair<QString, QList<Action *>>> groups = {
++        {"Android Auto", aa}, {"Radio", radio}, {"Pages", pages}};
++    bool first = true;
++    for (const auto &group : groups) {
++        if (group.second.isEmpty())
++            continue;
++        auto card = Card::card(this->arbiter, column, group.first);
++        if (first)
++            Card::detail(this->arbiter, card)->setText(
++                "Tap an action, then press a key or a wired button (GPIO) to start it with.");
++        first = false;
++        for (int i = 0; i < group.second.size(); i++) {
++            Action *action = group.second[i];
++            if (i > 0)
++                Card::divider(this->arbiter, card);
++            QString name = action->name();
++            if (group.first == "Android Auto")
++                name = name.mid(QString("Android Auto ").size());
++            Card::row(this->arbiter, card, name, this->action_input(action), QString(), true);
++        }
++    }
+ 
+-    return widget;
++    column->addStretch();
++    return page;
+ }
+ 
++// The key (or GPIO) set for an action: tap to set another
+ QWidget *ActionsSettingsTab::action_input(Action *action)
+ {
+     auto widget = new QWidget();
+     auto layout = new QHBoxLayout(widget);
++    layout->setContentsMargins(0, 0, 0, 0);
+ 
+     auto dialog = new ActionDialog(this->arbiter);
+     dialog->set_title(action->name());
+ 
+-    auto button = new QPushButton(action->key());
+-    button->setFont(this->arbiter.forge().font(16, true));
++    auto label = [](Action *action) { return action->key().isEmpty() ? QString("Not set") : action->key(); };
++    auto button = new QPushButton(label(action));
++    button->setFont(this->arbiter.forge().font(14));
++    button->setProperty("md", "chip");
+     connect(button, &QPushButton::clicked, [dialog]{ dialog->open(); });
+ 
+     auto symbol = new QPushButton();
+     Session::Forge::symbolize(symbol);
+     symbol->setFlat(true);
+     symbol->setCheckable(true);
++    symbol->setAttribute(Qt::WA_TransparentForMouseEvents);
+     symbol->setVisible(!action->key().isNull());
+     symbol->setChecked(action->key().startsWith("gpio"));
+-    this->arbiter.forge().iconize("keyboard", "developer_board", symbol, 32);
++    this->arbiter.forge().iconize("keyboard", "developer_board", symbol, 28);
+ 
+     auto save = new QPushButton("Save");
+-    connect(save, &QPushButton::clicked, [this, action, dialog, button, symbol]{
++    connect(save, &QPushButton::clicked, [this, action, dialog, button, symbol, label]{
+         this->arbiter.set_action(action, dialog->key());
+-        button->setText(action->key());
++        button->setText(label(action));
+         symbol->setVisible(!action->key().isNull());
+         symbol->setChecked(action->key().startsWith("gpio"));
+     });
+     dialog->set_button(save);
+ 
++    layout->addWidget(symbol);
+     layout->addWidget(button, 1);
+-    layout->addWidget(symbol, 0, Qt::AlignRight);
+ 
+     return widget;
+ }
+@@ -879,9 +732,6 @@ AboutSettingsTab::AboutSettingsTab(Arbiter &arbiter)
+ void AboutSettingsTab::resizeEvent(QResizeEvent *event)
+ {
+     QWidget::resizeEvent(event);
+-    // The badge takes about a third of the height; the text needs the rest
+-    const int side = std::max(48, event->size().height() / 3);
+-    this->logo->setPixmap(QIcon(":/ozark-badge.svg").pixmap(side, side));
+ }
+ 
+ namespace {
+@@ -915,65 +765,73 @@ QString os_name()
+ }  // namespace
+ 
+ 
++// The brand (badge and wordmark, as on the boot splash), This radio, and
++// Credits, as cards
+ QWidget *AboutSettingsTab::load_msg()
+ {
+-    QWidget *widget = new QWidget(this);
+-    QVBoxLayout *layout = new QVBoxLayout(widget);
+-    layout->setContentsMargins(0, 0, 0, 0);
+-
+-    // Ozark Mountain Technologies: the badge and wordmark as on the boot splash
+-    // (Barlow Condensed, "TECHNOLOGIES" spaced out in the brand orange)
+-    this->logo = new QLabel(widget);
+-    this->logo->setAlignment(Qt::AlignCenter);
+-
++    const double scale = this->arbiter.layout().scale;
++    QVBoxLayout *column;
++    auto page = Card::page(this->arbiter, this, &column);
++
++    // Ozark Mountain Technologies: Barlow Condensed, "TECHNOLOGIES" spaced
++    // out in the brand orange, beside the badge
++    auto brand_card = new QFrame(page);
++    brand_card->setProperty("md", "card");
++    auto brand_layout = new QHBoxLayout(brand_card);
++    brand_layout->setContentsMargins(int(24 * scale), int(20 * scale), int(24 * scale), int(20 * scale));
++    brand_layout->setSpacing(int(24 * scale));
++    this->logo = new QLabel(brand_card);
++    const int side = int(132 * scale);
++    this->logo->setPixmap(QIcon(":/ozark-badge.svg").pixmap(side, side));
++    brand_layout->addWidget(this->logo);
++    auto words = new QVBoxLayout();
++    words->setSpacing(0);
+     QFont brand("Barlow Condensed", 30);
+     brand.setBold(true);
+-    this->label1 = new QLabel("OZARK MOUNTAIN", widget);
++    this->label1 = new QLabel("OZARK MOUNTAIN", brand_card);
+     this->label1->setFont(brand);
+-    this->label1->setAlignment(Qt::AlignCenter);
+-
+     QFont tagline("Barlow Condensed", 14);
+     tagline.setBold(true);
+     tagline.setLetterSpacing(QFont::PercentageSpacing, 160);
+-    auto company = new QLabel("TECHNOLOGIES", widget);
++    auto company = new QLabel("TECHNOLOGIES", brand_card);
+     company->setFont(tagline);
+     company->setStyleSheet("color: #C8602B;");
+-    company->setAlignment(Qt::AlignCenter);
+-
+-    auto os = new QLabel(os_name(), widget);
+-    os->setFont(this->arbiter.forge().font(14));
+-    os->setAlignment(Qt::AlignCenter);
+-
+-    // Credits: the head unit software this is built on
+-    const QFont small = this->arbiter.forge().font(11);
+-    auto dash = new QLabel("Built with OpenDash (Dash)", widget);
+-    dash->setFont(this->arbiter.forge().font(12));
+-    dash->setAlignment(Qt::AlignCenter);
+-    // (Yocto builds Dash from a source snapshot: no git revision, and a fixed
+-    // build time for reproducible builds, so neither is shown)
+-    auto revision = new QLabel("github.com/openDsh/dash", widget);
+-    revision->setFont(small);
+-    revision->setProperty("muted", true);
+-    revision->setAlignment(Qt::AlignCenter);
+-    auto android_auto = new QLabel("Android Auto by OpenAuto and aasdk", widget);
+-    android_auto->setFont(small);
+-    android_auto->setProperty("muted", true);
+-    android_auto->setAlignment(Qt::AlignCenter);
+-
+-    layout->addStretch();
+-    layout->addWidget(this->logo);
+-    layout->addSpacing(8);
+-    layout->addWidget(this->label1);
+-    layout->addWidget(company);
+-    layout->addSpacing(8);
+-    layout->addWidget(os);
+-    layout->addSpacing(12);
+-    layout->addWidget(Session::Forge::br());
+-    layout->addSpacing(12);
+-    layout->addWidget(dash);
+-    layout->addWidget(revision);
+-    layout->addWidget(android_auto);
+-    layout->addStretch();
++    words->addStretch();
++    words->addWidget(this->label1);
++    words->addWidget(company);
++    words->addStretch();
++    brand_layout->addLayout(words, 1);
++    column->addWidget(brand_card);
++
++    // This radio
++    auto radio = Card::card(this->arbiter, column, "This radio");
++    auto value = [this](const QString &text) {
++        auto label = new QLabel(text);
++        label->setFont(this->arbiter.forge().font(14));
++        label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
++        return label;
++    };
++    Card::row(this->arbiter, radio, "System", value(os_name()));
++    // The board, as the device tree names it ("OrangePi 3B", "Raspberry Pi 4 Model B")
++    QFile model("/proc/device-tree/model");
++    if (model.open(QFile::ReadOnly)) {
++        const QString board = QString::fromUtf8(model.readAll()).remove(QChar('\0')).trimmed();
++        if (!board.isEmpty()) {
++            Card::divider(this->arbiter, radio);
++            Card::row(this->arbiter, radio, "Board", value(board));
++        }
++    }
+ 
+-    return widget;
++    // Credits: the head unit software this is built on (Yocto builds Dash
++    // from a source snapshot: no git revision, and a fixed build time for
++    // reproducible builds, so neither is shown)
++    auto credits = Card::card(this->arbiter, column, "Credits");
++    Card::row(this->arbiter, credits, "Ozark OS", value("github.com/mycloudllc/OZARK-OS"));
++    Card::divider(this->arbiter, credits);
++    Card::row(this->arbiter, credits, "Built with OpenDash (Dash)", value("github.com/openDsh/dash"));
++    Card::divider(this->arbiter, credits);
++    Card::row(this->arbiter, credits, "Android Auto", value("OpenAuto and aasdk"));
++
++    column->addStretch();
++    return page;
+ }
+diff --git a/src/app/pages/update_settings.cpp b/src/app/pages/update_settings.cpp
+index de01be4..dd7d653 100644
+--- a/src/app/pages/update_settings.cpp
++++ b/src/app/pages/update_settings.cpp
+@@ -1,5 +1,6 @@
+ #include "app/arbiter.hpp"
+ #include "app/session.hpp"
++#include "app/widgets/card.hpp"
+ #include "app/widgets/dialog.hpp"
+ #include "app/widgets/modules_section.hpp"
+ #include "app/widgets/selector.hpp"
+@@ -40,11 +41,7 @@ UpdateSettingsTab::UpdateSettingsTab(Arbiter &arbiter, QWidget *parent)
+     auto layout = new QVBoxLayout(this);
+     layout->setContentsMargins(6, 0, 6, 0);
+ 
+-    this->scroll = new QScrollArea(this);
+-    Session::Forge::to_touch_scroller(this->scroll);
+-    this->scroll->setWidgetResizable(true);
+-    this->scroll->setWidget(this->settings_widget());
+-    layout->addWidget(this->scroll);
++    layout->addWidget(this->settings_widget());
+ 
+     this->timer->setInterval(5000);
+     connect(this->timer, &QTimer::timeout, [this] {
+@@ -74,27 +71,6 @@ void UpdateSettingsTab::hideEvent(QHideEvent *event)
+     this->timer->stop();
+ }
+ 
+-QWidget *UpdateSettingsTab::row(const QString &label, QWidget *control, bool stretch)
+-{
+-    auto widget = new QWidget(this);
+-    auto layout = new QHBoxLayout(widget);
+-    layout->addWidget(new QLabel(label, widget), 1);
+-    if (stretch)
+-        layout->addWidget(control, 1);
+-    else
+-        layout->addWidget(control, 1, Qt::AlignHCenter);
+-    return widget;
+-}
+-
+-QLabel *UpdateSettingsTab::heading(const QString &text)
+-{
+-    auto label = new QLabel(text, this);
+-    QFont font(label->font());
+-    font.setBold(true);
+-    label->setFont(font);
+-    return label;
+-}
+-
+ QPushButton *UpdateSettingsTab::button(const QString &text, std::function<void()> clicked)
+ {
+     auto button = new QPushButton(text, this);
+@@ -104,30 +80,21 @@ QPushButton *UpdateSettingsTab::button(const QString &text, std::function<void()
+     return button;
+ }
+ 
++// This radio, Online update, USB drive and Modules, as cards
+ QWidget *UpdateSettingsTab::settings_widget()
+ {
+     const QFont font14 = this->arbiter.forge().font(14);
+-    const QFont font11 = this->arbiter.forge().font(11);
+-
+-    auto widget = new QWidget(this);
+-    auto layout = new QVBoxLayout(widget);
+-    // Room on the right for the scroll bar, which sits over the page
+-    QMargins margins = layout->contentsMargins();
+-    margins.setRight(margins.right() + int(18 * this->arbiter.layout().scale));
+-    layout->setContentsMargins(margins);
+-
+-    // This radio
+-    this->version = new QLabel(widget);
+-    layout->addWidget(this->row("Version", this->version));
+-    this->state = new QLabel(widget);
+-    this->state->setWordWrap(true);
+-    layout->addWidget(this->row("Status", this->state, true));
+-
+-    this->step = new QLabel(widget);
+-    this->step->setFont(font11);
++    QVBoxLayout *column;
++    this->scroll = Card::page(this->arbiter, this, &column);
++
++    // This radio: its version, and what's happening
++    auto radio = Card::card(this->arbiter, column, "This radio");
++    this->version = Card::headline(this->arbiter, radio);
++    this->state = Card::detail(this->arbiter, radio);
++
++    this->step = Card::detail(this->arbiter, radio);
+     this->step->hide();
+-    layout->addWidget(this->step);
+-    this->progress = new QProgressBar(widget);
++    this->progress = new QProgressBar(radio);
+     this->progress->setRange(0, 100);
+     this->progress->setTextVisible(false);
+     this->progress->setFixedHeight(8);
+@@ -137,12 +104,9 @@ QWidget *UpdateSettingsTab::settings_widget()
+         "QProgressBar { background-color: palette(alternate-base); border: none; border-radius: 4px; }"
+         "QProgressBar::chunk { background-color: palette(base); border-radius: 4px; }");
+     this->progress->hide();
+-    layout->addWidget(this->progress);
+-    this->result = new QLabel(widget);
+-    this->result->setWordWrap(true);
+-    this->result->setFont(font11);
++    radio->layout()->addWidget(this->progress);
++    this->result = Card::detail(this->arbiter, radio);
+     this->result->hide();
+-    layout->addWidget(this->result);
+ 
+     this->restart_dialog = new Dialog(this->arbiter, true, this->arbiter.window());
+     this->restart_dialog->set_title("Restart");
+@@ -154,16 +118,17 @@ QWidget *UpdateSettingsTab::settings_widget()
+     auto yes = new QPushButton("Yes");
+     connect(yes, &QPushButton::clicked, [this] { this->restart(); });
+     this->restart_dialog->set_button(yes);
++    auto radio_buttons = Card::buttons(radio);
+     this->restart_button = this->button("Restart to finish", [this] { this->restart_dialog->open(); });
++    this->restart_button->setProperty("md", "filled");
++    radio_buttons->addWidget(this->restart_button);
+     this->restart_button->hide();
+-    layout->addWidget(this->restart_button, 0, Qt::AlignRight);
+ 
+     // Online
+-    layout->addWidget(Session::Forge::br());
+-    layout->addWidget(this->heading("OTA update"));
++    auto online = Card::card(this->arbiter, column, "Online update");
+     // Stable (releases) or Beta (builds to try first): each sets the address
+     // built into the image for it. Custom: an address typed in below.
+-    this->channel = new Selector({"Stable", "Beta"}, "Stable", this->arbiter.forge().font(14), this->arbiter, widget);
++    this->channel = new Selector({"Stable", "Beta"}, "Stable", font14, this->arbiter);
+     connect(this->channel, &Selector::item_changed, [this](const QString &item) {
+         if (this->loading || item == "Custom")
+             return;
+@@ -177,9 +142,11 @@ QWidget *UpdateSettingsTab::settings_widget()
+                 this->check();
+         });
+     });
+-    layout->addWidget(this->row("Channel", this->channel));
+-    this->feed = new TextEntry(this->arbiter, "Update address (https://...)", TextEntry::Text, widget);
++    Card::row(this->arbiter, online, "Channel", this->channel, "Beta gets builds to try before they're released", true);
++    Card::divider(this->arbiter, online);
++    this->feed = new TextEntry(this->arbiter, "Update address (https://...)", TextEntry::Text);
+     this->feed->set_placeholder("None");
++    this->feed->setProperty("md", "chip");
+     connect(this->feed, &TextEntry::edited, [this](const QString &url) {
+         this->run({"feed", url.trimmed()}, nullptr, [this](bool ok, const QString &message) {
+             this->report(ok, ok ? QString() : message);
+@@ -187,8 +154,9 @@ QWidget *UpdateSettingsTab::settings_widget()
+             this->refresh();
+         });
+     });
+-    layout->addWidget(this->row("Update address", this->feed, true));
+-    this->auto_check = new Switch(widget);
++    Card::row(this->arbiter, online, "Update address", this->feed, "Set by the channel", true);
++    Card::divider(this->arbiter, online);
++    this->auto_check = new Switch();
+     this->auto_check->scale(this->arbiter.layout().scale);
+     connect(this->auto_check, &Switch::stateChanged, [this](bool on) {
+         if (this->loading)
+@@ -198,48 +166,47 @@ QWidget *UpdateSettingsTab::settings_widget()
+                 this->report(false, message);
+         });
+     });
+-    layout->addWidget(this->row("Check automatically", this->auto_check));
+-    this->available = new QLabel(widget);
++    Card::row(this->arbiter, online, "Check automatically", this->auto_check, "When the radio is online");
++    Card::divider(this->arbiter, online);
++    this->available = new QLabel();
+     this->available->setWordWrap(true);
+-    layout->addWidget(this->row("Latest", this->available, true));
+-    this->notes = new QLabel(widget);
+-    this->notes->setWordWrap(true);
+-    this->notes->setFont(font11);
++    this->available->setFont(font14);
++    this->available->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
++    Card::row(this->arbiter, online, "Latest", this->available, QString(), true);
++    this->notes = Card::detail(this->arbiter, online);
+     this->notes->hide();
+-    layout->addWidget(this->notes);
+-    auto online_buttons = new QHBoxLayout();
+-    online_buttons->addStretch();
++    auto online_buttons = Card::buttons(online);
+     online_buttons->addWidget(this->button("Check now", [this] { this->check(); }));
++    this->buttons.last()->setProperty("md", "outlined");
+     this->install_online = this->button("Download and install", [this] { this->download_and_install(); });
++    this->install_online->setProperty("md", "filled");
+     this->install_online->hide();
+     online_buttons->addWidget(this->install_online);
+-    layout->addLayout(online_buttons);
+ 
+     // USB
+-    layout->addWidget(Session::Forge::br());
+-    layout->addWidget(this->heading("USB drive"));
+-    this->usb_files = new Selector({}, QString(), font14, this->arbiter, widget, kNoUsb);
+-    this->usb_row = this->row("Update file", this->usb_files);
++    auto usb = Card::card(this->arbiter, column, "USB drive");
++    Card::detail(this->arbiter, usb)->setText("An update file (.swu) on a USB drive is found when it's plugged in.");
++    this->usb_files = new Selector({}, QString(), font14, this->arbiter, nullptr, kNoUsb);
++    this->usb_row = Card::row(this->arbiter, usb, "Update file", this->usb_files, QString(), true);
+     this->usb_row->hide();
+-    layout->addWidget(this->usb_row);
+-    auto usb_buttons = new QHBoxLayout();
+-    usb_buttons->addStretch();
++    auto usb_buttons = Card::buttons(usb);
+     usb_buttons->addWidget(this->button("Scan USB", [this] { this->find_usb(); }));
++    this->buttons.last()->setProperty("md", "outlined");
+     this->install_usb = this->button("Install from USB", [this] {
+         const QString file = this->usb_paths.value(this->usb_files->get_current());
+         if (!file.isEmpty())
+             this->install(file);
+     });
++    this->install_usb->setProperty("md", "filled");
+     this->install_usb->hide();
+     usb_buttons->addWidget(this->install_usb);
+-    layout->addLayout(usb_buttons);
+ 
+     // The ESP32 modules connected to the radio (ozark-modulesd)
+-    layout->addWidget(Session::Forge::br());
+-    layout->addWidget(new ModulesSection(this->arbiter, widget));
++    auto modules = Card::card(this->arbiter, column, "Modules");
++    modules->layout()->addWidget(new ModulesSection(this->arbiter, modules));
+ 
+-    layout->addStretch();
+-    return widget;
++    column->addStretch();
++    return this->scroll;
+ }
+ 
+ void UpdateSettingsTab::run(const QStringList &args, std::function<void(const QString &)> line,
+@@ -350,6 +317,8 @@ void UpdateSettingsTab::show_status(const QMap<QString, QString> &s)
+                    .arg(target, s.value("state.reason").toLower(), current);
+     else if (state == "committed" && s.value("state.version") == s.value("version"))
+         text = QString("Updated from %1.").arg(ozark_version(s.value("state.from"), s.value("state.from_build")));
++    else if (s.value("available.newer") == "yes")
++        text = QString("%1 is available.").arg(ozark_version(s.value("available.version"), s.value("available.build")));
+     else
+         text = "Up to date with what this radio knows of.";
+     this->state->setText(text);
+diff --git a/src/app/pages/vehicle_settings.cpp b/src/app/pages/vehicle_settings.cpp
+index 18dada5..a3bedeb 100644
+--- a/src/app/pages/vehicle_settings.cpp
++++ b/src/app/pages/vehicle_settings.cpp
+@@ -3,6 +3,7 @@
+ #include "app/arbiter.hpp"
+ #include "app/config.hpp"
+ #include "app/services/vehicle_client.hpp"
++#include "app/widgets/card.hpp"
+ #include "app/widgets/selector.hpp"
+ #include "app/widgets/switch.hpp"
+ #include "app/widgets/text_entry.hpp"
+@@ -58,12 +59,7 @@ VehicleSettingsTab::VehicleSettingsTab(Arbiter &arbiter, QWidget *parent)
+ {
+     auto layout = new QVBoxLayout(this);
+     layout->setContentsMargins(6, 0, 6, 0);
+-    auto scroll = new QScrollArea(this);
+-    Session::Forge::to_touch_scroller(scroll);
+-    scroll->setWidgetResizable(true);
+-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+-    scroll->setWidget(this->settings_widget());
+-    layout->addWidget(scroll);
++    layout->addWidget(this->settings_widget());
+ 
+     VehicleClient &client = VehicleClient::instance();
+     connect(&client, &VehicleClient::status_changed, this, &VehicleSettingsTab::show_status);
+@@ -73,68 +69,36 @@ VehicleSettingsTab::VehicleSettingsTab(Arbiter &arbiter, QWidget *parent)
+     connect(&this->sensor_timer, &QTimer::timeout, this, &VehicleSettingsTab::refresh_sensors);
+ }
+ 
+-QWidget *VehicleSettingsTab::row(const QString &label, QWidget *control, bool stretch)
+-{
+-    auto widget = new QWidget(this);
+-    auto layout = new QHBoxLayout(widget);
+-    auto text = new QLabel(label, widget);
+-    text->setWordWrap(true);
+-    layout->addWidget(text, 1);
+-    // A wrapping status label takes the whole column, centred, so a long
+-    // message wraps onto a second line instead of being cut off
+-    auto status = qobject_cast<QLabel *>(control);
+-    if (status && status->wordWrap())
+-        status->setAlignment(Qt::AlignCenter);
+-    if (stretch || (status && status->wordWrap()))
+-        layout->addWidget(control, 1);
+-    else
+-        layout->addWidget(control, 1, Qt::AlignHCenter);
+-    return widget;
+-}
+-
+-QLabel *VehicleSettingsTab::heading(const QString &text)
+-{
+-    auto label = new QLabel(text, this);
+-    QFont font(label->font());
+-    font.setBold(true);
+-    label->setFont(font);
+-    return label;
+-}
+-
+-QLabel *VehicleSettingsTab::note(const QString &text)
+-{
+-    auto label = new QLabel(text, this);
+-    label->setWordWrap(true);
+-    return label;
+-}
+-
++// OBD adapter, Headlights, Tire sensors and TrailCommand hub, as cards; each
++// one's status is its headline
+ QWidget *VehicleSettingsTab::settings_widget()
+ {
+     const QFont font14 = this->arbiter.forge().font(14);
+     const double scale = this->arbiter.layout().scale;
+-    auto widget = new QWidget(this);
+-    auto layout = new QVBoxLayout(widget);
+-    auto make_switch = [scale, widget]() {
+-        auto s = new Switch(widget);
++    QVBoxLayout *column;
++    auto page = Card::page(this->arbiter, this, &column);
++    auto make_switch = [scale]() {
++        auto s = new Switch();
+         s->scale(scale);
+         return s;
+     };
++    auto a = [this]() -> Arbiter & { return this->arbiter; };
+ 
+     // ---- OBD
+-    layout->addWidget(this->heading("OBD adapter"));
+-    this->obd_state = this->note("Vehicle service not running");
+-    layout->addWidget(this->row("Status", this->obd_state));
++    auto obd = Card::card(a(), column, "OBD adapter");
++    this->obd_state = Card::headline(a(), obd);
++    this->obd_state->setText("Vehicle service not running");
+ 
+-    this->link = new Selector(labels(kLinks), kLinks.first().second, font14, this->arbiter, widget);
++    this->link = new Selector(labels(kLinks), kLinks.first().second, font14, this->arbiter);
+     connect(this->link, &Selector::item_changed, [this](QString item) {
+         if (this->loading)
+             return;
+         this->set({{"obd_link", key_for(kLinks, item)}});
+         this->show_mode();
+     });
+-    layout->addWidget(this->row("Connection", this->link));
++    Card::row(a(), obd, "Connection", this->link, QString(), true);
+ 
+-    this->port = new Selector({}, QString(), font14, this->arbiter, widget, "No USB serial ports");
++    this->port = new Selector({}, QString(), font14, this->arbiter, nullptr, "No USB serial ports");
+     connect(this->port, &Selector::item_changed, [this](QString item) {
+         if (this->loading || item.isEmpty())
+             return;
+@@ -142,42 +106,38 @@ QWidget *VehicleSettingsTab::settings_widget()
+             if (port_label(p) == item)
+                 this->set({{"obd_serial", p}});
+     });
+-    this->port_row = this->row("Port", this->port, true);
+-    layout->addWidget(this->port_row);
++    this->port_row = Card::row(a(), obd, "Port", this->port, QString(), true);
+ 
+-    this->bt = new Selector({}, QString(), font14, this->arbiter, widget, "Pair it on the Bluetooth tab first");
++    this->bt = new Selector({}, QString(), font14, this->arbiter, nullptr, "Pair it on the Bluetooth page first");
+     connect(this->bt, &Selector::item_changed, [this](QString item) {
+         if (this->loading || item.isEmpty())
+             return;
+         this->set({{"obd_bt_address", item.section(' ', 0, 0)}});
+     });
+-    this->bt_row = this->row("Adapter", this->bt, true);
+-    layout->addWidget(this->bt_row);
++    this->bt_row = Card::row(a(), obd, "Adapter", this->bt, QString(), true);
+ 
+-    this->can = new Selector({}, QString(), font14, this->arbiter, widget, "No CAN interface");
++    this->can = new Selector({}, QString(), font14, this->arbiter, nullptr, "No CAN interface");
+     connect(this->can, &Selector::item_changed, [this](QString item) {
+         if (!this->loading && !item.isEmpty())
+             this->set({{"can_interface", item}});
+     });
+-    this->can_row = this->row("Interface", this->can);
+-    layout->addWidget(this->can_row);
++    this->can_row = Card::row(a(), obd, "Interface", this->can, QString(), true);
+ 
+-    this->bitrate = new Selector(labels(kBitrates), kBitrates.first().second, font14, this->arbiter, widget);
++    this->bitrate = new Selector(labels(kBitrates), kBitrates.first().second, font14, this->arbiter);
+     connect(this->bitrate, &Selector::item_changed, [this](QString item) {
+         if (!this->loading)
+             this->set({{"can_bitrate", key_for(kBitrates, item).toInt()}});
+     });
+-    this->bitrate_row = this->row("Bit rate", this->bitrate);
+-    layout->addWidget(this->bitrate_row);
+-    layout->addWidget(Session::Forge::br());
++    this->bitrate_row = Card::row(a(), obd, "Bit rate", this->bitrate, QString(), true);
+ 
+-    // ---- Illumination
+-    layout->addWidget(this->heading("Illumination input"));
+-    layout->addWidget(this->note("The dash-light or headlight wire, through an optocoupler or a divider to a GPIO pin."));
+-    this->illum_state = this->note("Not set up");
+-    layout->addWidget(this->row("Headlights", this->illum_state));
++    // ---- Headlights (the illumination input)
++    auto lights = Card::card(a(), column, "Headlights");
++    this->illum_state = Card::headline(a(), lights);
++    this->illum_state->setText("Not set up");
++    Card::detail(a(), lights)->setText(
++        "The dash-light or headlight wire, through an optocoupler or a divider to a GPIO pin.");
+ 
+-    this->line = new Selector({kNone}, kNone, font14, this->arbiter, widget);
++    this->line = new Selector({kNone}, kNone, font14, this->arbiter);
+     connect(this->line, &Selector::item_changed, [this](QString item) {
+         if (this->loading)
+             return;
+@@ -185,30 +145,29 @@ QWidget *VehicleSettingsTab::settings_widget()
+         this->set({{"illum_line", i >= 0 ? this->line_ids.value(i) : QString()}});
+         this->show_mode();
+     });
+-    layout->addWidget(this->row("GPIO pin", this->line, true));
++    Card::row(a(), lights, "GPIO pin", this->line, QString(), true);
+ 
+     this->active_low = make_switch();
+     connect(this->active_low, &Switch::stateChanged, [this](bool on) {
+         if (!this->loading)
+             this->set({{"illum_active_low", on}});
+     });
+-    this->active_low_row = this->row("On when the pin is low (optocoupler)", this->active_low);
+-    layout->addWidget(this->active_low_row);
++    this->active_low_row = Card::row(a(), lights, "On when the pin is low", this->active_low, "For an optocoupler");
+ 
+-    this->bias = new Selector(labels(kBias), kBias.first().second, font14, this->arbiter, widget);
++    this->bias = new Selector(labels(kBias), kBias.first().second, font14, this->arbiter);
+     connect(this->bias, &Selector::item_changed, [this](QString item) {
+         if (!this->loading)
+             this->set({{"illum_bias", key_for(kBias, item)}});
+     });
+-    this->bias_row = this->row("Pull resistor", this->bias);
+-    layout->addWidget(this->bias_row);
++    this->bias_row = Card::row(a(), lights, "Pull resistor", this->bias, QString(), true);
+ 
+     // What Dash does with it (Dash's own settings)
++    Card::divider(a(), lights);
+     QSettings &s = this->arbiter.settings();
+     this->dark = make_switch();
+     this->dark->setChecked(s.value("Vehicle/headlights_dark", true).toBool());
+     connect(this->dark, &Switch::stateChanged, [this](bool on) { this->arbiter.settings().setValue("Vehicle/headlights_dark", on); });
+-    layout->addWidget(this->row("Dark mode with the headlights on", this->dark));
++    Card::row(a(), lights, "Dark mode with the headlights on", this->dark);
+ 
+     this->dim = make_switch();
+     this->dim->setChecked(s.value("Vehicle/headlights_dim", false).toBool());
+@@ -216,9 +175,9 @@ QWidget *VehicleSettingsTab::settings_widget()
+         this->arbiter.settings().setValue("Vehicle/headlights_dim", on);
+         this->night_row->setVisible(on);
+     });
+-    layout->addWidget(this->row("Dim the screen with the headlights on", this->dim));
++    Card::row(a(), lights, "Dim the screen with the headlights on", this->dim);
+ 
+-    this->night = new QSlider(Qt::Horizontal, widget);
++    this->night = new QSlider(Qt::Horizontal);
+     this->night->setRange(10, 255);
+     this->night->setValue(s.value("Vehicle/night_brightness", 76).toInt());
+     connect(this->night, &QSlider::valueChanged, [this](int v) {
+@@ -226,75 +185,91 @@ QWidget *VehicleSettingsTab::settings_widget()
+         if (VehicleClient::instance().illumination && this->dim->isChecked())
+             this->arbiter.set_brightness(uint8_t(v));
+     });
+-    this->night_row = this->row("Night brightness", this->night, true);
++    this->night_row = Card::row(a(), lights, "Night brightness", this->night, QString(), true);
+     this->night_row->setVisible(this->dim->isChecked());
+-    layout->addWidget(this->night_row);
+-    layout->addWidget(Session::Forge::br());
+ 
+     // ---- Tires
+-    layout->addWidget(this->heading("Tire sensors"));
+-    this->tpms_state = this->note(QString());
+-    layout->addWidget(this->row("Status", this->tpms_state));
++    auto tires = Card::card(a(), column, "Tire sensors");
++    this->tpms_state = Card::headline(a(), tires);
+     this->ble = make_switch();
+     connect(this->ble, &Switch::stateChanged, [this](bool on) {
+         if (!this->loading)
+             this->set({{"tpms_ble", on}});
+     });
+-    layout->addWidget(this->row("Bluetooth (BLE) sensors", this->ble));
++    Card::row(a(), tires, "Bluetooth (BLE) sensors", this->ble);
+     this->hub_tires = make_switch();
+     connect(this->hub_tires, &Switch::stateChanged, [this](bool on) {
+         if (!this->loading)
+             this->set({{"tpms_hub", on}});
+     });
+-    layout->addWidget(this->row("TrailCommand hub's sensors (TireCommander)", this->hub_tires));
+-
+-    this->low = new QSpinBox(widget);
+-    this->low->setRange(5, 900);
+-    connect(this->low, QOverload<int>::of(&QSpinBox::valueChanged), [this](int v) {
+-        if (!this->loading)
+-            this->set({{"tpms_low_kpa", si() ? double(v) : v * 6.89476}});
++    Card::row(a(), tires, "TrailCommand hub's sensors", this->hub_tires, "TireCommander");
++
++    // Typed, in the units chosen for the radio; anything out of range goes back
++    this->low = new TextEntry(this->arbiter, si() ? "Low pressure warning (kPa)" : "Low pressure warning (psi)",
++                              TextEntry::Number);
++    this->low->setProperty("md", "chip");
++    connect(this->low, &TextEntry::edited, [this](const QString &text) {
++        bool ok = false;
++        const int v = text.toInt(&ok);
++        if (!ok || v < (si() ? 35 : 5) || v > (si() ? 900 : 130)) {
++            this->show_config(this->config);
++            return;
++        }
++        this->set({{"tpms_low_kpa", si() ? double(v) : v * 6.89476}});
+     });
+-    layout->addWidget(this->row("Low pressure warning", this->low));
+-    this->hot = new QSpinBox(widget);
+-    this->hot->setRange(30, 250);
+-    connect(this->hot, QOverload<int>::of(&QSpinBox::valueChanged), [this](int v) {
+-        if (!this->loading)
+-            this->set({{"tpms_high_c", si() ? double(v) : (v - 32) * 5.0 / 9.0}});
++    Card::row(a(), tires, si() ? "Low pressure warning (kPa)" : "Low pressure warning (psi)", this->low,
++              "Warns below this", true);
++    this->hot = new TextEntry(this->arbiter, si() ? "High temperature warning (°C)" : "High temperature warning (°F)",
++                              TextEntry::Number);
++    this->hot->setProperty("md", "chip");
++    connect(this->hot, &TextEntry::edited, [this](const QString &text) {
++        bool ok = false;
++        const int v = text.toInt(&ok);
++        if (!ok || v < (si() ? 30 : 86) || v > (si() ? 120 : 250)) {
++            this->show_config(this->config);
++            return;
++        }
++        this->set({{"tpms_high_c", si() ? double(v) : (v - 32) * 5.0 / 9.0}});
+     });
+-    layout->addWidget(this->row("High temperature warning", this->hot));
++    Card::row(a(), tires, si() ? "High temperature warning (°C)" : "High temperature warning (°F)", this->hot,
++              "Warns above this", true);
+ 
+-    layout->addWidget(this->note("Sensors heard nearby. Put each on its wheel; letting some air out of a tire "
+-                                 "shows which one it is."));
+-    this->sensors = new QWidget(widget);
++    Card::divider(a(), tires);
++    Card::detail(a(), tires)->setText(
++        "Sensors heard nearby. Put each on its wheel; letting some air out of a tire shows which one it is.");
++    this->sensors = new QWidget(tires);
+     this->sensors_layout = new QVBoxLayout(this->sensors);
+     this->sensors_layout->setContentsMargins(0, 0, 0, 0);
+-    this->no_sensors = this->note("None heard yet.");
++    this->sensors_layout->setSpacing(int(8 * scale));
++    this->no_sensors = new QLabel("None heard yet.", this->sensors);
++    this->no_sensors->setFont(this->arbiter.forge().font(13));
+     this->sensors_layout->addWidget(this->no_sensors);
+-    layout->addWidget(this->sensors);
+-    layout->addWidget(Session::Forge::br());
++    tires->layout()->addWidget(this->sensors);
+ 
+     // ---- Hub
+-    layout->addWidget(this->heading("TrailCommand hub"));
+-    this->hub_state = this->note(QString());
+-    layout->addWidget(this->row("Status", this->hub_state));
+     this->forward = make_switch();
+     connect(this->forward, &Switch::stateChanged, [this](bool on) {
+         if (!this->loading)
+             this->set({{"hub_forward", on}});
+     });
+-    layout->addWidget(this->row("Send vehicle data to the hub", this->forward));
+-    this->hub_url = new TextEntry(this->arbiter, "Hub address (e.g. 10.42.0.5:8080)", TextEntry::Text, widget);
+-    this->hub_url->set_placeholder("Same as the TrailCommand tab");
++    auto hub = Card::card(a(), column, "TrailCommand hub");
++    this->hub_state = Card::headline(a(), hub);
++    Card::row(a(), hub, "Send vehicle data to the hub", this->forward);
++    this->hub_url = new TextEntry(this->arbiter, "Hub address (e.g. 10.42.0.5:8080)", TextEntry::Text);
++    this->hub_url->set_placeholder("Same as TrailCommand");
++    this->hub_url->setProperty("md", "chip");
+     connect(this->hub_url, &TextEntry::edited, [this](const QString &v) { this->set({{"hub_url", v.trimmed()}}); });
+-    layout->addWidget(this->row("Address", this->hub_url, true));
+-    this->hub_pin = new TextEntry(this->arbiter, "Hub PIN", TextEntry::Password, widget);
+-    this->hub_pin->set_placeholder("Same as the TrailCommand tab");
++    Card::row(a(), hub, "Address", this->hub_url, QString(), true);
++    this->hub_pin = new TextEntry(this->arbiter, "Hub PIN", TextEntry::Password);
++    this->hub_pin->set_placeholder("Same as TrailCommand");
++    this->hub_pin->setProperty("md", "chip");
+     connect(this->hub_pin, &TextEntry::edited, [this](const QString &v) { this->set({{"hub_pin", v.trimmed()}}); });
+-    layout->addWidget(this->row("PIN", this->hub_pin, true));
++    Card::row(a(), hub, "PIN", this->hub_pin, QString(), true);
+ 
+-    layout->addStretch();
++    column->addStretch();
+     this->show_mode();
+-    return widget;
++    this->show_status();
++    return page;
+ }
+ 
+ void VehicleSettingsTab::set(const QVariantMap &changes)
+@@ -388,13 +363,11 @@ void VehicleSettingsTab::show_config(const QVariantMap &c)
+     this->ble->setChecked(c.value("tpms_ble").toBool());
+     this->hub_tires->setChecked(c.value("tpms_hub").toBool());
+     const double low_kpa = c.value("tpms_low_kpa").toDouble(), high_c = c.value("tpms_high_c").toDouble();
+-    this->low->setSuffix(si() ? " kPa" : " psi");
+-    this->low->setValue(qRound(si() ? low_kpa : low_kpa / 6.89476));
+-    this->hot->setSuffix(si() ? " °C" : " °F");
+-    this->hot->setValue(qRound(si() ? high_c : high_c * 9 / 5 + 32));
++    this->low->set_value(QString::number(qRound(si() ? low_kpa : low_kpa / 6.89476)));
++    this->hot->set_value(QString::number(qRound(si() ? high_c : high_c * 9 / 5 + 32)));
+     this->forward->setChecked(c.value("hub_forward").toBool());
+     this->hub_url->set_value(c.value("hub_url").toString());
+-    this->hub_pin->set_placeholder(c.value("hub_pin_set").toBool() ? "set" : "Same as the TrailCommand tab");
++    this->hub_pin->set_placeholder(c.value("hub_pin_set").toBool() ? "Set" : "Same as TrailCommand");
+     this->loading = false;
+     this->show_mode();
+ }
+@@ -416,7 +389,10 @@ void VehicleSettingsTab::show_status()
+ {
+     const QVariantMap status = VehicleClient::instance().status;
+     if (status.isEmpty()) {
+-        this->obd_state->setText("Vehicle service not running");
++        for (QLabel *state : {this->obd_state, this->illum_state, this->tpms_state, this->hub_state}) {
++            state->setText("Vehicle service not running");
++            state->show();
++        }
+         return;
+     }
+     const QVariantMap obd = status.value("obd").toMap();
+@@ -432,6 +408,9 @@ void VehicleSettingsTab::show_status()
+ 
+     this->tpms_state->setText(status.value("tpms").toMap().value("message").toString());
+     this->hub_state->setText(status.value("hub").toMap().value("message").toString());
++    // A card without a status says nothing, rather than leave a gap
++    for (QLabel *state : {this->obd_state, this->illum_state, this->tpms_state, this->hub_state})
++        state->setVisible(!state->text().isEmpty());
+ }
+ 
+ void VehicleSettingsTab::refresh_sensors()
+@@ -446,11 +425,14 @@ void VehicleSettingsTab::refresh_sensors()
+             seen.insert(id);
+             if (!this->sensor_rows.contains(id)) {
+                 SensorRow row;
+-                row.widget = new QWidget(this->sensors);
++                auto frame = new QFrame(this->sensors);
++                frame->setProperty("md", "card-high");
++                row.widget = frame;
+                 auto l = new QHBoxLayout(row.widget);
+-                l->setContentsMargins(0, 0, 0, 0);
++                l->setContentsMargins(16, 8, 8, 8);
+                 row.label = new QLabel(row.widget);
+                 row.label->setWordWrap(true);
++                row.label->setFont(this->arbiter.forge().font(12));
+                 l->addWidget(row.label, 1);
+                 row.position = new Selector(labels(kPositions), kPositions.first().second,
+                                             this->arbiter.forge().font(14), this->arbiter, row.widget);
+diff --git a/src/app/widgets/card.cpp b/src/app/widgets/card.cpp
+new file mode 100644
+index 0000000..9a27bcb
+--- /dev/null
++++ b/src/app/widgets/card.cpp
+@@ -0,0 +1,161 @@
++#include "app/arbiter.hpp"
++
++#include <QSvgRenderer>
++
++#include "app/widgets/card.hpp"
++
++namespace Card {
++
++QScrollArea *page(Arbiter &arbiter, QWidget *parent, QVBoxLayout **column)
++{
++    const double scale = arbiter.layout().scale;
++    auto scroll = new QScrollArea(parent);
++    Session::Forge::to_touch_scroller(scroll);
++    scroll->setWidgetResizable(true);
++    scroll->setFrameShape(QFrame::NoFrame);
++    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
++    auto widget = new QWidget(scroll);
++    auto layout = new QVBoxLayout(widget);
++    layout->setContentsMargins(int(4 * scale), int(4 * scale), int(4 * scale), int(12 * scale));
++    layout->setSpacing(int(12 * scale));
++    scroll->setWidget(widget);
++    *column = layout;
++    return scroll;
++}
++
++QFrame *card(Arbiter &arbiter, QVBoxLayout *column, const QString &title, QWidget *control)
++{
++    const double scale = arbiter.layout().scale;
++    auto frame = new QFrame(column->parentWidget());
++    frame->setProperty("md", "card");
++    auto layout = new QVBoxLayout(frame);
++    layout->setContentsMargins(int(20 * scale), int(14 * scale), int(20 * scale), int(16 * scale));
++    layout->setSpacing(int(6 * scale));
++    auto top = new QHBoxLayout();
++    top->setContentsMargins(0, 0, 0, 0);
++    auto label = new QLabel(title, frame);
++    label->setFont(arbiter.forge().font(12));
++    label->setStyleSheet(QString("color: %1;").arg(arbiter.theme().scheme().on_surface_variant.name()));
++    top->addWidget(label, 1);
++    if (control) {
++        control->setParent(frame);
++        top->addWidget(control, 0, Qt::AlignRight | Qt::AlignVCenter);
++    }
++    layout->addLayout(top);
++    column->addWidget(frame);
++    return frame;
++}
++
++QLabel *headline(Arbiter &arbiter, QFrame *card)
++{
++    auto label = new QLabel(card);
++    QFont font = arbiter.forge().font(18);
++    font.setWeight(QFont::DemiBold);
++    label->setFont(font);
++    label->setWordWrap(true);
++    card->layout()->addWidget(label);
++    return label;
++}
++
++QLabel *detail(Arbiter &arbiter, QFrame *card)
++{
++    auto label = new QLabel(card);
++    label->setFont(arbiter.forge().font(12));
++    label->setWordWrap(true);
++    label->setStyleSheet(QString("color: %1;").arg(arbiter.theme().scheme().on_surface_variant.name()));
++    card->layout()->addWidget(label);
++    return label;
++}
++
++QWidget *row(Arbiter &arbiter, QFrame *card, const QString &name, QWidget *control, const QString &hint, bool wide)
++{
++    const double scale = arbiter.layout().scale;
++    auto widget = new QWidget(card);
++    auto layout = new QHBoxLayout(widget);
++    layout->setContentsMargins(0, int(4 * scale), 0, int(4 * scale));
++    layout->setSpacing(int(16 * scale));
++    auto text = new QVBoxLayout();
++    text->setSpacing(int(2 * scale));
++    auto label = new QLabel(name, widget);
++    label->setFont(arbiter.forge().font(14));
++    text->addWidget(label);
++    if (!hint.isEmpty()) {
++        auto under = new QLabel(hint, widget);
++        under->setFont(arbiter.forge().font(11));
++        under->setWordWrap(true);
++        under->setStyleSheet(QString("color: %1;").arg(arbiter.theme().scheme().on_surface_variant.name()));
++        text->addWidget(under);
++    }
++    layout->addLayout(text, 1);
++    control->setParent(widget);
++    if (wide)
++        layout->addWidget(control, 1);
++    else
++        layout->addWidget(control, 0, Qt::AlignRight | Qt::AlignVCenter);
++    card->layout()->addWidget(widget);
++    return widget;
++}
++
++QPixmap icon(Arbiter &arbiter, const QString &name, const QColor &color, int size)
++{
++    const int px = int(size * arbiter.layout().scale);
++    QPixmap pixmap(px, px);
++    pixmap.fill(Qt::transparent);
++    QPainter p(&pixmap);
++    QSvgRenderer(QString(":/icons/%1.svg").arg(name)).render(&p);
++    p.setCompositionMode(QPainter::CompositionMode_SourceIn);
++    p.fillRect(pixmap.rect(), color);
++    return pixmap;
++}
++
++void divider(Arbiter &arbiter, QFrame *card)
++{
++    auto line = new QFrame(card);
++    line->setFixedHeight(1);
++    line->setStyleSheet(QString("background-color: %1;").arg(arbiter.theme().scheme().outline_variant.name()));
++    card->layout()->addWidget(line);
++}
++
++QHBoxLayout *buttons(QFrame *card)
++{
++    auto layout = new QHBoxLayout();
++    layout->setContentsMargins(0, 6, 0, 0);
++    layout->addStretch();
++    static_cast<QVBoxLayout *>(card->layout())->addLayout(layout);
++    return layout;
++}
++
++QPushButton *button(Arbiter &arbiter, const QString &text, QHBoxLayout *buttons, const char *md)
++{
++    auto button = new QPushButton(text, buttons->parentWidget());
++    button->setFont(arbiter.forge().font(14));
++    button->setProperty("md", md);
++    buttons->addWidget(button);
++    return button;
++}
++
++Spinner::Spinner(const QColor &color, int size, QWidget *parent)
++    : QWidget(parent), color(color)
++{
++    this->setFixedSize(size, size);
++    auto timer = new QTimer(this);
++    connect(timer, &QTimer::timeout, this, [this] {
++        this->angle = (this->angle + 12) % 360;
++        this->update();
++    });
++    timer->start(30);
++}
++
++void Spinner::paintEvent(QPaintEvent *)
++{
++    QPainter p(this);
++    p.setRenderHint(QPainter::Antialiasing);
++    const int w = qMax(3, this->width() / 10);
++    QPen pen(this->color, w);
++    pen.setCapStyle(Qt::RoundCap);
++    p.setPen(pen);
++    const QRectF r = QRectF(this->rect()).adjusted(w, w, -w, -w);
++    p.drawArc(r, -this->angle * 16, 270 * 16);
++}
++
++}  // namespace Card
+diff --git a/src/app/widgets/modules_section.cpp b/src/app/widgets/modules_section.cpp
+index b0b65c0..3b71c59 100644
+--- a/src/app/widgets/modules_section.cpp
++++ b/src/app/widgets/modules_section.cpp
+@@ -45,16 +45,12 @@ ModulesSection::ModulesSection(Arbiter &arbiter, QWidget *parent)
+     auto layout = new QVBoxLayout(this);
+     layout->setContentsMargins(0, 0, 0, 0);
+ 
+-    auto heading = new QLabel("Modules", this);
+-    QFont bold(heading->font());
+-    bold.setBold(true);
+-    heading->setFont(bold);
+-    layout->addWidget(heading);
++    // In the Update page's Modules card, under its title
+     auto hint = new QLabel("ESP32 boards connected to the radio, on USB or Wi-Fi: updated with the firmware "
+                            "that comes with this version of Ozark OS.", this);
+     hint->setWordWrap(true);
+-    hint->setFont(this->arbiter.forge().font(11));
+-    hint->setProperty("muted", true);
++    hint->setFont(this->arbiter.forge().font(12));
++    hint->setStyleSheet(QString("color: %1;").arg(this->arbiter.theme().scheme().on_surface_variant.name()));
+     layout->addWidget(hint);
+ 
+     this->list = new QVBoxLayout();
+@@ -69,6 +65,7 @@ ModulesSection::ModulesSection(Arbiter &arbiter, QWidget *parent)
+     auto buttons = new QHBoxLayout();
+     auto address = new TextEntry(this->arbiter, "Wi-Fi module address (192.168.4.20)", TextEntry::Text, this);
+     address->set_placeholder("Add by address");
++    address->setProperty("md", "chip");
+     connect(address, &TextEntry::edited, [this, address](const QString &text) {
+         if (!text.trimmed().isEmpty())
+             this->call("AddAddress", {text.trimmed()});
+@@ -77,6 +74,7 @@ ModulesSection::ModulesSection(Arbiter &arbiter, QWidget *parent)
+     buttons->addWidget(address, 1);
+     auto scan = new QPushButton("Scan", this);
+     scan->setFont(this->arbiter.forge().font(14));
++    scan->setProperty("md", "outlined");
+     connect(scan, &QPushButton::clicked, [this] {
+         this->empty->setText("Looking for modules…");
+         this->call("Scan");
+@@ -158,7 +156,7 @@ QWidget *ModulesSection::row(const QVariantMap &m, const QVariantList &firmware)
+     const bool usb = m.value("transport").toString() == "usb";
+ 
+     auto widget = new QFrame(this);
+-    widget->setProperty("md", "card");
++    widget->setProperty("md", "card-high");
+     auto outer = new QVBoxLayout(widget);
+     outer->setContentsMargins(int(14 * s), int(10 * s), int(14 * s), int(10 * s));
+     outer->setSpacing(int(4 * s));
+-- 
+2.43.0
+

@@ -90,6 +90,10 @@ class Obd : public QObject {
     bool class2_fuel = false;      // no PID 2F: the fuel level from the PCM's Class 2 broadcast
     QElapsedTimer fuel_read;       // since the last listen for it
     int fuel_wait_ms = 0;          // until the next one
+    int fuel_misses = 0;           // listens in a row that heard nothing
+    bool fuel_heard = false;       // heard since (re)connecting
+    QVariant last_fuel;            // kept through dropouts: fuel changes slowly
+    void clear_values();           // all but the last fuel level
     int fast_index = 0, slow_index = 0, cycle = 0;
     int misses = 0;       // polls in a row with no answer
     QTimer poll_timer;

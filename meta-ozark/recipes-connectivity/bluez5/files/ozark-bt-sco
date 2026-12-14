@@ -1,0 +1,21 @@
+#!/bin/sh
+# Ozark OS: send the Broadcom adapter's call audio (SCO) over HCI to Linux.
+#
+# The Pi's and the Orange Pi 3B's onboard Bluetooth (BCM4345) route SCO to
+# their PCM pins by default, and those go nowhere: a phone call connected but
+# PulseAudio got no audio ("Deferred setup failed ... Transport endpoint is
+# not connected"). Vendor command Write_SCO_PCM_Int_Param (0xfc1c): routing
+# 1 = transport (HCI), 512 kHz, short frame, sync, clock master. Lost when the
+# chip resets, so run again whenever the adapter comes up (the udev rule).
+dev="${1:-hci0}"
+# Only Broadcom (manufacturer 15); wait for the adapter to be up
+for i in $(seq 30); do
+    info="$(hciconfig -a "$dev" 2>/dev/null)" || exit 0
+    case "$info" in *"Manufacturer: Broadcom"*) ;; *"Manufacturer:"*) exit 0 ;; esac
+    case "$info" in *"UP RUNNING"*) break ;; esac
+    sleep 1
+done
+if hcitool -i "$dev" cmd 0x3f 0x1c 0x01 0x02 0x00 0x01 0x01 >/dev/null 2>&1; then
+    echo "ozark-bt-sco: $dev call audio over HCI" > /dev/kmsg 2>/dev/null
+fi
+exit 0

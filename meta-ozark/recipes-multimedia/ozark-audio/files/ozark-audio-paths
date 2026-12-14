@@ -1,0 +1,13 @@
+#!/bin/sh
+# Ozark OS: switch on the outputs of a Rockchip RK809/RK817 codec (the Orange
+# Pi 3B's 3.5 mm jack and onboard mic). Rockchip's driver starts with both
+# paths OFF and leaves them to the sound system, so nothing plays until
+# they're set. Run by udev for each sound card (99-ozark-audio-paths.rules);
+# any other card (the Pi's, HDMI, USB) has no "Playback Path" and is left alone.
+card="$1"
+[ -n "$card" ] || exit 0
+amixer -q -c "$card" cget name='Playback Path' >/dev/null 2>&1 || exit 0
+amixer -q -c "$card" cset name='Playback Path' HP
+amixer -q -c "$card" cset name='Capture MIC Path' 'Main Mic'
+echo "ozark-audio: card $card: playback to the headphone jack, capture from the mic" > /dev/kmsg 2>/dev/null
+exit 0

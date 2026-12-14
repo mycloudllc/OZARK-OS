@@ -51,6 +51,7 @@ class Bridge : public QObject {
     QVariantMap dash, light_status, vehicle_status, vehicle_values, vehicle_tires, vehicle_dtcs;
     QVariantMap looks;  // zone -> look
     qint64 values_sent = 0;
+    bool values_pending = false;  // a throttled update still to send
     QDBusServiceWatcher *watcher;
 
     void refresh(const QString &service);

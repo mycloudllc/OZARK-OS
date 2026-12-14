@@ -1,0 +1,11 @@
+[Unit]
+Description=Bluetooth call audio over HCI (Broadcom)
+After=bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/ozark-bt-sco hci0
+
+[Install]
+WantedBy=bluetooth.target

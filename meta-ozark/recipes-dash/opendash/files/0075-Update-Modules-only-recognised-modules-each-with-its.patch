@@ -1,0 +1,129 @@
+From acb527c650d38af2056371fa0241e5674d94b5e9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 11:28:46 -0600
+Subject: [PATCH] Update > Modules: only recognised modules, each with its own
+ update
+
+ozark-modulesd lists only boards it recognises as one of Ozark OS's
+modules, and writes each only with its own firmware. So the firmware picker
+for unknown boards (which could put the lighting firmware on any ESP32) and
+Add by address (a board by address can't say what it is) are gone. Update
+to <version> is a tonal button.
+---
+ src/app/widgets/modules_section.cpp | 62 +++++------------------------
+ 1 file changed, 10 insertions(+), 52 deletions(-)
+
+diff --git a/src/app/widgets/modules_section.cpp b/src/app/widgets/modules_section.cpp
+index 3b71c59..3d5a023 100644
+--- a/src/app/widgets/modules_section.cpp
++++ b/src/app/widgets/modules_section.cpp
+@@ -46,8 +46,9 @@ ModulesSection::ModulesSection(Arbiter &arbiter, QWidget *parent)
+     layout->setContentsMargins(0, 0, 0, 0);
+ 
+     // In the Update page's Modules card, under its title
+-    auto hint = new QLabel("ESP32 boards connected to the radio, on USB or Wi-Fi: updated with the firmware "
+-                           "that comes with this version of Ozark OS.", this);
++    auto hint = new QLabel("The radio's modules (the lighting controller, the OBD reader) on USB or its Wi-Fi, "
++                           "each updated with its own firmware from this version of Ozark OS. Other boards "
++                           "aren't shown.", this);
+     hint->setWordWrap(true);
+     hint->setFont(this->arbiter.forge().font(12));
+     hint->setStyleSheet(QString("color: %1;").arg(this->arbiter.theme().scheme().on_surface_variant.name()));
+@@ -61,17 +62,9 @@ ModulesSection::ModulesSection(Arbiter &arbiter, QWidget *parent)
+     this->empty->setProperty("muted", true);
+     this->list->addWidget(this->empty);
+ 
+-    // Scan again, or a Wi-Fi board mDNS doesn't find, by its address
++    // Look again
+     auto buttons = new QHBoxLayout();
+-    auto address = new TextEntry(this->arbiter, "Wi-Fi module address (192.168.4.20)", TextEntry::Text, this);
+-    address->set_placeholder("Add by address");
+-    address->setProperty("md", "chip");
+-    connect(address, &TextEntry::edited, [this, address](const QString &text) {
+-        if (!text.trimmed().isEmpty())
+-            this->call("AddAddress", {text.trimmed()});
+-        address->set_value(QString());
+-    });
+-    buttons->addWidget(address, 1);
++    buttons->addStretch();
+     auto scan = new QPushButton("Scan", this);
+     scan->setFont(this->arbiter.forge().font(14));
+     scan->setProperty("md", "outlined");
+@@ -147,10 +140,11 @@ void ModulesSection::build(const QVariantList &modules, const QVariantList &firm
+         this->list->addWidget(this->row(to_map(item), firmware));
+ }
+ 
+-// Its name, how it's connected and its firmware; then its update, a firmware
+-// to put on a board running something unknown, or "up to date"
++// Its name, how it's connected and its firmware; then its update, or "Up to
++// date" (only modules recognised as one of Ozark OS's are listed)
+ QWidget *ModulesSection::row(const QVariantMap &m, const QVariantList &firmware)
+ {
++    Q_UNUSED(firmware);
+     const double s = this->arbiter.layout().scale;
+     const QString id = m.value("id").toString();
+     const bool usb = m.value("transport").toString() == "usb";
+@@ -182,58 +176,22 @@ QWidget *ModulesSection::row(const QVariantMap &m, const QVariantList &firmware)
+     if (!update.isEmpty()) {
+         auto button = new QPushButton(QString("Update to %1").arg(update), widget);
+         button->setFont(this->arbiter.forge().font(13));
++        button->setProperty("md", "tonal");
+         const QString question = QString("Update the %1 to firmware %2?%3")
+                                      .arg(m.value("name").toString(), update,
+                                           usb ? "\n\nIt stops working for about a minute while the firmware is written."
+                                               : "\n\nIt restarts when the update is in.");
+         connect(button, &QPushButton::clicked, [this, id, question] { this->update(id, QString(), question); });
+         action = button;
+-    } else if (kind.isEmpty()) {
+-        // An unknown board: any bundled firmware that can go over this link
+-        QStringList names;
+-        QMap<QString, QString> ids;
+-        for (const QVariant &f : firmware) {
+-            const QVariantMap fw = to_map(f);
+-            if (!fw.value(usb ? "usb" : "wifi").toBool())
+-                continue;
+-            const QString label = QString("%1 %2").arg(fw.value("name").toString(), fw.value("version").toString());
+-            names.append(label);
+-            ids[label] = fw.value("id").toString();
+-        }
+-        if (!names.isEmpty()) {
+-            auto box = new QWidget(widget);
+-            auto box_layout = new QHBoxLayout(box);
+-            box_layout->setContentsMargins(0, 0, 0, 0);
+-            auto label = new QLabel("Firmware", box);
+-            label->setFont(this->arbiter.forge().font(12));
+-            box_layout->addWidget(label);
+-            auto choice = new Selector(names, names.first(), this->arbiter.forge().font(12), this->arbiter, box);
+-            box_layout->addWidget(choice, 1);
+-            auto install = new QPushButton("Install", box);
+-            install->setFont(this->arbiter.forge().font(13));
+-            connect(install, &QPushButton::clicked, [this, id, choice, ids, m] {
+-                const QString label = choice->get_current();
+-                this->update(id, ids.value(label),
+-                             QString("Put %1 on %2?\n\nThis replaces whatever the board runs now: only do it if "
+-                                     "this is the board that firmware is for.")
+-                                 .arg(label, m.value("name").toString()));
+-            });
+-            box_layout->addWidget(install);
+-            action = box;
+-        }
+     } else {
+         auto ok = new QLabel("Up to date", widget);
+         ok->setFont(this->arbiter.forge().font(12));
+         ok->setProperty("muted", true);
+         action = ok;
+     }
+-    // A firmware picker is wide: it gets its own line under the board's name
+-    const bool picker = action && !qobject_cast<QPushButton *>(action) && !qobject_cast<QLabel *>(action);
+-    if (action && !picker)
++    if (action)
+         top->addWidget(action, 0, Qt::AlignVCenter);
+     outer->addLayout(top);
+-    if (picker)
+-        outer->addWidget(action);
+ 
+     auto status = new QLabel(widget);
+     status->setFont(this->arbiter.forge().font(11));
+-- 
+2.43.0
+

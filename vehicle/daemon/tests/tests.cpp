@@ -48,6 +48,7 @@ class FakeElm : public QObject {
     // headers, no fuel level PID, and the PCM broadcasting the fuel level
     bool vpw = false;
     bool monitoring = false;
+    bool asleep = false;     // the truck stops answering (and broadcasting)
 
     FakeElm()
     {
@@ -129,6 +130,14 @@ class FakeElm : public QObject {
     bool answer_vpw(const QString &cmd)
     {
         seen << cmd;
+        if (asleep && !cmd.startsWith("AT")) {
+            reply("NO DATA");
+            return true;
+        }
+        if (asleep && cmd == "ATMR83") {
+            monitoring = true;  // nothing goes by
+            return true;
+        }
         if (cmd == "ATDPN")
             reply("A2");
         else if (cmd == "0100")
@@ -281,6 +290,19 @@ int main(int argc, char **argv)
         const int listens = truck.seen.count("ATMR83");
         wait_for([&] { return false; }, 3000);
         check(truck.seen.count("ATMR83") == listens, "not listened for again within 30 s");
+
+        // The truck goes quiet (a dropout): everything clears but the fuel level
+        truck.asleep = true;
+        check(wait_for([&] { return gm.state() == Obd::State::NoCar; }, 20000), "the truck stopped answering");
+        check(!gm.values().contains("rpm") && qAbs(gm.values().value("fuel_pct").toDouble() - 58.4) < 0.001,
+              "values cleared, the last fuel level kept");
+        // Back again: rediscovered, and the fuel level listened for straight away
+        const int listened = truck.seen.count("ATMR83");
+        truck.asleep = false;
+        check(wait_for([&] { return gm.state() == Obd::State::Connected; }, 20000), "the truck answers again");
+        check(wait_for([&] { return truck.seen.count("ATMR83") > listened; }, 8000),
+              "listened for the fuel level again on reconnecting");
+        check(gm.values().contains("fuel_pct"), "fuel level still there");
     }
 
     std::printf("\n%d of %d checks passed\n", checks - failures, checks);

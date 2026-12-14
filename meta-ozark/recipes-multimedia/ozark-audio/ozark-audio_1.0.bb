@@ -76,6 +76,7 @@ RDEPENDS:${PN} = " \
     wireplumber-modules-meta \
     pulseaudio-misc \
     ozark-eq10 \
+    rnnoise-ladspa \
     alsa-plugins-pulseaudio-conf \
     alsa-utils-amixer \
     bluez5 \

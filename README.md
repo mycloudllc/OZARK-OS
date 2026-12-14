@@ -25,8 +25,6 @@ Ready-made images are on the [Releases](https://github.com/mycloudllc/OZARK-OS/r
 
 Release images have no serial login, and SSH is off: Settings → Network → Enable SSH turns it on: it explains the risk, then asks for a root password twice (both kept through updates); the same button then reads Disable SSH. Dev images (below) have SSH on, with no password.
 
-![hello-ozark at 800×480](branding/hello-ozark-preview.png)
-
 - **Android Auto**, wired or wireless, through OpenAuto and aasdk. A quick view in the
   control bar shows the next turn and what's playing.
 - **Radio**: FM and AM via RTL-SDR, with six presets per band (tap to tune, hold to save).

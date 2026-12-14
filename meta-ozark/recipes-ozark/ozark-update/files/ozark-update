@@ -419,6 +419,10 @@ import_file() {
 # swu=PATH|VERSION|BUILD|NEWER (NEWER: yes if newer than the running system)
 usb() {
     mkdir -p "$run/usb"
+    # One scan at a time: Dash's update prompt (a drive plugged in) and
+    # Settings > Update can both ask; they'd mount the same drive
+    exec 8> "$run/usb.lock"
+    flock 8
     for dev in /dev/sd[a-z] /dev/sd[a-z][0-9]*; do
         [ -b "$dev" ] || continue
         name=$(basename "$dev")
@@ -463,6 +467,8 @@ remove_from_usb() {
 }
 
 usb_release() {
+    exec 8> "$run/usb.lock"
+    flock 8
     for dir in "$run"/usb/*; do
         [ -d "$dir" ] || continue
         umount "$dir" 2>/dev/null

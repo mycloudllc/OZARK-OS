@@ -99,6 +99,8 @@ SRC_URI = " \
     file://0079-Network-SSH-just-Enabled-or-Disabled-and-the-button-.patch \
     file://0080-Settings-a-bold-arrow-in-a-round-button-for-Back.patch \
     file://0081-Phone-banner-a-text-is-two-lines-not-half-the-screen.patch \
+    file://0082-Overview-a-dash-at-each-tire-with-no-pressure-yet.patch \
+    file://0083-Updates-asked-about-over-any-page-online-and-from-US.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \

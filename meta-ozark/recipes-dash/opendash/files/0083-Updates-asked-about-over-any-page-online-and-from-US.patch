@@ -1,0 +1,518 @@
+From 0f2c9cd2f09a94e14fd8a77ebbc845b5d1871440 Mon Sep 17 00:00:00 2001
+From: Ozark <ozark@localhost>
+Date: Sun, 13 Dec 2026 22:48:24 -0600
+Subject: [PATCH 83/83] Updates: asked about over any page, online and from USB
+
+UpdatePrompts (a service on the main window, like the phone banner):
+- A newer version from the feed (ozark-update's check: at boot and every 6
+  hours): Update, Remind me later (6 hours or the next start; also closing
+  the prompt any other way), or Don't remind me (that version; Settings >
+  Update can still install it). Update downloads and installs in the
+  background, then asks to restart (Restart now, Later).
+- A USB drive plugged in: looked at for a newer .swu; if there is one,
+  Install (in the background, then the restart) or Not now (the drive is
+  let go).
+- Installed but not restarted into yet: asked again at the next start, or
+  6 hours after a Later.
+---
+ include/app/services/update_prompts.hpp |  68 +++++
+ src/app/services/update_prompts.cpp     | 390 ++++++++++++++++++++++++
+ src/app/window.cpp                      |   3 +
+ 3 files changed, 461 insertions(+)
+ create mode 100644 include/app/services/update_prompts.hpp
+ create mode 100644 src/app/services/update_prompts.cpp
+
+diff --git a/include/app/services/update_prompts.hpp b/include/app/services/update_prompts.hpp
+new file mode 100644
+index 0000000..9a99674
+--- /dev/null
++++ b/include/app/services/update_prompts.hpp
+@@ -0,0 +1,68 @@
++#pragma once
++
++#include <functional>
++
++#include <QDateTime>
++#include <QMap>
++#include <QObject>
++#include <QString>
++#include <QStringList>
++
++class Arbiter;
++class Dialog;
++class QFileSystemWatcher;
++class QTimer;
++class QWidget;
++
++// Software updates, asked about over any page (Settings > Update does the
++// same by hand):
++//  - Online: when the feed has a newer version (ozark-update's own check, at
++//    boot and every 6 hours), ask: Update, Remind me later (6 hours, or the
++//    next start), or Don't remind me (that version). Update downloads and
++//    installs it in the background (into the other system slot), then asks
++//    to restart into it.
++//  - USB: a drive plugged in is looked at for a newer .swu, and if there is
++//    one, asked about: Install (in the background, then the restart), or
++//    Not now.
++//  - Installed but not restarted into yet: asked about again (Restart now,
++//    Later) at the next start, and after a Later.
++class UpdatePrompts : public QObject {
++    Q_OBJECT
++
++   public:
++    UpdatePrompts(Arbiter &arbiter, QWidget *window);
++
++   private:
++    using Status = QMap<QString, QString>;
++
++    Arbiter &arbiter;
++    QWidget *window;
++    QTimer *poll;
++    QTimer *usb_settle;
++    QFileSystemWatcher *watcher;
++    QStringList usb_seen;
++    bool working = false;  // a download, install or USB scan of ours runs
++    Dialog *asking = nullptr;
++    // Remind me later: not before this, for this version (or the restart)
++    QString snoozed;
++    QDateTime snoozed_until;
++
++    void run(const QStringList &args, std::function<void(const QString &)> line,
++             std::function<void(bool, const QString &)> done);
++    void check();
++    void consider(const Status &s);
++    bool snoozing(const QString &key) const;
++    void snooze(const QString &key);
++
++    void offer(const Status &s);
++    void update(const QString &file, const QString &what);
++    void ready(const QString &what);
++    void failed(const QString &reason);
++    void restart();
++
++    void usb_changed();
++    void scan_usb();
++
++    Dialog *dialog(const QString &title, const QString &text, const QString &later);
++    void toast(const QString &text);
++};
+diff --git a/src/app/services/update_prompts.cpp b/src/app/services/update_prompts.cpp
+new file mode 100644
+index 0000000..554fc5a
+--- /dev/null
++++ b/src/app/services/update_prompts.cpp
+@@ -0,0 +1,390 @@
++#include "app/services/update_prompts.hpp"
++
++#include <unistd.h>
++
++#include <algorithm>
++#include <memory>
++
++#include <QDir>
++#include <QFileInfo>
++#include <QFileSystemWatcher>
++#include <QLabel>
++#include <QProcess>
++#include <QPushButton>
++#include <QSettings>
++#include <QTimer>
++
++#include "DashLog.hpp"
++#include "app/arbiter.hpp"
++#include "app/pages/update_settings.hpp"
++#include "app/widgets/dialog.hpp"
++
++namespace {
++const char *kTool = "/usr/sbin/ozark-update";
++// Where ozark-update keeps what the feed offered and its install state
++const char *kStateDirs[] = {"/data/ozark-update", "/var/lib/ozark-update"};
++// Don't remind me: the version (VERSION/BUILD) not to ask about again
++const char *kSkipKey = "Update/skip_version";
++constexpr int kSnoozeHours = 6;
++// Asked about a little after starting, not over the boot
++constexpr int kFirstLookMs = 20000;
++constexpr int kPollMs = 5 * 60 * 1000;
++// A USB drive's partitions show up over a second or two
++constexpr int kUsbSettleMs = 4000;
++
++QStringList usb_drives()
++{
++    return QDir("/dev").entryList({"sd*"}, QDir::System);
++}
++}  // namespace
++
++UpdatePrompts::UpdatePrompts(Arbiter &arbiter, QWidget *window)
++    : QObject(window)
++    , arbiter(arbiter)
++    , window(window)
++    , poll(new QTimer(this))
++    , usb_settle(new QTimer(this))
++    , watcher(new QFileSystemWatcher(this))
++{
++    // Not there (QEMU, a PC): nothing to do
++    if (!QFileInfo(kTool).isExecutable())
++        return;
++
++    this->poll->setInterval(kPollMs);
++    connect(this->poll, &QTimer::timeout, this, &UpdatePrompts::check);
++    this->poll->start();
++    QTimer::singleShot(kFirstLookMs, this, &UpdatePrompts::check);
++
++    // The feed's answer lands in the state folder: look as soon as it does
++    for (const char *dir : kStateDirs) {
++        if (QFileInfo(dir).isDir())
++            this->watcher->addPath(dir);
++    }
++    connect(this->watcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString &path) {
++        if (path == "/dev")
++            this->usb_changed();
++        else
++            QTimer::singleShot(1500, this, &UpdatePrompts::check);
++    });
++
++    // USB drives: what's plugged in at start isn't asked about
++    this->usb_seen = usb_drives();
++    this->watcher->addPath("/dev");
++    this->usb_settle->setSingleShot(true);
++    this->usb_settle->setInterval(kUsbSettleMs);
++    connect(this->usb_settle, &QTimer::timeout, this, &UpdatePrompts::scan_usb);
++}
++
++void UpdatePrompts::run(const QStringList &args, std::function<void(const QString &)> line,
++                        std::function<void(bool, const QString &)> done)
++{
++    auto process = new QProcess(this);
++    auto partial = std::make_shared<QByteArray>();
++    connect(process, &QProcess::readyReadStandardOutput, [process, line, partial] {
++        partial->append(process->readAllStandardOutput());
++        int nl;
++        while ((nl = partial->indexOf('\n')) >= 0) {
++            const QString text = QString::fromUtf8(partial->left(nl));
++            partial->remove(0, nl + 1);
++            if (line)
++                line(text);
++        }
++    });
++    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
++            [process, done](int code, QProcess::ExitStatus exit_status) {
++                const QString err = QString::fromUtf8(process->readAllStandardError()).trimmed().split('\n').last();
++                const bool ok = exit_status == QProcess::NormalExit && code == 0;
++                if (done)
++                    done(ok, ok ? QString() : (err.isEmpty() ? QString("Failed (exit code %1)").arg(code) : err));
++                process->deleteLater();
++            });
++    connect(process, &QProcess::errorOccurred, [process, done](QProcess::ProcessError error) {
++        if (error == QProcess::FailedToStart) {
++            if (done)
++                done(false, "Software updates are not available on this system.");
++            process->deleteLater();
++        }
++    });
++    process->start(kTool, args);
++}
++
++void UpdatePrompts::check()
++{
++    if (this->working || this->asking)
++        return;
++    auto status = std::make_shared<Status>();
++    this->run({"status"}, [status](const QString &line) {
++        const int eq = line.indexOf('=');
++        if (eq > 0)
++            (*status)[line.left(eq)] = line.mid(eq + 1);
++    }, [this, status](bool ok, const QString &) {
++        if (ok)
++            this->consider(*status);
++    });
++}
++
++bool UpdatePrompts::snoozing(const QString &key) const
++{
++    return this->snoozed == key && this->snoozed_until.isValid() &&
++           QDateTime::currentDateTime() < this->snoozed_until;
++}
++
++void UpdatePrompts::snooze(const QString &key)
++{
++    this->snoozed = key;
++    this->snoozed_until = QDateTime::currentDateTime().addSecs(kSnoozeHours * 3600);
++}
++
++void UpdatePrompts::consider(const Status &s)
++{
++    if (this->working || this->asking || s.value("supported") != "yes" || s.value("busy") == "yes")
++        return;
++
++    // Installed, not restarted into yet (by us, Settings > Update, or before
++    // the last start): ask for the restart
++    if (s.value("state") == "pending") {
++        const QString what = ozark_version(s.value("state.version"), s.value("state.build"));
++        if (!this->snoozing("restart:" + what))
++            this->ready(what);
++        return;
++    }
++
++    if (s.value("available.newer") != "yes")
++        return;
++    const QString key = s.value("available.version") + "/" + s.value("available.build");
++    if (this->arbiter.settings().value(kSkipKey).toString() == key || this->snoozing(key))
++        return;
++    this->offer(s);
++}
++
++Dialog *UpdatePrompts::dialog(const QString &title, const QString &text, const QString &later)
++{
++    auto dialog = new Dialog(this->arbiter, true, this->arbiter.window());
++    dialog->setAttribute(Qt::WA_DeleteOnClose);
++    dialog->set_title(title);
++    auto body = new QLabel(text);
++    body->setWordWrap(true);
++    body->setFont(this->arbiter.forge().font(14));
++    body->setContentsMargins(0, 8, 0, 8);
++    dialog->set_body(body);
++    // Closing it any other way (a tap outside, Back) is the same as this one
++    dialog->set_cancel_text(later);
++    this->asking = dialog;
++    connect(dialog, &QObject::destroyed, this, [this, dialog] {
++        if (this->asking == dialog)
++            this->asking = nullptr;
++    });
++    return dialog;
++}
++
++void UpdatePrompts::offer(const Status &s)
++{
++    const QString key = s.value("available.version") + "/" + s.value("available.build");
++    const QString what = ozark_version(s.value("available.version"), s.value("available.build"));
++    QString text = QString("%1 is available. It downloads and installs while you drive; you choose when to "
++                           "restart into it.")
++                       .arg(what);
++    const QString notes = QString(s.value("available.notes")).replace("\\n", "\n").trimmed();
++    if (!notes.isEmpty())
++        text += "\n\n" + notes.left(400);
++
++    auto dialog = this->dialog("Update available", text, "Remind me later");
++    // Remind me later: the cancel button, and closing it any other way
++    bool *chosen = new bool(false);
++    connect(dialog, &QObject::destroyed, this, [this, key, chosen] {
++        if (!*chosen)
++            this->snooze(key);
++        delete chosen;
++    });
++    auto never = new QPushButton("Don't remind me");
++    connect(never, &QPushButton::clicked, this, [this, key, chosen] {
++        *chosen = true;
++        this->arbiter.settings().setValue(kSkipKey, key);
++        this->arbiter.settings().sync();
++        this->toast("Settings > Update can still install it.");
++    });
++    dialog->set_button(never);
++    auto update = new QPushButton("Update");
++    connect(update, &QPushButton::clicked, this, [this, what, chosen] {
++        *chosen = true;
++        // Out of the dialog's click first
++        QTimer::singleShot(0, this, [this, what] { this->update(QString(), what); });
++    });
++    dialog->set_button(update);
++    dialog->open();
++}
++
++// Download (unless FILE, from a USB drive, or it's downloaded already) and
++// install into the other slot, in the background; then ask to restart
++void UpdatePrompts::update(const QString &file, const QString &what)
++{
++    this->working = true;
++    this->toast(file.isEmpty() ? "Downloading the update in the background..."
++                               : "Installing the update in the background...");
++    auto install = [this, file, what] {
++        QStringList args{"install"};
++        if (!file.isEmpty())
++            args << file;
++        this->run(args, nullptr, [this, what](bool ok, const QString &message) {
++            this->working = false;
++            if (ok)
++                this->ready(what);
++            else
++                this->failed(message);
++        });
++    };
++    if (!file.isEmpty()) {
++        install();
++        return;
++    }
++    auto downloaded = std::make_shared<bool>(false);
++    this->run({"status"}, [downloaded](const QString &line) {
++        if (line == "downloaded=yes")
++            *downloaded = true;
++    }, [this, downloaded, install](bool, const QString &) {
++        if (*downloaded) {
++            install();
++            return;
++        }
++        this->run({"download"}, nullptr, [this, install](bool ok, const QString &message) {
++            if (ok) {
++                install();
++            } else {
++                this->working = false;
++                this->failed(message);
++            }
++        });
++    });
++}
++
++void UpdatePrompts::ready(const QString &what)
++{
++    if (this->asking)
++        this->asking->close();
++    auto dialog = this->dialog("Update ready",
++                               QString("%1 is installed. Restart now to start it? It takes about a minute; "
++                                       "Android Auto and the music stop meanwhile.")
++                                   .arg(what),
++                               "Later");
++    bool *chosen = new bool(false);
++    connect(dialog, &QObject::destroyed, this, [this, what, chosen] {
++        if (!*chosen)
++            this->snooze("restart:" + what);
++        delete chosen;
++    });
++    auto now = new QPushButton("Restart now");
++    connect(now, &QPushButton::clicked, this, [this, chosen] {
++        *chosen = true;
++        QTimer::singleShot(0, this, &UpdatePrompts::restart);
++    });
++    dialog->set_button(now);
++    dialog->open();
++}
++
++void UpdatePrompts::failed(const QString &reason)
++{
++    DASH_LOG(error) << "[UpdatePrompts] " << reason.toStdString();
++    auto dialog = this->dialog("Update didn't install",
++                               (reason.isEmpty() ? QString("Something went wrong.") : reason) +
++                                   "\n\nSettings > Update can try again.",
++                               "OK");
++    dialog->open();
++}
++
++void UpdatePrompts::restart()
++{
++    this->arbiter.settings().sync();
++    ::sync();
++    QProcess::startDetached(kTool, {"reboot"});
++}
++
++void UpdatePrompts::usb_changed()
++{
++    const QStringList now = usb_drives();
++    bool added = false;
++    for (const QString &drive : now)
++        added = added || !this->usb_seen.contains(drive);
++    this->usb_seen = now;
++    if (added)
++        this->usb_settle->start();
++}
++
++// A drive was plugged in: a newer update on it? ozark-update usb mounts the
++// drives (read-only) and lists their .swu files: swu=PATH|VERSION|BUILD|NEWER
++void UpdatePrompts::scan_usb()
++{
++    if (this->working || this->asking) {
++        // Busy with another prompt or update: look again shortly
++        if (!this->working)
++            this->usb_settle->start();
++        return;
++    }
++    this->working = true;
++    struct Found {
++        QString path, version, build;
++    };
++    auto best = std::make_shared<Found>();
++    auto supported = std::make_shared<bool>(false);
++    this->run({"status"}, [supported](const QString &line) {
++        if (line == "supported=yes")
++            *supported = true;
++    }, [this, best, supported](bool, const QString &) {
++        if (!*supported) {
++            this->working = false;
++            return;
++        }
++        this->run({"usb"}, [best](const QString &line) {
++            if (!line.startsWith("swu="))
++                return;
++            // Taken from the right: a path may itself contain '|'
++            QStringList fields = line.mid(4).split('|');
++            if (fields.size() < 4)
++                return;
++            const bool newer = fields.takeLast() == "yes";
++            const QString build = fields.takeLast();
++            const QString version = fields.takeLast();
++            const QString path = fields.join('|');
++            // The newest of those newer than what runs
++            if (newer && (best->path.isEmpty() || build > best->build))
++                *best = {path, version, build};
++        }, [this, best](bool, const QString &) {
++            this->working = false;
++            if (best->path.isEmpty()) {
++                // Nothing for us: let the drive go
++                this->run({"usb-release"}, nullptr, nullptr);
++                return;
++            }
++            const QString what = ozark_version(best->version, best->build);
++            const QString path = best->path;
++            auto dialog = this->dialog("Update on the USB drive",
++                                       QString("%1 is on the USB drive (%2). Install it? It installs while you "
++                                               "drive; you choose when to restart into it. The file is removed "
++                                               "from the drive once it's in.")
++                                           .arg(what, QFileInfo(path).fileName()),
++                                       "Not now");
++            bool *chosen = new bool(false);
++            connect(dialog, &QObject::destroyed, this, [this, chosen] {
++                if (!*chosen)
++                    this->run({"usb-release"}, nullptr, nullptr);
++                delete chosen;
++            });
++            auto install = new QPushButton("Install");
++            connect(install, &QPushButton::clicked, this, [this, path, what, chosen] {
++                *chosen = true;
++                QTimer::singleShot(0, this, [this, path, what] { this->update(path, what); });
++            });
++            dialog->set_button(install);
++            dialog->open();
++        });
++    });
++}
++
++void UpdatePrompts::toast(const QString &text)
++{
++    auto bar = new SnackBar(this->arbiter);
++    bar->setAttribute(Qt::WA_DeleteOnClose);
++    auto label = new QLabel(text);
++    label->setFont(this->arbiter.forge().font(14));
++    bar->set_body(label);
++    bar->open(4000);
++}
+diff --git a/src/app/window.cpp b/src/app/window.cpp
+index 9bce55a..4527ed8 100644
+--- a/src/app/window.cpp
++++ b/src/app/window.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include "app/widgets/osd.hpp"
+ #include "app/widgets/phone_banner.hpp"
++#include "app/services/update_prompts.hpp"
+ #include "app/widgets/touch_input.hpp"
+ #include "app/window.hpp"
+ #include "app/services/dash_remote.hpp"
+@@ -249,6 +250,8 @@ MainWindow::MainWindow(QRect geometry)
+     new Osd(this->arbiter, this);
+     // The phone's calls and notifications, over any page
+     new PhoneBanner(this->arbiter, this);
++    // Software updates: asked about when one's available or on a USB drive
++    new UpdatePrompts(this->arbiter, this);
+ 
+     // On-screen keyboard and dialog sizing for plain Qt widgets (plugins)
+     qApp->installEventFilter(new TouchInput(this->arbiter, this));
+-- 
+2.43.0
+

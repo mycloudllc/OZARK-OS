@@ -1,0 +1,95 @@
+From c818392ecccd8956941417b5a947766dd82c2a61 Mon Sep 17 00:00:00 2001
+From: Ozark <ozark@localhost>
+Date: Sun, 13 Dec 2026 22:20:14 -0600
+Subject: [PATCH 79/81] Network > SSH: just Enabled or Disabled, and the button
+ beside it
+
+The card said 'Enabled: ssh root@<address> or root@<address>', a result
+line, and the button on a row of its own. Now one line: the state and the
+button. A failure shows under it (and 'The SSH server isn't running' when
+it's on but not serving).
+---
+ src/app/pages/network_settings.cpp | 41 +++++++++++++++++-------------
+ 1 file changed, 23 insertions(+), 18 deletions(-)
+
+diff --git a/src/app/pages/network_settings.cpp b/src/app/pages/network_settings.cpp
+index 3490afa..041666c 100644
+--- a/src/app/pages/network_settings.cpp
++++ b/src/app/pages/network_settings.cpp
+@@ -204,11 +204,18 @@ QWidget *NetworkSettingsTab::settings_widget()
+ 
+     // SSH: off until turned on through a wizard (the risk, then a root
+     // password); turned off with one tap
++    // Just whether it's on, and the button beside it; a failure shows under
+     auto ssh = this->card(page, "SSH");
++    auto ssh_row = new QWidget(ssh);
++    auto ssh_line = new QHBoxLayout(ssh_row);
++    ssh_line->setContentsMargins(0, 0, 0, 0);
++    ssh_line->setSpacing(int(12 * this->arbiter.layout().scale));
+     this->ssh_state = this->headline(ssh);
+-    this->ssh_result = this->detail(ssh);
+-    this->ssh_result->hide();
+-    this->ssh_toggle = this->action("Enable SSH", ssh, [this] {
++    ssh->layout()->removeWidget(this->ssh_state);
++    this->ssh_state->setParent(ssh_row);
++    this->ssh_state->setWordWrap(false);
++    ssh_line->addWidget(this->ssh_state, 1, Qt::AlignVCenter);
++    this->ssh_toggle = this->action("Enable SSH", ssh_row, [this] {
+         if (!this->ssh_on) {
+             this->open_ssh_wizard();
+             return;
+@@ -216,12 +223,14 @@ QWidget *NetworkSettingsTab::settings_widget()
+         this->ssh_toggle->setEnabled(false);
+         this->run({"ssh", "no"}, [this](bool ok, const QString &message) {
+             this->ssh_toggle->setEnabled(true);
+-            this->report_ssh(ok, ok ? QString("SSH is disabled.") : message);
++            this->report_ssh(ok, ok ? QString() : message);
+             this->refresh();
+         });
+     });
+-    ssh->layout()->addWidget(this->ssh_toggle);
+-    ssh->layout()->setAlignment(this->ssh_toggle, Qt::AlignRight);
++    ssh_line->addWidget(this->ssh_toggle, 0, Qt::AlignVCenter);
++    ssh->layout()->addWidget(ssh_row);
++    this->ssh_result = this->detail(ssh);
++    this->ssh_result->hide();
+ 
+     page->addStretch();
+     return widget;
+@@ -406,17 +415,13 @@ void NetworkSettingsTab::show_status(const QMap<QString, QString> &s)
+ 
+     // SSH
+     const bool ssh_on = s.value("ssh.enabled") == "yes";
+-    if (!ssh_on) {
+-        this->ssh_state->setText("Disabled");
+-    }
+-    else if (s.value("ssh.running") == "active") {
+-        const QStringList addresses = s.value("ssh.addresses").split(' ', Qt::SkipEmptyParts);
+-        this->ssh_state->setText(addresses.isEmpty() ? QString("Enabled, waiting for an address")
+-                                                     : QString("Enabled: ssh root@%1").arg(addresses.join(" or root@")));
+-    }
+-    else {
+-        this->ssh_state->setText("Enabled, but the server isn't running");
+-    }
++    this->ssh_state->setText(ssh_on ? "Enabled" : "Disabled");
++    // On but not serving: say so under it (a failure, not the usual state)
++    const QString not_running = "The SSH server isn't running.";
++    if (ssh_on && s.value("ssh.running") != "active")
++        this->report_ssh(false, not_running);
++    else if (this->ssh_result->text() == not_running)
++        this->report_ssh(true, QString());
+     this->ssh_on = ssh_on;
+     this->ssh_toggle->setText(ssh_on ? "Disable SSH" : "Enable SSH");
+ 
+@@ -1143,7 +1148,7 @@ void NetworkSettingsTab::open_ssh_wizard()
+                         fail(message);
+                     return;
+                 }
+-                this->report_ssh(true, "SSH is enabled.");
++                this->report_ssh(true, QString());
+                 if (alive)
+                     alive->close();
+             });
+-- 
+2.43.0
+

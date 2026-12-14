@@ -1,0 +1,127 @@
+From f1d4f070a412e5e2233a4c080ee345c0e13d90cc Mon Sep 17 00:00:00 2001
+From: Ozark <ozark@localhost>
+Date: Sun, 13 Dec 2026 22:25:17 -0600
+Subject: [PATCH 81/81] Phone banner: a text is two lines, not half the screen
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+A notification showed the app, the sender and the message word-wrapped to
+two lines (more on a long text, and the height was worked out wrong, so it
+took half the screen). Now the sender with the app beside it, one line of
+the message cut short with '…' (the whole of it is in the Notifications
+card), and a smaller icon. Calls are unchanged.
+---
+ include/app/widgets/phone_banner.hpp |  1 +
+ src/app/widgets/phone_banner.cpp     | 50 ++++++++++++++++++++++++----
+ 2 files changed, 44 insertions(+), 7 deletions(-)
+
+diff --git a/include/app/widgets/phone_banner.hpp b/include/app/widgets/phone_banner.hpp
+index d925b01..0cf441f 100644
+--- a/include/app/widgets/phone_banner.hpp
++++ b/include/app/widgets/phone_banner.hpp
+@@ -39,6 +39,7 @@ class PhoneBanner : public QDialog {
+     QLabel *title;
+     QLabel *subtitle;
+     QLabel *body;
++    QString body_text;  // the message in full; one line of it shows
+     QPushButton *decline;
+     QPushButton *answer;
+     QPushButton *end;
+diff --git a/src/app/widgets/phone_banner.cpp b/src/app/widgets/phone_banner.cpp
+index f81db3f..320fd37 100644
+--- a/src/app/widgets/phone_banner.cpp
++++ b/src/app/widgets/phone_banner.cpp
+@@ -38,6 +38,27 @@ QString initial(const QString &name)
+             return QString(c).toUpper();
+     return QString();
+ }
++// One line, cut short with "…" to whatever width the banner gives it
++class OneLine : public QLabel {
++   public:
++    using QLabel::QLabel;
++    void set_full(const QString &text)
++    {
++        this->full = text;
++        this->cut();
++    }
++
++   protected:
++    void resizeEvent(QResizeEvent *event) override
++    {
++        QLabel::resizeEvent(event);
++        this->cut();
++    }
++
++   private:
++    void cut() { this->setText(this->fontMetrics().elidedText(this->full, Qt::ElideRight, qMax(this->width(), 20))); }
++    QString full;
++};
+ }  // namespace
+ 
+ PhoneBanner::PhoneBanner(Arbiter &arbiter, QWidget *parent)
+@@ -74,9 +95,11 @@ PhoneBanner::PhoneBanner(Arbiter &arbiter, QWidget *parent)
+     tf.setWeight(QFont::Bold);
+     this->title->setFont(tf);
+     text->addWidget(this->title);
+-    this->body = new QLabel(this->panel);
++    // One line of a message, cut short with "…" (the whole of it is in the
++    // Notifications card): wrapped, a long text took half the screen
++    this->body = new OneLine(this->panel);
+     this->body->setFont(this->arbiter.forge().font(12));
+-    this->body->setWordWrap(true);
++    this->body->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+     text->addWidget(this->body);
+     layout->addLayout(text, 1);
+ 
+@@ -174,6 +197,9 @@ void PhoneBanner::show_call(const QVariantMap &call)
+     const QString name = call.value("name").toString();
+     const QString number = call.value("number").toString();
+ 
++    this->avatar->setFixedSize(int(52 * s), int(52 * s));
++    this->subtitle->show();
++    this->title->setTextFormat(Qt::PlainText);
+     // A call out arrives without a number (Android doesn't say who)
+     this->title->setText(!name.isEmpty()     ? name
+                          : !number.isEmpty() ? number
+@@ -231,22 +257,32 @@ void PhoneBanner::show_notification(const QVariantMap &n)
+     const QString title = n.value("title").toString();
+     const QString text = n.value("text").toString();
+ 
+-    this->subtitle->setText(app.isEmpty() ? QString("Notification") : app);
+-    this->title->setText(title.isEmpty() ? app : title);
+-    this->body->setText(this->body->fontMetrics().elidedText(text.simplified(), Qt::ElideRight, int(560 * s) * 2));
++    // Compact: who, and the app beside it on one line; one line of the message
++    this->avatar->setFixedSize(int(40 * s), int(40 * s));
++    this->subtitle->hide();
++    const QString who = (title.isEmpty() ? app : title).toHtmlEscaped();
++    this->title->setTextFormat(Qt::RichText);
++    this->title->setText(app.isEmpty() || title.isEmpty()
++                             ? who
++                             : QString("%1&nbsp;&nbsp;<span style=\"font-weight: 400; font-size: %2pt; color: %3;\">%4</span>")
++                                   .arg(who)
++                                   .arg(this->subtitle->font().pointSizeF())
++                                   .arg(m.on_surface_variant.name(), app.toHtmlEscaped()));
++    this->body_text = text.simplified();
++    static_cast<OneLine *>(this->body)->set_full(this->body_text);
+     this->body->setVisible(!text.isEmpty());
+ 
+     const int d = this->avatar->width();
+     this->avatar->setStyleSheet(QString("background-color: %1; color: %2; border-radius: %3px; font-weight: 700;")
+                                     .arg(m.primary_container.name(), m.on_primary_container.name())
+-                                    .arg(int(16 * s)));
++                                    .arg(int(12 * s)));
+     const QString letter = initial(app.isEmpty() ? title : app);
+     if (letter.isEmpty()) {
+         this->avatar->setText(QString());
+         this->avatar->setPixmap(tinted("notifications", m.on_primary_container, int(26 * s)));
+     } else {
+         this->avatar->setPixmap(QPixmap());
+-        QFont f = this->arbiter.forge().font(18);
++        QFont f = this->arbiter.forge().font(15);
+         f.setWeight(QFont::Bold);
+         this->avatar->setFont(f);
+         this->avatar->setText(letter);
+-- 
+2.43.0
+

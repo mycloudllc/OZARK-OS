@@ -1,0 +1,100 @@
+From 9e3b02983904b8999d5ae05f8dc170bea5fe978d Mon Sep 17 00:00:00 2001
+From: Ozark <ozark@localhost>
+Date: Sun, 13 Dec 2026 22:12:57 -0600
+Subject: [PATCH 77/81] Overview: the truck card keeps its share; long titles
+ cut short
+
+A long Bluetooth title and artist widened Now playing, and the Speed card's
+'No live values yet' widened the left column, until the truck card (the
+tire pressures) was a sliver. The big cards now take the size the layout
+gives them (horizontal policy Ignored too), Now playing's title and
+subtitle are elided labels, and 'No live values yet' goes on its own line
+under the dash, where the Driving/Parked pill goes.
+---
+ src/app/pages/overview.cpp | 34 +++++++++++++++++++++++++---------
+ 1 file changed, 25 insertions(+), 9 deletions(-)
+
+diff --git a/src/app/pages/overview.cpp b/src/app/pages/overview.cpp
+index 7b8fc43..4c61f13 100644
+--- a/src/app/pages/overview.cpp
++++ b/src/app/pages/overview.cpp
+@@ -281,11 +281,13 @@ void OverviewPage::init()
+     grid->setRowStretch(1, 1);
+ 
+     outer->addWidget(body, 1);
+-    // The big cards take the height they're given, not the height their
+-    // contents ask for (the tiles keep theirs)
++    // The big cards take the size they're given, not the size their contents
++    // ask for (the tiles keep theirs): a long song title once widened Now
++    // playing until the truck card was a sliver
+     for (QFrame *card : {this->hero_card, this->notes_card, truck, playing, lights}) {
+         QSizePolicy policy = card->sizePolicy();
+         policy.setVerticalPolicy(QSizePolicy::Ignored);
++        policy.setHorizontalPolicy(QSizePolicy::Ignored);
+         card->setSizePolicy(policy);
+     }
+     this->hero_card->installEventFilter(this);
+@@ -485,7 +487,10 @@ QFrame *OverviewPage::hero()
+     speed_row->addWidget(this->speed, 0, Qt::AlignBottom);
+     this->speed_unit = this->caption(QString(), card);
+     this->speed_unit->setFont(this->arbiter.forge().font(14));
+-    speed_row->addWidget(this->speed_unit, 0, Qt::AlignBottom);
++    // "No live values yet" wraps beside the dash instead of widening the card
++    this->speed_unit->setWordWrap(true);
++    this->speed_unit->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
++    speed_row->addWidget(this->speed_unit, 1, Qt::AlignBottom);
+     speed_row->addStretch();
+     left->addLayout(speed_row);
+ 
+@@ -541,12 +546,19 @@ QFrame *OverviewPage::now_playing()
+ 
+     auto text = new QVBoxLayout();
+     text->setSpacing(0);
+-    this->media_title = new QLabel(card);
++    // Long titles and artists are cut short with "…" rather than widening
++    // the card (which squeezed the truck card to a sliver)
++    this->media_title = new ElidedLabel(card);
+     QFont tf = this->arbiter.forge().font(13);
+     tf.setWeight(QFont::DemiBold);
+     this->media_title->setFont(tf);
++    this->media_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+     text->addWidget(this->media_title);
+-    this->media_subtitle = this->caption(QString(), card);
++    auto subtitle = new ElidedLabel(card);
++    subtitle->setProperty("ov", "caption");
++    subtitle->setFont(this->arbiter.forge().font(10));
++    subtitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
++    this->media_subtitle = subtitle;
+     text->addWidget(this->media_subtitle);
+     row->addLayout(text, 1);
+ 
+@@ -983,9 +995,13 @@ void OverviewPage::update_vehicle()
+                 .arg(int(12 * sc)).arg(int(4 * sc)).arg(int(12 * sc)));
+         this->drive_pill->show();
+     } else {
++        // The dash, and why on its own line under it (where the pill goes)
+         this->speed->setText("–");
+-        this->speed_unit->setText(vehicle.running ? "No live values yet" : "Vehicle service not running");
+-        this->drive_pill->hide();
++        this->speed_unit->clear();
++        this->drive_pill->setText(vehicle.running ? "No live values yet" : "Vehicle service not running");
++        this->drive_pill->setStyleSheet(QString("color: %1; background: transparent; padding: 0px; font-weight: 400;")
++                                            .arg(m.on_surface_variant.name()));
++        this->drive_pill->show();
+     }
+ 
+     // Tiles
+@@ -1174,8 +1190,8 @@ void OverviewPage::update_media()
+             parts << st.value("device").toString();
+         subtitle = parts.isEmpty() ? (source == "bluetooth" ? "Bluetooth" : "Local music") : parts.join(" · ");
+     }
+-    this->media_title->setText(this->media_title->fontMetrics().elidedText(title, Qt::ElideRight, this->media_title->width() > 40 ? this->media_title->width() : 260));
+-    this->media_subtitle->setText(subtitle);
++    static_cast<ElidedLabel *>(this->media_title)->set_full(title);
++    static_cast<ElidedLabel *>(this->media_subtitle)->set_full(subtitle);
+ 
+     // The art square: an icon on the accent fading into the raised card colour
+     const int r = int(16 * this->arbiter.layout().scale);
+-- 
+2.43.0
+

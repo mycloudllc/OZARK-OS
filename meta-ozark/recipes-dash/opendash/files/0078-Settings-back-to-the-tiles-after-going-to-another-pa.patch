@@ -1,0 +1,33 @@
+From a8429af23165d5f052fc5e46973463714f60f5b7 Mon Sep 17 00:00:00 2001
+From: Ozark <ozark@localhost>
+Date: Sun, 13 Dec 2026 22:13:59 -0600
+Subject: [PATCH 78/81] Settings: back to the tiles after going to another page
+
+Leaving Settings from a category (say Network) and coming back opened that
+category again. Settings now returns to its tiles when it's hidden; a
+pop-up over it doesn't hide it.
+---
+ src/app/pages/settings.cpp | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/app/pages/settings.cpp b/src/app/pages/settings.cpp
+index 6861038..d5b1729 100644
+--- a/src/app/pages/settings.cpp
++++ b/src/app/pages/settings.cpp
+@@ -257,6 +257,13 @@ bool SettingsPage::event(QEvent *event)
+             this->place_tab_strip();
+             QTimer::singleShot(0, this, [this]{ this->place_tab_strip(); });
+             break;
++        case QEvent::Hide:
++            // Gone to another page: Settings opens on its tiles next time,
++            // not on the category it was left in. (A pop-up over Settings
++            // doesn't hide it, so a dialog opened from a category keeps it.)
++            if (!event->spontaneous() && this->currentIndex() != 0)
++                this->setCurrentIndex(0);
++            break;
+         default:
+             break;
+     }
+-- 
+2.43.0
+

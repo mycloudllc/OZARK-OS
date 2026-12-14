@@ -94,6 +94,11 @@ SRC_URI = " \
     file://0074-Android-Auto-fills-its-page-when-the-phone-connects-.patch \
     file://0075-Update-Modules-only-recognised-modules-each-with-its.patch \
     file://0076-Equalizer-set-the-bands-through-PipeWire-pw-cli-inst.patch \
+    file://0077-Overview-the-truck-card-keeps-its-share-long-titles-.patch \
+    file://0078-Settings-back-to-the-tiles-after-going-to-another-pa.patch \
+    file://0079-Network-SSH-just-Enabled-or-Disabled-and-the-button-.patch \
+    file://0080-Settings-a-bold-arrow-in-a-round-button-for-Back.patch \
+    file://0081-Phone-banner-a-text-is-two-lines-not-half-the-screen.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \

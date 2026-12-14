@@ -132,7 +132,8 @@ RtAudio). The equalizer is a filter-chain running the ozark-eq10 LADSPA plugin, 
 output (sink `ozark_eq`), which Dash drives with `pw-cli set-param`. The Orange Pi 3B's onboard
 mic (`alsa_input.rk809`) is the default input. Bluetooth is PipeWire's own: the radio is an
 A2DP sink and the phone's hands-free unit (HFP, native backend, no oFono), so the phone's music
-and the caller's voice play to the default output and the mic goes to the phone. Everything
+and the caller's voice play to the default output, and the mic goes to the phone through
+WebRTC echo cancelling (`ozark_ec.source`, referenced to what the card plays). Everything
 runs at 48 kHz. The Broadcom adapters' call audio (SCO) is routed over HCI at boot
 (`recipes-connectivity/bluez5`, `ozark-bt-sco`).
 BlueZ (`recipes-connectivity/bluez5`): the unit is **TrailCommand Radio** (`files/main.conf`),

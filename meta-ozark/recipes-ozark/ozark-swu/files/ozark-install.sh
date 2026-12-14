@@ -36,6 +36,18 @@ case "$1" in
         # The image is smaller than the slot: grow it (e2fsck exits 1 when it fixed something)
         e2fsck -fy "$dev" > /dev/null 2>&1 || [ $? -le 1 ]
         resize2fs "$dev" > /dev/null 2>&1
+        # Keep the radio's machine ID: the new slot's image has an empty one,
+        # and a new ID gave the Wi-Fi a new DHCP identity (and address) after
+        # every update. Best effort: an update never fails over this.
+        if [ -s /etc/machine-id ]; then
+            mnt=$(mktemp -d) && {
+                if mount -t ext4 "$dev" "$mnt" 2>/dev/null; then
+                    cp /etc/machine-id "$mnt/etc/machine-id" 2>/dev/null || true
+                    umount "$mnt" 2>/dev/null || true
+                fi
+                rmdir "$mnt" 2>/dev/null || true
+            }
+        fi
         sed -i "s|root=[^ ]*|root=$dev|" "$boot/$slot/cmdline.txt"
         if [ "$LOADER" = uboot ]; then
             # Not started until "ozark-update reboot" removes tried.txt

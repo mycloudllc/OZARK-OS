@@ -530,6 +530,9 @@ DHCP=yes
 # Ethernet is 10, LTE 700: Wi-Fi in range saves mobile data
 RouteMetric=600
 UseMTU=yes
+# Identify by the radio's MAC address, as Ethernet does, so the router keeps
+# giving the same address (the default identity comes from the machine ID)
+ClientIdentifier=mac
 NET
     networkctl reload
     for r in /sys/class/rfkill/*; do

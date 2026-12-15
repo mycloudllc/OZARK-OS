@@ -37,5 +37,10 @@ EXTRA_OECMAKE = "-DUSE_NEON=ON \
                  -DFAAD2_CMAKE_ARGS=-DCMAKE_TOOLCHAIN_FILE=${WORKDIR}/toolchain.cmake \
                  "
 
-# Only the nrsc5 command is used; libnrsc5 (unversioned) stays in -dev
-FILES:${PN} = "${bindir}/nrsc5"
+# Only the nrsc5 command is used (it links the library statically): the
+# library and its header aren't installed (libnrsc5.so has no version,
+# which packaging rejects)
+do_install:append() {
+    rm -f ${D}${libdir}/libnrsc5.so ${D}${libdir}/libnrsc5_static.a ${D}${includedir}/nrsc5.h
+    rmdir --ignore-fail-on-non-empty ${D}${libdir} ${D}${includedir} 2>/dev/null || true
+}

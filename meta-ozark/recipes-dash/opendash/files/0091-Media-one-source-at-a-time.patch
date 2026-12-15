@@ -1,0 +1,60 @@
+From 05d8a0978d4d832b8f6d7755d9e0cc5a965c0e49 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 21:34:03 -0600
+Subject: [PATCH] Media: one source at a time
+
+Whatever starts playing (the radio, Android Auto's music, Bluetooth
+music, the local player, from the screen, the phone app or the phone)
+stops the others: the radio stops, the players pause.
+---
+ src/app/services/media_remote.cpp | 21 ++++++++++++++++++---
+ 1 file changed, 18 insertions(+), 3 deletions(-)
+
+diff --git a/src/app/services/media_remote.cpp b/src/app/services/media_remote.cpp
+index 978a75f..dcb5a4d 100644
+--- a/src/app/services/media_remote.cpp
++++ b/src/app/services/media_remote.cpp
+@@ -1,5 +1,7 @@
+ #include "app/services/media_remote.hpp"
+ 
++#include <QTimer>
++
+ MediaRemote &MediaRemote::instance()
+ {
+     static MediaRemote remote;
+@@ -9,6 +11,7 @@ MediaRemote &MediaRemote::instance()
+ void MediaRemote::report(const QString &source, const QVariantMap &state)
+ {
+     QVariantMap current = this->sources.value(source).toMap();
++    const bool was_playing = current.value("playing").toBool();
+     bool changed = false;
+     for (auto it = state.begin(); it != state.end(); ++it) {
+         if (current.value(it.key()) != it.value()) {
+@@ -32,9 +35,21 @@ void MediaRemote::report(const QString &source, const QVariantMap &state)
+             }
+         }
+     }
+-    if (!changed)
+-        return;
+-    emit this->changed();
++    if (changed)
++        emit this->changed();
++
++    // One source at a time: the one that starts stops the others (the radio
++    // stops, the players pause). Android Auto's music and Bluetooth's are
++    // both "bluetooth"; that tab keeps those two apart itself. After this
++    // report is done (the others report back as they stop).
++    if (state.value("playing").toBool() && !was_playing) {
++        QTimer::singleShot(0, this, [this, source] {
++            for (const QString &other : this->sources.keys()) {
++                if (other != source && this->sources.value(other).toMap().value("playing").toBool())
++                    emit this->request(other, "pause", {});
++            }
++        });
++    }
+ }
+ 
+ QVariantMap MediaRemote::state() const
+-- 
+2.43.0
+

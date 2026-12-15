@@ -1,0 +1,895 @@
+From 3774dc409660f6c45d67e35e371f388059d3875e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 21:24:55 -0600
+Subject: [PATCH] Updates: release-notes popups, a progress banner, quiet on
+ the update screen
+
+The popups (update available, ready to restart, USB drive, failed) show
+the version with a tag, what's new as points and a muted line (size,
+file). While the popup's update downloads and installs, a banner at the
+top shows the step and percent (a tap puts it away), and Settings >
+Update shows it too. No popups over Settings > Update, which shows the
+same; one already up closes when it opens.
+---
+ assets/icons/download.svg               |   4 +
+ assets/resources.qrc                    |   1 +
+ include/app/pages/update_settings.hpp   |   8 +
+ include/app/services/update_prompts.hpp |  31 +++-
+ include/app/widgets/dialog.hpp          |   3 +
+ include/app/widgets/update_banner.hpp   |  51 ++++++
+ src/app/pages/update_settings.cpp       |  76 +++++++-
+ src/app/services/update_prompts.cpp     | 220 +++++++++++++++++++-----
+ src/app/widgets/dialog.cpp              |   8 +
+ src/app/widgets/update_banner.cpp       | 202 ++++++++++++++++++++++
+ 10 files changed, 558 insertions(+), 46 deletions(-)
+ create mode 100644 assets/icons/download.svg
+ create mode 100644 include/app/widgets/update_banner.hpp
+ create mode 100644 src/app/widgets/update_banner.cpp
+
+diff --git a/assets/icons/download.svg b/assets/icons/download.svg
+new file mode 100644
+index 0000000..14fabc0
+--- /dev/null
++++ b/assets/icons/download.svg
+@@ -0,0 +1,4 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
++    <path fill="none" d="M0 0h24v24H0z"/>
++    <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
++</svg>
+diff --git a/assets/resources.qrc b/assets/resources.qrc
+index bb5ed44..e9693fc 100644
+--- a/assets/resources.qrc
++++ b/assets/resources.qrc
+@@ -21,6 +21,7 @@
+         <file>icons/folder.svg</file>
+         <file>icons/music_note.svg</file>
+         <file>icons/radio.svg</file>
++        <file>icons/download.svg</file>
+         <file>icons/pause.svg</file>
+         <file>icons/stop.svg</file>
+         <file>icons/brightness_low.svg</file>
+diff --git a/include/app/pages/update_settings.hpp b/include/app/pages/update_settings.hpp
+index bdf097b..0a0edd7 100644
+--- a/include/app/pages/update_settings.hpp
++++ b/include/app/pages/update_settings.hpp
+@@ -40,6 +40,14 @@ class UpdateSettingsTab : public QWidget {
+              std::function<void(bool, const QString &)> done);
+     // A long job (check, download, install): progress bar, buttons off
+     void job(const QStringList &args, std::function<void(bool, const QString &)> done);
++    // The progress bar and step, as a job runs (ours or the update prompt's)
++    void job_start(bool install);
++    void job_output(const QString &line);
++    void job_stop();
++    // The update prompt's download and install, shown here too
++    void follow_prompts();
++    bool following = false;
++    bool prompt_job = false;
+     void refresh();
+     void show_status(const QMap<QString, QString> &status);
+     void set_busy(bool busy);
+diff --git a/include/app/services/update_prompts.hpp b/include/app/services/update_prompts.hpp
+index 9a99674..c279f3c 100644
+--- a/include/app/services/update_prompts.hpp
++++ b/include/app/services/update_prompts.hpp
+@@ -13,6 +13,7 @@ class Dialog;
+ class QFileSystemWatcher;
+ class QTimer;
+ class QWidget;
++class UpdateBanner;
+ 
+ // Software updates, asked about over any page (Settings > Update does the
+ // same by hand):
+@@ -31,8 +32,31 @@ class UpdatePrompts : public QObject {
+ 
+    public:
+     UpdatePrompts(Arbiter &arbiter, QWidget *window);
++    static UpdatePrompts *instance() { return instance_; }
++
++    // Settings > Update is on screen: it shows everything itself, so no
++    // prompts over it (one already up is closed)
++    void set_update_screen(bool showing);
++    // An update of ours is downloading or installing: its step and percent
++    bool busy() const { return this->job; }
++    QString job_step() const { return this->step; }
++    int job_progress() const { return this->percent; }
++
++   signals:
++    // For Settings > Update, which shows our download and install too
++    void job_started();
++    void job_output(const QString &line);  // ozark-update's "step ..." and "progress N"
++    void job_finished(bool ok, const QString &message);
+ 
+    private:
++    static UpdatePrompts *instance_;
++    bool update_screen = false;
++    bool job = false;
++    QString step;
++    int percent = 0;
++    void job_line(const QString &line);
++    void job_end(bool ok, const QString &message);
++
+     using Status = QMap<QString, QString>;
+ 
+     Arbiter &arbiter;
+@@ -63,6 +87,11 @@ class UpdatePrompts : public QObject {
+     void usb_changed();
+     void scan_usb();
+ 
+-    Dialog *dialog(const QString &title, const QString &text, const QString &later);
++    // The popups' look: the title, then the version with a small tag
++    // ("New", "Installed", "USB"), what's in it as points, a line of text and
++    // a muted line under it (size, file); Later is the cancel button
++    Dialog *dialog(const QString &title, const QString &version, const QString &tag, const QStringList &points,
++                   const QString &text, const QString &meta, const QString &later);
++    UpdateBanner *banner = nullptr;
+     void toast(const QString &text);
+ };
+diff --git a/include/app/widgets/dialog.hpp b/include/app/widgets/dialog.hpp
+index 3228d65..a6ffcaf 100644
+--- a/include/app/widgets/dialog.hpp
++++ b/include/app/widgets/dialog.hpp
+@@ -24,6 +24,9 @@ class Dialog : public QDialog {
+     void set_button(QPushButton *button);
+     // Label of the button that just closes the dialog ("cancel" by default)
+     void set_cancel_text(QString text);
++    // Room inside the card's edge, and between its parts and its buttons
++    // (the update popups are roomier than the default)
++    void set_padding(int left_right, int top, int bottom, int spacing, int button_spacing);
+     // Size and centre against this widget instead of the parent (e.g. a
+     // keyboard owned by a plugin's dialog, laid out over the whole window)
+     void set_area(QWidget *area) { this->area_ = area; }
+diff --git a/include/app/widgets/update_banner.hpp b/include/app/widgets/update_banner.hpp
+new file mode 100644
+index 0000000..33de8ed
+--- /dev/null
++++ b/include/app/widgets/update_banner.hpp
+@@ -0,0 +1,51 @@
++#pragma once
++
++#include <QDialog>
++
++class Arbiter;
++class QFrame;
++class QLabel;
++class QProgressBar;
++class QTimer;
++
++// An update downloading or installing in the background (UpdatePrompts):
++// a card at the top of the screen with the step, the percent and a bar, up
++// until it's done. A tap puts it away until the next step. Built like the
++// phone banner: a frameless dialog, which composites over the main window.
++class UpdateBanner : public QDialog {
++    Q_OBJECT
++
++   public:
++    UpdateBanner(Arbiter &arbiter, QWidget *parent);
++
++    void start(bool install);
++    // ozark-update's "step ..." and "progress N" lines
++    void output(const QString &line);
++    // Done: a moment of "installed" (or gone straight away if it failed)
++    void finish(bool ok);
++    // Settings > Update shows the same: out of the way while it's on screen
++    void set_suppressed(bool suppressed);
++
++   protected:
++    bool eventFilter(QObject *watched, QEvent *event) override;
++    void mouseReleaseEvent(QMouseEvent *event) override;
++
++   private:
++    void present();
++    void place();
++    void apply_theme();
++    void refresh();
++
++    Arbiter &arbiter;
++    QFrame *panel;
++    QLabel *icon;
++    QLabel *title;
++    QLabel *percent_label;
++    QProgressBar *bar;
++    QTimer *hide_timer;
++    QString step;
++    int percent = 0;
++    bool dismissed = false;
++    bool suppressed = false;
++    bool running = false;
++};
+diff --git a/src/app/pages/update_settings.cpp b/src/app/pages/update_settings.cpp
+index dd7d653..4e52d8d 100644
+--- a/src/app/pages/update_settings.cpp
++++ b/src/app/pages/update_settings.cpp
+@@ -8,6 +8,7 @@
+ #include "app/widgets/text_entry.hpp"
+ 
+ #include "app/pages/update_settings.hpp"
++#include "app/services/update_prompts.hpp"
+ 
+ #include <QDate>
+ #include <QDir>
+@@ -57,6 +58,20 @@ UpdateSettingsTab::UpdateSettingsTab(Arbiter &arbiter, QWidget *parent)
+ void UpdateSettingsTab::showEvent(QShowEvent *event)
+ {
+     QWidget::showEvent(event);
++    this->follow_prompts();
++    // The version and settings filled in, even while the prompt's update runs
++    if (!this->busy && UpdatePrompts::instance() && UpdatePrompts::instance()->busy())
++        this->refresh();
++    if (auto prompts = UpdatePrompts::instance()) {
++        prompts->set_update_screen(true);
++        // Its update is running: show it here
++        if (prompts->busy() && !this->prompt_job) {
++            this->prompt_job = true;
++            this->job_start(prompts->job_step() == "Installing");
++            this->job_output("step " + prompts->job_step());
++            this->job_output(QString("progress %1").arg(prompts->job_progress()));
++        }
++    }
+     if (!this->busy) {
+         this->refresh();
+         // Update files on a USB drive: found and selected without asking
+@@ -68,6 +83,8 @@ void UpdateSettingsTab::showEvent(QShowEvent *event)
+ void UpdateSettingsTab::hideEvent(QHideEvent *event)
+ {
+     QWidget::hideEvent(event);
++    if (auto prompts = UpdatePrompts::instance())
++        prompts->set_update_screen(false);
+     this->timer->stop();
+ }
+ 
+@@ -240,6 +257,59 @@ void UpdateSettingsTab::run(const QStringList &args, std::function<void(const QS
+     process->start(kTool, args);
+ }
+ 
++void UpdateSettingsTab::follow_prompts()
++{
++    auto prompts = UpdatePrompts::instance();
++    if (this->following || !prompts)
++        return;
++    this->following = true;
++    connect(prompts, &UpdatePrompts::job_started, this, [this] {
++        this->prompt_job = true;
++        this->job_start(false);
++    });
++    connect(prompts, &UpdatePrompts::job_output, this, [this](const QString &line) {
++        if (this->prompt_job)
++            this->job_output(line);
++    });
++    connect(prompts, &UpdatePrompts::job_finished, this, [this](bool ok, const QString &message) {
++        if (!this->prompt_job)
++            return;
++        this->prompt_job = false;
++        this->job_stop();
++        this->report(ok, ok ? QString() : message);
++        this->refresh();
++    });
++}
++
++void UpdateSettingsTab::job_start(bool install)
++{
++    this->set_busy(true);
++    this->report(true, QString());
++    this->progress->setValue(0);
++    this->progress->show();
++    this->step->show();
++    this->step->clear();
++    this->restart_button->hide();
++    this->state->setText(install ? kUpdatingText : "Working on it: the radio keeps running meanwhile.");
++}
++
++void UpdateSettingsTab::job_output(const QString &line)
++{
++    if (line.startsWith("step "))
++        this->step->setText(line.mid(5) + "...");
++    else if (line.startsWith("progress "))
++        this->progress->setValue(line.mid(9).toInt());
++    else if (line.startsWith("removed="))
++        this->usb_removed = line.mid(8);
++}
++
++void UpdateSettingsTab::job_stop()
++{
++    this->progress->hide();
++    this->step->hide();
++    this->set_busy(false);
++}
++
+ void UpdateSettingsTab::job(const QStringList &args, std::function<void(bool, const QString &)> done)
+ {
+     this->set_busy(true);
+@@ -321,10 +391,12 @@ void UpdateSettingsTab::show_status(const QMap<QString, QString> &s)
+         text = QString("%1 is available.").arg(ozark_version(s.value("available.version"), s.value("available.build")));
+     else
+         text = "Up to date with what this radio knows of.";
+-    this->state->setText(text);
++    // A job of ours (or the update prompt's) shows its own words meanwhile
++    if (!this->busy)
++        this->state->setText(text);
+ 
+     const bool pending = state == "pending";
+-    this->restart_button->setVisible(pending);
++    this->restart_button->setVisible(pending && !this->busy);
+     this->restart_question->setText(QString("Restart into %1 now?").arg(target));
+ 
+     if (!this->filled) {
+diff --git a/src/app/services/update_prompts.cpp b/src/app/services/update_prompts.cpp
+index 554fc5a..2cc5323 100644
+--- a/src/app/services/update_prompts.cpp
++++ b/src/app/services/update_prompts.cpp
+@@ -18,6 +18,10 @@
+ #include "app/arbiter.hpp"
+ #include "app/pages/update_settings.hpp"
+ #include "app/widgets/dialog.hpp"
++#include "app/widgets/update_banner.hpp"
++#include "app/md3.hpp"
++#include <QHBoxLayout>
++#include <QVBoxLayout>
+ 
+ namespace {
+ const char *kTool = "/usr/sbin/ozark-update";
+@@ -38,6 +42,8 @@ QStringList usb_drives()
+ }
+ }  // namespace
+ 
++UpdatePrompts *UpdatePrompts::instance_ = nullptr;
++
+ UpdatePrompts::UpdatePrompts(Arbiter &arbiter, QWidget *window)
+     : QObject(window)
+     , arbiter(arbiter)
+@@ -46,6 +52,8 @@ UpdatePrompts::UpdatePrompts(Arbiter &arbiter, QWidget *window)
+     , usb_settle(new QTimer(this))
+     , watcher(new QFileSystemWatcher(this))
+ {
++    instance_ = this;
++    this->banner = new UpdateBanner(arbiter, window);
+     // Not there (QEMU, a PC): nothing to do
+     if (!QFileInfo(kTool).isExecutable())
+         return;
+@@ -135,9 +143,41 @@ void UpdatePrompts::snooze(const QString &key)
+     this->snoozed_until = QDateTime::currentDateTime().addSecs(kSnoozeHours * 3600);
+ }
+ 
++void UpdatePrompts::set_update_screen(bool showing)
++{
++    this->update_screen = showing;
++    this->banner->set_suppressed(showing);
++    if (showing && this->asking)
++        this->asking->close();
++}
++
++void UpdatePrompts::job_line(const QString &line)
++{
++    if (line.startsWith("step "))
++        this->step = line.mid(5);
++    else if (line.startsWith("progress "))
++        this->percent = line.mid(9).toInt();
++    else
++        return;
++    this->banner->output(line);
++    emit this->job_output(line);
++}
++
++void UpdatePrompts::job_end(bool ok, const QString &message)
++{
++    this->working = false;
++    this->job = false;
++    this->banner->finish(ok);
++    emit this->job_finished(ok, message);
++    // Settings > Update shows what went wrong itself
++    if (ok || this->update_screen)
++        return;
++    this->failed(message);
++}
++
+ void UpdatePrompts::consider(const Status &s)
+ {
+-    if (this->working || this->asking || s.value("supported") != "yes" || s.value("busy") == "yes")
++    if (this->update_screen || this->working || this->asking || s.value("supported") != "yes" || s.value("busy") == "yes")
+         return;
+ 
+     // Installed, not restarted into yet (by us, Settings > Update, or before
+@@ -157,15 +197,67 @@ void UpdatePrompts::consider(const Status &s)
+     this->offer(s);
+ }
+ 
+-Dialog *UpdatePrompts::dialog(const QString &title, const QString &text, const QString &later)
++Dialog *UpdatePrompts::dialog(const QString &title, const QString &version, const QString &tag,
++                              const QStringList &points, const QString &text, const QString &meta,
++                              const QString &later)
+ {
++    const Md3 m = this->arbiter.theme().scheme();
++    const double sc = this->arbiter.layout().scale;
+     auto dialog = new Dialog(this->arbiter, true, this->arbiter.window());
+     dialog->setAttribute(Qt::WA_DeleteOnClose);
+     dialog->set_title(title);
+-    auto body = new QLabel(text);
+-    body->setWordWrap(true);
+-    body->setFont(this->arbiter.forge().font(14));
+-    body->setContentsMargins(0, 8, 0, 8);
++    dialog->set_padding(int(30 * sc), int(24 * sc), int(20 * sc), int(14 * sc), int(10 * sc));
++
++    auto body = new QWidget();
++    auto layout = new QVBoxLayout(body);
++    layout->setContentsMargins(0, int(4 * sc), 0, int(8 * sc));
++    layout->setSpacing(int(10 * sc));
++
++    // The version, and its tag in the accent
++    if (!version.isEmpty()) {
++        auto row = new QHBoxLayout();
++        auto name = new QLabel(version);
++        QFont nf = this->arbiter.forge().font(15);
++        nf.setWeight(QFont::DemiBold);
++        name->setFont(nf);
++        row->addWidget(name, 1);
++        if (!tag.isEmpty()) {
++            auto pill = new QLabel(tag);
++            pill->setFont(this->arbiter.forge().font(11, true));
++            QColor wash = m.primary;
++            wash.setAlphaF(0.16);
++            pill->setStyleSheet(QString("color: %1; background-color: rgba(%2, %3, %4, %5); border-radius: %6px;"
++                                        "padding: %7px %8px;")
++                                    .arg(m.primary.name())
++                                    .arg(wash.red()).arg(wash.green()).arg(wash.blue()).arg(wash.alpha())
++                                    .arg(int(12 * sc)).arg(int(3 * sc)).arg(int(10 * sc)));
++            row->addWidget(pill, 0, Qt::AlignVCenter);
++        }
++        layout->addLayout(row);
++    }
++    if (!points.isEmpty()) {
++        QStringList items;
++        for (const QString &point : points)
++            items << "&#8226;&nbsp; " + point.toHtmlEscaped();
++        auto list = new QLabel(items.join("<br>"));
++        list->setTextFormat(Qt::RichText);
++        list->setWordWrap(true);
++        list->setFont(this->arbiter.forge().font(14));
++        layout->addWidget(list);
++    }
++    if (!text.isEmpty()) {
++        auto label = new QLabel(text);
++        label->setWordWrap(true);
++        label->setFont(this->arbiter.forge().font(14));
++        layout->addWidget(label);
++    }
++    if (!meta.isEmpty()) {
++        auto label = new QLabel(meta);
++        label->setWordWrap(true);
++        label->setFont(this->arbiter.forge().font(12));
++        label->setStyleSheet(QString("color: %1;").arg(m.on_surface_variant.name()));
++        layout->addWidget(label);
++    }
+     dialog->set_body(body);
+     // Closing it any other way (a tap outside, Back) is the same as this one
+     dialog->set_cancel_text(later);
+@@ -177,18 +269,52 @@ Dialog *UpdatePrompts::dialog(const QString &title, const QString &text, const Q
+     return dialog;
+ }
+ 
++namespace {
++// The release's notes as points: one a line ("- ", "* " and "• " taken
++// off), or split at "; " when it's all one line
++QStringList note_points(QString notes)
++{
++    notes = notes.replace("\\n", "\n").trimmed();
++    QStringList lines = notes.split('\n', Qt::SkipEmptyParts);
++    if (lines.size() == 1)
++        lines = lines.first().split("; ", Qt::SkipEmptyParts);
++    QStringList points;
++    for (QString line : lines) {
++        line = line.trimmed();
++        while (line.startsWith('-') || line.startsWith('*') || line.startsWith(QChar(0x2022)))
++            line = line.mid(1).trimmed();
++        if (line.isEmpty())
++            continue;
++        if (line.size() > 90)
++            line = line.left(88).trimmed() + QChar(0x2026);
++        points << line;
++        if (points.size() == 6)
++            break;
++    }
++    return points;
++}
++
++QString megabytes(const QString &bytes)
++{
++    const qint64 n = bytes.toLongLong();
++    return n > 0 ? QString("About %1 MB").arg(qMax<qint64>(1, (n + 524288) / 1048576)) : QString();
++}
++}  // namespace
++
+ void UpdatePrompts::offer(const Status &s)
+ {
+     const QString key = s.value("available.version") + "/" + s.value("available.build");
+     const QString what = ozark_version(s.value("available.version"), s.value("available.build"));
+-    QString text = QString("%1 is available. It downloads and installs while you drive; you choose when to "
+-                           "restart into it.")
+-                       .arg(what);
+-    const QString notes = QString(s.value("available.notes")).replace("\\n", "\n").trimmed();
+-    if (!notes.isEmpty())
+-        text += "\n\n" + notes.left(400);
+-
+-    auto dialog = this->dialog("Update available", text, "Remind me later");
++    const QStringList points = note_points(s.value("available.notes"));
++    QStringList meta;
++    if (!megabytes(s.value("available.size")).isEmpty())
++        meta << megabytes(s.value("available.size"));
++    meta << "installs while you drive";
++    QString line = meta.join(" \u00b7 ");
++    line[0] = line[0].toUpper();
++    auto dialog = this->dialog("What's new", what, "New", points,
++                               points.isEmpty() ? QString("A newer Ozark OS is ready to download.") : QString(),
++                               line, "Later");
+     // Remind me later: the cancel button, and closing it any other way
+     bool *chosen = new bool(false);
+     connect(dialog, &QObject::destroyed, this, [this, key, chosen] {
+@@ -196,7 +322,7 @@ void UpdatePrompts::offer(const Status &s)
+             this->snooze(key);
+         delete chosen;
+     });
+-    auto never = new QPushButton("Don't remind me");
++    auto never = new QPushButton("Skip this version");
+     connect(never, &QPushButton::clicked, this, [this, key, chosen] {
+         *chosen = true;
+         this->arbiter.settings().setValue(kSkipKey, key);
+@@ -205,6 +331,7 @@ void UpdatePrompts::offer(const Status &s)
+     });
+     dialog->set_button(never);
+     auto update = new QPushButton("Update");
++    update->setProperty("md", "filled");
+     connect(update, &QPushButton::clicked, this, [this, what, chosen] {
+         *chosen = true;
+         // Out of the dialog's click first
+@@ -219,18 +346,25 @@ void UpdatePrompts::offer(const Status &s)
+ void UpdatePrompts::update(const QString &file, const QString &what)
+ {
+     this->working = true;
+-    this->toast(file.isEmpty() ? "Downloading the update in the background..."
+-                               : "Installing the update in the background...");
++    this->job = true;
++    this->step = file.isEmpty() ? "Downloading" : "Installing";
++    this->percent = 0;
++    this->banner->start(!file.isEmpty());
++    emit this->job_started();
+     auto install = [this, file, what] {
+         QStringList args{"install"};
+         if (!file.isEmpty())
+             args << file;
+-        this->run(args, nullptr, [this, what](bool ok, const QString &message) {
+-            this->working = false;
+-            if (ok)
+-                this->ready(what);
+-            else
+-                this->failed(message);
++        this->run(args, [this](const QString &line) { this->job_line(line); },
++                  [this, what](bool ok, const QString &message) {
++            this->job_end(ok, message);
++            // On the update screen it shows the restart itself; elsewhere, after
++            // a moment of "installed" in the banner
++            if (ok && !this->update_screen)
++                QTimer::singleShot(1500, this, [this, what] {
++                    if (!this->update_screen)
++                        this->ready(what);
++                });
+         });
+     };
+     if (!file.isEmpty()) {
+@@ -246,13 +380,12 @@ void UpdatePrompts::update(const QString &file, const QString &what)
+             install();
+             return;
+         }
+-        this->run({"download"}, nullptr, [this, install](bool ok, const QString &message) {
+-            if (ok) {
++        this->run({"download"}, [this](const QString &line) { this->job_line(line); },
++                  [this, install](bool ok, const QString &message) {
++            if (ok)
+                 install();
+-            } else {
+-                this->working = false;
+-                this->failed(message);
+-            }
++            else
++                this->job_end(ok, message);
+         });
+     });
+ }
+@@ -261,11 +394,9 @@ void UpdatePrompts::ready(const QString &what)
+ {
+     if (this->asking)
+         this->asking->close();
+-    auto dialog = this->dialog("Update ready",
+-                               QString("%1 is installed. Restart now to start it? It takes about a minute; "
+-                                       "Android Auto and the music stop meanwhile.")
+-                                   .arg(what),
+-                               "Later");
++    auto dialog = this->dialog("Ready to restart", what, "Installed", {},
++                               "Restart now to start it?",
++                               "Takes about a minute \u00b7 Android Auto and the music stop meanwhile", "Later");
+     bool *chosen = new bool(false);
+     connect(dialog, &QObject::destroyed, this, [this, what, chosen] {
+         if (!*chosen)
+@@ -273,6 +404,7 @@ void UpdatePrompts::ready(const QString &what)
+         delete chosen;
+     });
+     auto now = new QPushButton("Restart now");
++    now->setProperty("md", "filled");
+     connect(now, &QPushButton::clicked, this, [this, chosen] {
+         *chosen = true;
+         QTimer::singleShot(0, this, &UpdatePrompts::restart);
+@@ -284,10 +416,9 @@ void UpdatePrompts::ready(const QString &what)
+ void UpdatePrompts::failed(const QString &reason)
+ {
+     DASH_LOG(error) << "[UpdatePrompts] " << reason.toStdString();
+-    auto dialog = this->dialog("Update didn't install",
+-                               (reason.isEmpty() ? QString("Something went wrong.") : reason) +
+-                                   "\n\nSettings > Update can try again.",
+-                               "OK");
++    auto dialog = this->dialog("Update didn't install", QString(), QString(), {},
++                               reason.isEmpty() ? QString("Something went wrong.") : reason,
++                               "Settings > Update can try again", "OK");
+     dialog->open();
+ }
+ 
+@@ -313,6 +444,9 @@ void UpdatePrompts::usb_changed()
+ // drives (read-only) and lists their .swu files: swu=PATH|VERSION|BUILD|NEWER
+ void UpdatePrompts::scan_usb()
+ {
++    // Settings > Update looks on the drive itself
++    if (this->update_screen)
++        return;
+     if (this->working || this->asking) {
+         // Busy with another prompt or update: look again shortly
+         if (!this->working)
+@@ -356,11 +490,10 @@ void UpdatePrompts::scan_usb()
+             }
+             const QString what = ozark_version(best->version, best->build);
+             const QString path = best->path;
+-            auto dialog = this->dialog("Update on the USB drive",
+-                                       QString("%1 is on the USB drive (%2). Install it? It installs while you "
+-                                               "drive; you choose when to restart into it. The file is removed "
+-                                               "from the drive once it's in.")
+-                                           .arg(what, QFileInfo(path).fileName()),
++            auto dialog = this->dialog("Update on the USB drive", what, "USB", {},
++                                       "Install it? It installs while you drive; you choose when to restart.",
++                                       QString("%1 \u00b7 removed from the drive once it's in")
++                                           .arg(QFileInfo(path).fileName()),
+                                        "Not now");
+             bool *chosen = new bool(false);
+             connect(dialog, &QObject::destroyed, this, [this, chosen] {
+@@ -369,6 +502,7 @@ void UpdatePrompts::scan_usb()
+                 delete chosen;
+             });
+             auto install = new QPushButton("Install");
++            install->setProperty("md", "filled");
+             connect(install, &QPushButton::clicked, this, [this, path, what, chosen] {
+                 *chosen = true;
+                 QTimer::singleShot(0, this, [this, path, what] { this->update(path, what); });
+diff --git a/src/app/widgets/dialog.cpp b/src/app/widgets/dialog.cpp
+index a252921..bdc73ae 100644
+--- a/src/app/widgets/dialog.cpp
++++ b/src/app/widgets/dialog.cpp
+@@ -106,6 +106,14 @@ void Dialog::set_button(QPushButton *button)
+     connect(button, &QPushButton::clicked, [this]() { this->close(); });
+ }
+ 
++void Dialog::set_padding(int left_right, int top, int bottom, int spacing, int button_spacing)
++{
++    QLayout *frame = this->layout()->itemAt(0)->widget()->layout();
++    frame->setContentsMargins(left_right, top, left_right, bottom);
++    frame->setSpacing(spacing);
++    this->buttons->setSpacing(button_spacing);
++}
++
+ void Dialog::set_cancel_text(QString text)
+ {
+     if (this->buttons->count() == 0)
+diff --git a/src/app/widgets/update_banner.cpp b/src/app/widgets/update_banner.cpp
+new file mode 100644
+index 0000000..026998f
+--- /dev/null
++++ b/src/app/widgets/update_banner.cpp
+@@ -0,0 +1,202 @@
++#include <QFrame>
++#include <QHBoxLayout>
++#include <QLabel>
++#include <QMouseEvent>
++#include <QPainter>
++#include <QProgressBar>
++#include <QSvgRenderer>
++#include <QTimer>
++#include <QVBoxLayout>
++
++#include "app/arbiter.hpp"
++#include "app/md3.hpp"
++#include "app/widgets/update_banner.hpp"
++
++namespace {
++// How long "installed" stays before the restart question takes over
++constexpr int kDoneMs = 3000;
++
++QPixmap tinted(const QString &name, const QColor &color, int px)
++{
++    QPixmap pixmap(px, px);
++    pixmap.fill(Qt::transparent);
++    QPainter p(&pixmap);
++    QSvgRenderer(QString(":/icons/%1.svg").arg(name)).render(&p);
++    p.setCompositionMode(QPainter::CompositionMode_SourceIn);
++    p.fillRect(pixmap.rect(), color);
++    return pixmap;
++}
++}  // namespace
++
++UpdateBanner::UpdateBanner(Arbiter &arbiter, QWidget *parent)
++    : QDialog(parent, Qt::FramelessWindowHint)
++    , arbiter(arbiter)
++    , hide_timer(new QTimer(this))
++{
++    this->setAttribute(Qt::WA_TranslucentBackground, true);
++    const double s = this->arbiter.layout().scale;
++
++    auto outer = new QHBoxLayout(this);
++    outer->setContentsMargins(0, 0, 0, 0);
++    this->panel = new QFrame(this);
++    this->panel->setObjectName("UpdatePanel");
++    outer->addWidget(this->panel);
++
++    auto layout = new QHBoxLayout(this->panel);
++    layout->setContentsMargins(int(16 * s), int(12 * s), int(18 * s), int(12 * s));
++    layout->setSpacing(int(14 * s));
++
++    this->icon = new QLabel(this->panel);
++    this->icon->setFixedSize(int(44 * s), int(44 * s));
++    this->icon->setAlignment(Qt::AlignCenter);
++    layout->addWidget(this->icon);
++
++    auto text = new QVBoxLayout();
++    text->setSpacing(int(6 * s));
++    auto row = new QHBoxLayout();
++    this->title = new QLabel(this->panel);
++    QFont tf = this->arbiter.forge().font(13);
++    tf.setWeight(QFont::DemiBold);
++    this->title->setFont(tf);
++    row->addWidget(this->title, 1);
++    this->percent_label = new QLabel(this->panel);
++    this->percent_label->setFont(this->arbiter.forge().font(12));
++    row->addWidget(this->percent_label);
++    text->addLayout(row);
++    this->bar = new QProgressBar(this->panel);
++    this->bar->setRange(0, 100);
++    this->bar->setTextVisible(false);
++    this->bar->setFixedHeight(qMax(4, int(6 * s)));
++    text->addWidget(this->bar);
++    layout->addLayout(text, 1);
++
++    this->apply_theme();
++    connect(&this->arbiter, &Arbiter::mode_changed, this, [this] { this->apply_theme(); });
++    connect(&this->arbiter, &Arbiter::color_changed, this, [this] { this->apply_theme(); });
++
++    this->hide_timer->setSingleShot(true);
++    this->hide_timer->setInterval(kDoneMs);
++    connect(this->hide_timer, &QTimer::timeout, this, &QDialog::hide);
++
++    parent->installEventFilter(this);
++    this->hide();
++}
++
++void UpdateBanner::apply_theme()
++{
++    const Md3 m = this->arbiter.theme().scheme();
++    const double s = this->arbiter.layout().scale;
++    QColor wash = m.primary;
++    wash.setAlphaF(0.16);
++    this->panel->setStyleSheet(
++        QString("QFrame#UpdatePanel { background-color: %1; border: 1px solid %2; border-radius: %3px; }"
++                "QLabel { color: %4; background: transparent; }"
++                "QProgressBar { background-color: %5; border: none; border-radius: %6px; }"
++                "QProgressBar::chunk { background-color: %7; border-radius: %6px; }")
++            .arg(m.surface_container_high.name(), m.outline_variant.name())
++            .arg(int(22 * s))
++            .arg(m.on_surface.name(), m.surface_container_highest.name())
++            .arg(qMax(2, int(3 * s)))
++            .arg(m.primary.name()));
++    this->percent_label->setStyleSheet(QString("color: %1;").arg(m.on_surface_variant.name()));
++    const int d = this->icon->width();
++    this->icon->setStyleSheet(QString("background-color: rgba(%1, %2, %3, %4); border-radius: %5px;")
++                                  .arg(wash.red()).arg(wash.green()).arg(wash.blue()).arg(wash.alpha())
++                                  .arg(d / 2));
++    this->refresh();
++}
++
++void UpdateBanner::refresh()
++{
++    const Md3 m = this->arbiter.theme().scheme();
++    const bool done = this->hide_timer->isActive();
++    this->icon->setPixmap(tinted(done ? "check" : "download", m.primary, int(this->icon->width() * 0.55)));
++    this->title->setText(done ? QString("Update installed") : this->step.isEmpty() ? QString("Updating") : this->step);
++    this->percent_label->setText(done ? QString() : QString("%1%").arg(this->percent));
++    this->bar->setValue(done ? 100 : this->percent);
++}
++
++void UpdateBanner::start(bool install)
++{
++    this->hide_timer->stop();
++    this->dismissed = false;
++    this->running = true;
++    this->step = install ? "Installing the update" : "Downloading the update";
++    this->percent = 0;
++    this->refresh();
++    if (!this->suppressed)
++        this->present();
++}
++
++void UpdateBanner::output(const QString &line)
++{
++    if (line.startsWith("step ")) {
++        this->step = line.mid(5);
++        // A new step: back in view if it was put away
++        this->dismissed = false;
++    } else if (line.startsWith("progress ")) {
++        this->percent = qBound(0, line.mid(9).toInt(), 100);
++    } else {
++        return;
++    }
++    this->refresh();
++    if (!this->dismissed && !this->suppressed && !this->isVisible())
++        this->present();
++}
++
++void UpdateBanner::set_suppressed(bool suppressed)
++{
++    this->suppressed = suppressed;
++    if (suppressed)
++        this->hide();
++    else if (this->running && !this->dismissed)
++        this->present();
++}
++
++void UpdateBanner::finish(bool ok)
++{
++    this->running = false;
++    if (!ok || this->suppressed) {
++        this->hide();
++        return;
++    }
++    this->hide_timer->start();
++    this->refresh();
++    if (!this->dismissed)
++        this->present();
++}
++
++void UpdateBanner::present()
++{
++    const double s = this->arbiter.layout().scale;
++    const int width = qMin(int(620 * s), this->parentWidget()->width() - int(48 * s));
++    this->setFixedWidth(width);
++    this->adjustSize();
++    this->place();
++    this->show();
++    this->raise();
++}
++
++// Centred at the top of the main window
++void UpdateBanner::place()
++{
++    const QRect area = this->parentWidget()->rect();
++    this->move(this->parentWidget()->mapToGlobal(
++        QPoint(area.center().x() - this->width() / 2, int(12 * this->arbiter.layout().scale))));
++}
++
++bool UpdateBanner::eventFilter(QObject *watched, QEvent *event)
++{
++    if (watched == this->parentWidget() && event->type() == QEvent::Resize && this->isVisible())
++        this->place();
++    return QDialog::eventFilter(watched, event);
++}
++
++// A tap puts it away (it carries on; Settings > Update shows it too)
++void UpdateBanner::mouseReleaseEvent(QMouseEvent *event)
++{
++    QDialog::mouseReleaseEvent(event);
++    this->dismissed = true;
++    this->hide();
++    this->arbiter.window()->activateWindow();
++}
+-- 
+2.43.0
+

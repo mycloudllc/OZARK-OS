@@ -1,0 +1,287 @@
+From 7d47e737ee2408fc2a5aa28e6ae86668e874a1d6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 21:08:44 -0600
+Subject: [PATCH] Overview: now playing follows what is playing
+
+The card shows the source that started playing last, and hands over to
+another that is still playing when that one stops. Radio shows its
+station with a radio icon; Android Auto's music shows as Android Auto
+(its icon) and its play/pause/next/previous work from the card and the
+phone app (the media buttons are offered to the phone). Bluetooth's
+paused player no longer replaces Android Auto's track; when Android Auto
+disconnects the Bluetooth tab goes back to Bluetooth's player.
+---
+ assets/icons/radio.svg            |  4 ++
+ assets/resources.qrc              |  1 +
+ include/app/pages/media.hpp       |  2 +
+ src/app/pages/media.cpp           | 63 +++++++++++++++++++++++++++++--
+ src/app/pages/openauto.cpp        | 13 +++++--
+ src/app/pages/overview.cpp        | 10 ++++-
+ src/app/services/media_remote.cpp | 14 ++++++-
+ 7 files changed, 96 insertions(+), 11 deletions(-)
+ create mode 100644 assets/icons/radio.svg
+
+diff --git a/assets/icons/radio.svg b/assets/icons/radio.svg
+new file mode 100644
+index 0000000..7887ce9
+--- /dev/null
++++ b/assets/icons/radio.svg
+@@ -0,0 +1,4 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
++    <path fill="none" d="M0 0h24v24H0z"/>
++    <path d="M3.24 6.15C2.51 6.43 2 7.17 2 8v12c0 1.1.89 2 2 2h16c1.11 0 2-.9 2-2V8c0-1.11-.89-2-2-2H8.3l8.26-3.34L15.88 1 3.24 6.15zM7 20c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm13-8h-2v-2h-2v2H4V8h16v4z"/>
++</svg>
+diff --git a/assets/resources.qrc b/assets/resources.qrc
+index be9d502..bb5ed44 100644
+--- a/assets/resources.qrc
++++ b/assets/resources.qrc
+@@ -20,6 +20,7 @@
+         <file>icons/arrow_upward.svg</file>
+         <file>icons/folder.svg</file>
+         <file>icons/music_note.svg</file>
++        <file>icons/radio.svg</file>
+         <file>icons/pause.svg</file>
+         <file>icons/stop.svg</file>
+         <file>icons/brightness_low.svg</file>
+diff --git a/include/app/pages/media.hpp b/include/app/pages/media.hpp
+index 91133f4..d5ee233 100644
+--- a/include/app/pages/media.hpp
++++ b/include/app/pages/media.hpp
+@@ -40,6 +40,8 @@ class BluetoothPlayerTab : public QWidget {
+     // To the remote control (MediaRemote)
+     void report(const QVariantMap &changes = {});
+     bool aa_playing = false;  // Android Auto's media, which has no player to control here
++    bool aa_media = false;    // Android Auto's music is the one on show (controlled with its buttons)
++    QString bt_device;
+ 
+     Arbiter &arbiter;
+     NowPlaying *now_playing;
+diff --git a/src/app/pages/media.cpp b/src/app/pages/media.cpp
+index 30088f0..a6c086a 100644
+--- a/src/app/pages/media.cpp
++++ b/src/app/pages/media.cpp
+@@ -64,7 +64,38 @@ BluetoothPlayerTab::BluetoothPlayerTab(Arbiter &arbiter, QWidget *parent)
+     connect(this->now_playing, &NowPlaying::next, [this]{ if (this->player) this->player->next(); });
+ 
+     connect(&MediaRemote::instance(), &MediaRemote::request, this, [this](const QString &source, const QString &action, const QVariantMap &) {
+-        if (source != "bluetooth" || !this->player)
++        if (source != "bluetooth")
++            return;
++        if (action == "android_auto_ended") {
++            if (this->aa_media) {
++                this->aa_media = false;
++                this->aa_playing = false;
++                this->attach(this->bt_device, this->player);
++                this->playing = this->player && this->player->status() == BluezQt::MediaPlayer::Status::Playing;
++                this->now_playing->set_playing(this->playing);
++                this->report();
++            }
++            return;
++        }
++        // Android Auto's music: its buttons (play/pause/next/previous are
++        // advertised to the phone when it connects)
++        if (this->aa_media) {
++            using aasdk::proto::enums::ButtonCode;
++            ButtonCode::Enum code;
++            if (action == "play" || (action == "toggle" && !this->playing))
++                code = ButtonCode::PLAY;
++            else if (action == "pause" || action == "toggle")
++                code = ButtonCode::PAUSE;
++            else if (action == "next")
++                code = ButtonCode::NEXT;
++            else if (action == "previous")
++                code = ButtonCode::PREV;
++            else
++                return;
++            this->arbiter.android_auto().handler->injectButtonPressHelper(code, Action::ActionState::Triggered);
++            return;
++        }
++        if (!this->player)
+             return;
+         if (action == "play" || (action == "toggle" && !this->playing))
+             this->player->play();
+@@ -84,9 +115,19 @@ BluetoothPlayerTab::BluetoothPlayerTab(Arbiter &arbiter, QWidget *parent)
+         this->show_track(track);
+     });
+     connect(&bluetooth, &Bluetooth::media_player_status_changed, this, [this](BluezQt::MediaPlayer::Status status){
++        const bool bt_playing = status == BluezQt::MediaPlayer::Status::Playing;
++        // Android Auto's music is the one showing: Bluetooth's pause (its
++        // player often sits beside Android Auto) doesn't change that
++        if (this->aa_media && !bt_playing)
++            return;
++        if (this->aa_media && bt_playing && !this->aa_playing) {
++            // Music over Bluetooth itself now
++            this->aa_media = false;
++            this->attach(this->bt_device, this->player);
++        }
+         this->position_base = this->player ? this->player->position() : 0;
+         this->since_report.restart();
+-        this->playing = status == BluezQt::MediaPlayer::Status::Playing;
++        this->playing = bt_playing;
+         this->now_playing->set_playing(this->playing);
+         this->tick();
+         this->report();
+@@ -103,6 +144,7 @@ BluetoothPlayerTab::BluetoothPlayerTab(Arbiter &arbiter, QWidget *parent)
+         if (metadata.has_album_art())
+             art.loadFromData(QByteArray::fromStdString(metadata.album_art()));
+         QMetaObject::invokeMethod(this, [this, title, artist, album, length, art]{
++            this->aa_media = true;
+             this->now_playing->set_message(QString());
+             this->now_playing->set_source("Android Auto");
+             this->now_playing->set_track(title, artist, album);
+@@ -115,6 +157,12 @@ BluetoothPlayerTab::BluetoothPlayerTab(Arbiter &arbiter, QWidget *parent)
+         const bool playing = playback.playback_state() == aasdk::proto::messages::MediaInfoChannelPlaybackData::PLAY;
+         const qint64 progress = qint64(playback.track_progress()) * 1000;
+         QMetaObject::invokeMethod(this, [this, playing, progress]{
++            if (playing && !this->aa_media) {
++                this->aa_media = true;
++                this->now_playing->set_message(QString());
++                this->now_playing->set_source("Android Auto");
++                this->report({{"device", "Android Auto"}});
++            }
+             this->playing = playing;
+             this->position_base = progress;
+             this->since_report.restart();
+@@ -135,6 +183,13 @@ BluetoothPlayerTab::BluetoothPlayerTab(Arbiter &arbiter, QWidget *parent)
+ 
+ void BluetoothPlayerTab::attach(const QString &device, BluezQt::MediaPlayerPtr player)
+ {
++    if (player)
++        this->bt_device = device;
++    // Android Auto's music stays on show until Bluetooth's own plays
++    if (this->aa_media) {
++        this->player = player;
++        return;
++    }
+     if (this->position_connection)
+         disconnect(this->position_connection);
+     this->player = player;
+@@ -166,6 +221,8 @@ void BluetoothPlayerTab::attach(const QString &device, BluezQt::MediaPlayerPtr p
+ 
+ void BluetoothPlayerTab::show_track(const BluezQt::MediaPlayerTrack &track)
+ {
++    if (this->aa_media)
++        return;
+     this->now_playing->set_track(track.title().isEmpty() ? QString("Unknown title") : track.title(), track.artist(), track.album());
+     this->duration = track.duration();
+     this->position_base = this->player ? this->player->position() : 0;
+@@ -181,7 +238,7 @@ void BluetoothPlayerTab::report(const QVariantMap &changes)
+     if (this->playing && this->since_report.isValid())
+         position += this->since_report.elapsed();
+     QVariantMap state = changes;
+-    state["available"] = bool(this->player);
++    state["available"] = bool(this->player) || this->aa_media;
+     state["playing"] = this->playing;
+     state["position_ms"] = position;
+     state["duration_ms"] = this->duration;
+diff --git a/src/app/pages/openauto.cpp b/src/app/pages/openauto.cpp
+index c6ea9bb..200ac32 100644
+--- a/src/app/pages/openauto.cpp
++++ b/src/app/pages/openauto.cpp
+@@ -2,6 +2,7 @@
+ #include "app/widgets/card.hpp"
+ #include "app/widgets/selector.hpp"
+ #include "app/pages/openauto.hpp"
++#include "app/services/media_remote.hpp"
+ 
+ #include "app/config.hpp"
+ #include "app/widgets/progress.hpp"
+@@ -25,11 +26,13 @@ OpenAutoWorker::OpenAutoWorker(std::function<void(bool)> callback, bool night_mo
+       app(std::make_shared<openauto::App>(io_service, usb_wrapper, tcp_wrapper, android_auto_entity_factory, usb_hub,
+                                           connected_accessories_enumerator))
+ {
+-    // Play and Pause among the buttons offered to the phone: the radio
+-    // pauses Android Auto's music when it starts (they're read when the phone
+-    // connects, so before then)
++    // The media buttons among those offered to the phone: the radio pauses
++    // Android Auto's music when it starts, and the Overview's player and the
++    // phone app control it (they're read when the phone connects, so before
++    // then)
+     auto codes = this->configuration->getButtonCodes();
+-    for (auto code : {aasdk::proto::enums::ButtonCode::PLAY, aasdk::proto::enums::ButtonCode::PAUSE}) {
++    for (auto code : {aasdk::proto::enums::ButtonCode::PLAY, aasdk::proto::enums::ButtonCode::PAUSE,
++                      aasdk::proto::enums::ButtonCode::NEXT, aasdk::proto::enums::ButtonCode::PREV}) {
+         if (std::find(codes.begin(), codes.end(), code) == codes.end())
+             codes.push_back(code);
+     }
+@@ -285,6 +288,8 @@ void OpenAutoPage::init()
+                 this->arbiter.set_curr_page(this);
+             }
+         } else {
++            // Its music went with it: the Bluetooth tab shows Bluetooth's again
++            emit MediaRemote::instance().request("bluetooth", "android_auto_ended", {});
+             if (this->before_aa && layout.curr_page == this && this->before_aa->enabled())
+                 this->arbiter.set_curr_page(this->before_aa);
+             this->before_aa = nullptr;
+diff --git a/src/app/pages/overview.cpp b/src/app/pages/overview.cpp
+index 869df8b..74b096b 100644
+--- a/src/app/pages/overview.cpp
++++ b/src/app/pages/overview.cpp
+@@ -1182,10 +1182,13 @@ void OverviewPage::update_media()
+     const bool available = st.value("available").toBool();
+     const bool playing = st.value("playing").toBool();
+     const bool radio = source == "radio";
++    // Android Auto's music comes through the Bluetooth tab
++    const bool aa = source == "bluetooth" && st.value("device").toString() == "Android Auto";
+ 
+     QString title, subtitle;
+     if (radio) {
+-        title = QString("%1 %2").arg(st.value("label").toString(), st.value("unit").toString()).trimmed();
++        // The station big, the unit with the band (the card is narrow)
++        title = st.value("label").toString();
+         if (title.isEmpty())
+             title = "Radio";
+         subtitle = st.value("band").toString() == "am" ? "AM radio" : "FM radio";
+@@ -1198,6 +1201,8 @@ void OverviewPage::update_media()
+             parts << st.value("artist").toString();
+         if (source == "bluetooth" && !st.value("device").toString().isEmpty())
+             parts << st.value("device").toString();
++        else if (source == "local")
++            parts << "Local music";
+         subtitle = parts.isEmpty() ? (source == "bluetooth" ? "Bluetooth" : "Local music") : parts.join(" · ");
+     }
+     static_cast<ElidedLabel *>(this->media_title)->set_full(title);
+@@ -1211,7 +1216,8 @@ void OverviewPage::update_media()
+         QString("background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(%1, %2, %3, %4), stop:1 %5);"
+                 "border-radius: %6px;")
+             .arg(a.red()).arg(a.green()).arg(a.blue()).arg(a.alpha()).arg(m.surface_container_high.name()).arg(r));
+-    this->media_art->setPixmap(this->icon(radio ? "music_note" : (source == "bluetooth" ? "bluetooth" : "music_note"), m.on_surface, 34));
++    this->media_art->setPixmap(this->icon(radio ? "radio" : aa ? "android_auto" : source == "bluetooth" ? "bluetooth" : "music_note",
++                                          m.on_surface, 34));
+ 
+     this->media_play->setEnabled(available);
+     this->media_play->setIcon(QIcon(this->icon(playing ? (radio ? "stop" : "pause") : "play", available ? m.on_primary : m.on_surface_variant, 26)));
+diff --git a/src/app/services/media_remote.cpp b/src/app/services/media_remote.cpp
+index 056d8ce..978a75f 100644
+--- a/src/app/services/media_remote.cpp
++++ b/src/app/services/media_remote.cpp
+@@ -16,14 +16,24 @@ void MediaRemote::report(const QString &source, const QVariantMap &state)
+             changed = true;
+         }
+     }
+-    // Starting to play makes a source the one the remote's controls go to
++    this->sources[source] = current;
++    // Starting to play makes a source the one the remote's controls (and the
++    // Overview's player) go to; the one that was stopping while another
++    // plays hands over to that one
+     if (state.value("playing").toBool() && this->active_ != source) {
+         this->active_ = source;
+         changed = true;
++    } else if (source == this->active_ && state.contains("playing") && !state.value("playing").toBool()) {
++        for (auto it = this->sources.begin(); it != this->sources.end(); ++it) {
++            if (it.key() != source && it.value().toMap().value("playing").toBool()) {
++                this->active_ = it.key();
++                changed = true;
++                break;
++            }
++        }
+     }
+     if (!changed)
+         return;
+-    this->sources[source] = current;
+     emit this->changed();
+ }
+ 
+-- 
+2.43.0
+

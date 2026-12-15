@@ -105,6 +105,10 @@ SRC_URI = " \
     file://0085-Radio-the-RTL-SDR-is-the-Radio-tab-s-tuner-FM-only.patch \
     file://0086-RTL-SDR-radio-smooth-playback-no-late-chunks-dropped.patch \
     file://0087-Media-the-radio-and-the-other-players-take-turns-rad.patch \
+    file://0088-Radio-seek-and-scan-10-presets-readable-selected-pre.patch \
+    file://0089-Overview-now-playing-follows-what-is-playing.patch \
+    file://0090-Updates-release-notes-popups-a-progress-banner-quiet.patch \
+    file://0091-Media-one-source-at-a-time.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \

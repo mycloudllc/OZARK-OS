@@ -1,0 +1,644 @@
+From 430c45cda4861066e2d7e86037108d32da93a27a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 21:03:34 -0600
+Subject: [PATCH] Radio: seek and scan, 10 presets, readable selected preset
+
+Hold a chevron to seek to the next station; SCAN stays 5 s on each.
+Stations are found by rtl_fm_streamer's GetSignalQuality (patched in
+Ozark OS), muted while seeking. Next/previous from the phone or wheel
+seek too. Holding a preset saves over it (with a toast). The playing
+preset is a soft accent pill instead of accent text on an accent fill.
+---
+ assets/stylesheets/dark.qss       |  16 ++
+ assets/stylesheets/light.qss      |  16 ++
+ include/app/pages/media.hpp       |  26 ++-
+ include/plugins/radio_plugin.hpp  |   9 +
+ plugins/radio/rtl_sdr/rtl_sdr.cpp |  70 +++++++-
+ plugins/radio/rtl_sdr/rtl_sdr.hpp |  12 ++
+ src/app/pages/media.cpp           | 269 ++++++++++++++++++++++++++++--
+ 7 files changed, 397 insertions(+), 21 deletions(-)
+
+diff --git a/assets/stylesheets/dark.qss b/assets/stylesheets/dark.qss
+index 1e2d5ab..0df15ba 100644
+--- a/assets/stylesheets/dark.qss
++++ b/assets/stylesheets/dark.qss
+@@ -520,11 +520,27 @@ QPushButton[radio="preset"] {
+     padding: 8px 6px;
+ }
+ 
++/* The preset playing: a soft accent pill (the app's checked buttons fill
++   with the accent, which hid the accent text) */
+ QPushButton[radio="preset"]:checked {
+     color: @md-primary;
++    background-color: @md-primary/16;
++    border-radius: 16px;
+     font-weight: 700;
+ }
+ 
++QPushButton[radio="scan"] {
++    color: @md-on-surface-variant;
++    background-color: @md-surface-container-low;
++    border-radius: 18px;
++    padding: 8px 16px;
++}
++
++QPushButton[radio="scan"]:checked {
++    color: @md-on-primary;
++    background-color: @md-primary;
++}
++
+ QPushButton[radio="play"] {
+     background-color: @md-primary;
+     border: 0px;
+diff --git a/assets/stylesheets/light.qss b/assets/stylesheets/light.qss
+index 12cc34b..5bbf47b 100644
+--- a/assets/stylesheets/light.qss
++++ b/assets/stylesheets/light.qss
+@@ -520,11 +520,27 @@ QPushButton[radio="preset"] {
+     padding: 8px 6px;
+ }
+ 
++/* The preset playing: a soft accent pill (the app's checked buttons fill
++   with the accent, which hid the accent text) */
+ QPushButton[radio="preset"]:checked {
+     color: @md-primary;
++    background-color: @md-primary/16;
++    border-radius: 16px;
+     font-weight: 700;
+ }
+ 
++QPushButton[radio="scan"] {
++    color: @md-on-surface-variant;
++    background-color: @md-surface-container-low;
++    border-radius: 18px;
++    padding: 8px 16px;
++}
++
++QPushButton[radio="scan"]:checked {
++    color: @md-on-primary;
++    background-color: @md-primary;
++}
++
+ QPushButton[radio="play"] {
+     background-color: @md-primary;
+     border: 0px;
+diff --git a/include/app/pages/media.hpp b/include/app/pages/media.hpp
+index 50e1eb3..91133f4 100644
+--- a/include/app/pages/media.hpp
++++ b/include/app/pages/media.hpp
+@@ -80,7 +80,29 @@ class RadioPlayerTab : public QWidget {
+     QList<QPushButton *> preset_buttons;
+     QSettings settings;
+ 
+-    static constexpr int PRESETS = 6;
++    static constexpr int PRESETS = 10;
++
++    // Seek (hold a chevron) and scan: station to station by signal
++    QPushButton *scan_button = nullptr;
++    QTimer *scan_timer = nullptr;   // how long scan stays on a station
++    int seek_dir = 0;               // 0: not seeking
++    bool scanning = false;
++    bool seek_tuning = false;       // the seek itself moved the tuner
++    int seek_token = 0;             // answers from an older seek are ignored
++    int seek_from = 0;
++    int seek_steps = 0;
++    int seek_found = 0;             // a station, checked against the next one
++    double seek_found_q = 0;
++    double seek_prev_q = 0;         // the step before
++
++    bool can_seek() const;
++    void start_seek(int dir, bool scan);
++    void seek_step(int settle_ms);
++    void seek_measured(int value, double q);
++    void seek_land(int value);
++    void cancel_seek();
++    void tune(int value);
++    void toast(const QString &text);
+ 
+     void load_plugin();
+     void set_band(Tuner::Band band);
+@@ -92,7 +114,7 @@ class RadioPlayerTab : public QWidget {
+     QWidget *dialog_body();
+     QWidget *top_widget();
+     QWidget *station_widget();
+-    QPushButton *seek_button(const QString &icon, int step);
++    QPushButton *seek_button(const QString &icon, int dir);
+     QWidget *bottom_widget();
+     QWidget *presets_widget();
+ 
+diff --git a/include/plugins/radio_plugin.hpp b/include/plugins/radio_plugin.hpp
+index 5b33b4e..732ca3a 100644
+--- a/include/plugins/radio_plugin.hpp
++++ b/include/plugins/radio_plugin.hpp
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <functional>
++
+ #include "plugins/plugin.hpp"
+ 
+ class RadioPlugin : public Plugin {
+@@ -13,6 +15,13 @@ class RadioPlugin : public Plugin {
+     virtual void am(bool enabled) { (void)enabled; }
+     // Whether it receives AM at all (the AM button shows only if it does)
+     virtual bool has_am() const { return true; }
++    // Seek and scan. How clearly the tuned station comes in, in dB (static
++    // reads about 6, a listenable station 11 and up), handed to done when
++    // the tuner answers; tuners that can't tell say so with can_seek()
++    virtual bool can_seek() const { return false; }
++    virtual void quality(std::function<void(double)> done) { (void)done; }
++    // Silence while seeking from station to station
++    virtual void mute(bool muted) { (void)muted; }
+ };
+ 
+ #define RadioPlugin_iid "openDsh.plugins.RadioPlugin"
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.cpp b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+index 9e271af..98b5bb7 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.cpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+@@ -25,10 +25,16 @@ RtlSdr::RtlSdr()
+     connect(&this->socket, &QTcpSocket::connected, this, [this] {
+         this->connect_retry.stop();
+         this->send_frequency();
++        if (this->muted)
++            this->call("SetMute", QJsonArray({1}), 2);
+     });
+-    connect(&this->socket, &QTcpSocket::disconnected, this, [this] { this->connect_retry.start(); });
+-    // Replies aren't needed
+-    connect(&this->socket, &QTcpSocket::readyRead, this, [this] { this->socket.readAll(); });
++    connect(&this->socket, &QTcpSocket::disconnected, this, [this] {
++        // Questions that won't be answered: whoever asked times out
++        this->waiting.clear();
++        this->replies.clear();
++        this->connect_retry.start();
++    });
++    connect(&this->socket, &QTcpSocket::readyRead, this, [this] { this->read_replies(); });
+ 
+     // While on, a stream that ends is started again
+     this->play_retry.setSingleShot(true);
+@@ -98,11 +104,61 @@ void RtlSdr::freq(int hz)
+ 
+ void RtlSdr::send_frequency()
+ {
+-    if (this->hz <= 0 || this->socket.state() != QAbstractSocket::ConnectedState)
++    if (this->hz > 0)
++        this->call("SetFrequency", QJsonArray({this->hz}), 1);
++}
++
++void RtlSdr::quality(std::function<void(double)> done)
++{
++    if (this->socket.state() != QAbstractSocket::ConnectedState)
++        return;
++    const int id = this->next_id++;
++    if (this->next_id > 1000000)
++        this->next_id = 10;
++    this->waiting.insert(id, done);
++    this->call("GetSignalQuality", QJsonArray(), id);
++}
++
++void RtlSdr::mute(bool muted)
++{
++    this->muted = muted;
++    this->call("SetMute", QJsonArray({muted ? 1 : 0}), 2);
++}
++
++void RtlSdr::call(const QString &method, const QJsonArray &params, int id)
++{
++    if (this->socket.state() != QAbstractSocket::ConnectedState)
+         return;
+     this->socket.write(QJsonDocument(QJsonObject({{"jsonrpc", "2.0"},
+-                                                  {"method", "SetFrequency"},
+-                                                  {"params", QJsonArray({this->hz})},
+-                                                  {"id", 1}}))
++                                                  {"method", method},
++                                                  {"params", params},
++                                                  {"id", id}}))
+                            .toJson(QJsonDocument::Compact));
+ }
++
++// The streamer writes one JSON object per answer, with nothing between them:
++// cut them apart by their braces
++void RtlSdr::read_replies()
++{
++    this->replies += this->socket.readAll();
++    int depth = 0, start = -1;
++    int used = 0;
++    for (int i = 0; i < this->replies.size(); i++) {
++        const char c = this->replies.at(i);
++        if (c == '{') {
++            if (depth++ == 0)
++                start = i;
++        } else if (c == '}' && depth > 0 && --depth == 0) {
++            const QJsonObject reply = QJsonDocument::fromJson(this->replies.mid(start, i - start + 1)).object();
++            used = i + 1;
++            const int id = reply.value("id").toInt();
++            if (this->waiting.contains(id) && reply.contains("result"))
++                this->waiting.take(id)(reply.value("result").toDouble());
++            else
++                this->waiting.remove(id);
++        }
++    }
++    this->replies.remove(0, used);
++    if (this->replies.size() > 65536)
++        this->replies.clear();
++}
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.hpp b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+index bfd8e7a..8a2bceb 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.hpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+@@ -4,6 +4,7 @@
+ #include <QProcess>
+ #include <QTcpSocket>
+ #include <QElapsedTimer>
++#include <QHash>
+ #include <QTimer>
+ 
+ #include "plugins/radio_plugin.hpp"
+@@ -25,6 +26,10 @@ class RtlSdr : public QObject, RadioPlugin {
+     void freq(int hz) override;
+     // FM only: AM needs a dongle with direct sampling (not the V2)
+     bool has_am() const override { return false; }
++    // The streamer (patched in Ozark OS) answers GetSignalQuality and SetMute
++    bool can_seek() const override { return true; }
++    void quality(std::function<void(double)> done) override;
++    void mute(bool muted) override;
+ 
+    private:
+     QProcess server;
+@@ -35,6 +40,13 @@ class RtlSdr : public QObject, RadioPlugin {
+     QElapsedTimer server_started;
+     int hz = 0;
+     bool playing = false;
++    bool muted = false;
++    int next_id = 10;
++    QByteArray replies;  // what the streamer sent, split into objects
++    QHash<int, std::function<void(double)>> waiting;  // quality() by id
++
++    void call(const QString &method, const QJsonArray &params, int id);
++    void read_replies();
+ 
+     void start_server();
+     void start_player();
+diff --git a/src/app/pages/media.cpp b/src/app/pages/media.cpp
+index 69649b6..30088f0 100644
+--- a/src/app/pages/media.cpp
++++ b/src/app/pages/media.cpp
+@@ -17,6 +17,8 @@
+ #include "app/window.hpp"
+ #include "app/pages/media.hpp"
+ #include "plugins/radio_plugin.hpp"
++#include "app/widgets/dialog.hpp"
++#include "DashLog.hpp"
+ 
+ MediaPage::MediaPage(Arbiter &arbiter, QWidget *parent)
+     : QTabWidget(parent)
+@@ -217,6 +219,23 @@ RadioPlayerTab::RadioPlayerTab(Arbiter &arbiter, QWidget *parent)
+     , plugin_selector(new Selector(this->plugins.keys(), this->config->get_radio_plugin(), this->arbiter.forge().font(14), this->arbiter, nullptr, "unloader"))
+     , play_button(new QPushButton())
+ {
++    // Scan: 5 seconds on a station, then on to the next
++    this->scan_timer = new QTimer(this);
++    this->scan_timer->setSingleShot(true);
++    this->scan_timer->setInterval(5000);
++    connect(this->scan_timer, &QTimer::timeout, [this] {
++        RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance());
++        if (!this->scanning || !plugin)
++            return;
++        this->seek_from = this->tuner->value();
++        this->seek_steps = 0;
++        this->seek_found = 0;
++        this->seek_prev_q = 1000;
++        this->band_caption->setText("SCANNING");
++        plugin->mute(true);
++        this->seek_step(150);
++    });
++
+     this->play_button->setCheckable(true);
+     this->play_button->setProperty("radio", "play");
+     this->play_button->setAccessibleName("Play");
+@@ -265,6 +284,17 @@ RadioPlayerTab::RadioPlayerTab(Arbiter &arbiter, QWidget *parent)
+             this->set_playing(true);
+         else if (action == "stop" || action == "pause" || action == "toggle")
+             this->set_playing(false);
++        else if ((action == "next" || action == "previous" || action == "seek") && this->can_seek()) {
++            // Next/previous (the steering wheel, the phone): the next station
++            const int dir = action == "seek" ? (params.value("dir", 1).toInt() < 0 ? -1 : 1) : action == "next" ? 1 : -1;
++            this->start_seek(dir, false);
++        }
++        else if (action == "scan") {
++            if (params.value("on", !this->scanning).toBool())
++                this->start_seek(1, true);
++            else
++                this->cancel_seek();
++        }
+         else if (action == "next" || action == "previous" || action == "step") {
+             const int delta = action == "step" ? params.value("delta", 1).toInt() : action == "next" ? 1 : -1;
+             this->tuner->setValue(this->tuner->value() + delta);
+@@ -318,6 +348,7 @@ void RadioPlayerTab::set_playing(bool playing)
+             MediaRemote::instance().request("bluetooth", "pause", {});
+             plugin->play();
+         } else {
++            this->cancel_seek();
+             plugin->stop();
+         }
+     }
+@@ -356,6 +387,9 @@ void RadioPlayerTab::report()
+         {"min", this->tuner->minimum()},
+         {"max", this->tuner->maximum()},
+         {"presets", presets},
++        {"seeking", this->seek_dir != 0 && !this->scanning},
++        {"scanning", this->scanning},
++        {"can_seek", this->can_seek()},
+         {"title", QString("%1 %2").arg(this->tuner->label(this->tuner->value()), am ? "kHz" : "MHz")},
+     });
+ }
+@@ -474,6 +508,9 @@ QWidget *RadioPlayerTab::station_widget()
+     this->unit->setAlignment(Qt::AlignHCenter);
+ 
+     connect(this->tuner, &Tuner::valueChanged, [this, station](int value){
++        // Tuned by hand (or a preset, the phone): a seek or scan stops there
++        if (!this->seek_tuning)
++            this->cancel_seek();
+         if (this->tuner->band() == Tuner::Band::AM)
+             this->settings.setValue("Pages/Media/Radio/am_station", value);
+         else
+@@ -498,24 +535,213 @@ QWidget *RadioPlayerTab::station_widget()
+     return widget;
+ }
+ 
+-// A tall rounded button either side: a step down or up the band (held, it
+-// keeps stepping)
+-QPushButton *RadioPlayerTab::seek_button(const QString &icon, int step)
++// A tall rounded button either side. Tap: a step down or up the band.
++// Hold: seek to the next station (tuners that can't tell: keep stepping).
++// Tapped while seeking or scanning: stop there.
++QPushButton *RadioPlayerTab::seek_button(const QString &icon, int dir)
+ {
+     const double s = this->arbiter.layout().scale;
+     auto button = new QPushButton(this);
+     button->setProperty("radio", "seek");
+     button->setFixedSize(int(96 * s), int(140 * s));
+-    button->setAutoRepeat(true);
+-    button->setAutoRepeatDelay(400);
+-    button->setAutoRepeatInterval(90);
+     this->arbiter.forge().iconize(icon, button, 48);
+-    connect(button, &QPushButton::clicked, [tuner = this->tuner, step]{
+-        tuner->setSliderPosition(tuner->sliderPosition() + step);
++
++    auto hold = new QTimer(button);
++    hold->setSingleShot(true);
++    hold->setInterval(500);
++    auto repeat = new QTimer(button);
++    repeat->setInterval(90);
++    auto step = [this, dir] { this->tuner->setSliderPosition(this->tuner->sliderPosition() + dir); };
++    connect(repeat, &QTimer::timeout, step);
++    connect(hold, &QTimer::timeout, [this, dir, repeat] {
++        if (this->can_seek())
++            this->start_seek(dir, false);
++        else
++            repeat->start();
++    });
++    connect(button, &QPushButton::pressed, [this, button, hold] {
++        // A tap that only stops a seek doesn't step as well
++        button->setProperty("stopped_seek", this->seek_dir != 0);
++        this->cancel_seek();
++        hold->start();
++    });
++    connect(button, &QPushButton::released, [button, hold, repeat, step] {
++        repeat->stop();
++        if (hold->isActive()) {
++            hold->stop();
++            if (!button->property("stopped_seek").toBool())
++                step();
++        }
+     });
+     return button;
+ }
+ 
++bool RadioPlayerTab::can_seek() const
++{
++    RadioPlugin *plugin = qobject_cast<RadioPlugin *>(const_cast<QPluginLoader &>(this->loader).instance());
++    return plugin && plugin->can_seek();
++}
++
++void RadioPlayerTab::toast(const QString &text)
++{
++    auto bar = new SnackBar(this->arbiter);
++    bar->setAttribute(Qt::WA_DeleteOnClose);
++    auto label = new QLabel(text);
++    label->setFont(this->arbiter.forge().font(14));
++    bar->set_body(label);
++    bar->open(2500);
++}
++
++// The tuner moved by a seek, not by hand
++void RadioPlayerTab::tune(int value)
++{
++    this->seek_tuning = true;
++    this->tuner->setValue(value);
++    this->seek_tuning = false;
++}
++
++namespace {
++// A station: the envelope this steady or better (static reads about 6 dB;
++// rtl_fm_streamer's GetSignalQuality, patched in Ozark OS)
++const double kStationQuality = 11.0;
++}  // namespace
++
++// Muted, the tuner goes station to station (FM: the odd tenths, 88.1 to
++// 107.9; AM: every 10 kHz), stopping on the first one that comes in clearly
++// and is stronger than the step before it (not the edge of a strong
++// neighbour). Scan stays 5 seconds on each, round and round, until stopped.
++void RadioPlayerTab::start_seek(int dir, bool scan)
++{
++    RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance());
++    if (!plugin || !plugin->can_seek())
++        return;
++    this->cancel_seek();
++    this->seek_dir = dir < 0 ? -1 : 1;
++    this->scanning = scan;
++    this->seek_from = this->tuner->value();
++    this->seek_steps = 0;
++    this->seek_found = 0;
++    this->seek_prev_q = 1000;  // the station it starts from doesn't count
++    if (this->scan_button)
++        this->scan_button->setChecked(scan);
++    this->band_caption->setText(scan ? "SCANNING" : "SEEKING");
++    // The streamer only listens while it streams: play, and give it a moment
++    const bool was_playing = this->play_button->isChecked();
++    if (!was_playing)
++        this->set_playing(true);
++    plugin->mute(true);
++    this->seek_step(was_playing ? 150 : 1500);
++    this->report();
++}
++
++void RadioPlayerTab::seek_step(int settle_ms)
++{
++    const bool am = this->tuner->band() == Tuner::Band::AM;
++    const int lo = am ? this->tuner->minimum() : (this->tuner->minimum() | 1);
++    const int hi = am ? this->tuner->maximum() : ((this->tuner->maximum() - 1) | 1);
++    const int channels = am ? hi - lo + 1 : (hi - lo) / 2 + 1;
++    if (++this->seek_steps > channels + 2) {
++        // All the way round: nothing (or no antenna)
++        const bool was_scanning = this->scanning;
++        this->scanning = false;
++        this->seek_land(this->seek_from);
++        this->toast(was_scanning ? "Scan found no stations" : "No stations found");
++        return;
++    }
++    int value = this->tuner->value() + this->seek_dir;
++    if (!am && !(value & 1))
++        value += this->seek_dir;
++    if (value > hi)
++        value = lo;
++    else if (value < lo)
++        value = hi;
++    this->tune(value);
++
++    const int token = ++this->seek_token;
++    QTimer::singleShot(settle_ms, this, [this, token, value] {
++        if (token != this->seek_token)
++            return;
++        RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance());
++        if (!plugin)
++            return this->cancel_seek();
++        const int ask = ++this->seek_token;
++        plugin->quality([this, ask, value](double q) {
++            if (ask != this->seek_token)
++                return;
++            ++this->seek_token;
++            this->seek_measured(value, q);
++        });
++        // No answer (the streamer restarting): count it as static
++        QTimer::singleShot(800, this, [this, ask, value] {
++            if (ask != this->seek_token)
++                return;
++            ++this->seek_token;
++            this->seek_measured(value, -100);
++        });
++    });
++}
++
++void RadioPlayerTab::seek_measured(int value, double q)
++{
++    DASH_LOG(info) << "[Radio] seek " << this->tuner->label(value).toStdString() << " quality " << q << " dB";
++    if (this->seek_found) {
++        // The one after a find: stronger means the find was its edge
++        if (q > this->seek_found_q) {
++            this->seek_found = value;
++            this->seek_found_q = q;
++            this->seek_prev_q = q;
++            this->seek_step(150);
++        } else {
++            this->seek_land(this->seek_found);
++        }
++        return;
++    }
++    if (q >= kStationQuality && q >= this->seek_prev_q) {
++        this->seek_found = value;
++        this->seek_found_q = q;
++    }
++    this->seek_prev_q = q;
++    this->seek_step(150);
++}
++
++void RadioPlayerTab::seek_land(int value)
++{
++    this->tune(value);
++    this->band_caption->setText(this->tuner->band() == Tuner::Band::AM ? "AM RADIO" : "FM RADIO");
++    const int token = ++this->seek_token;
++    // A moment for the retune back before the sound comes on
++    QTimer::singleShot(200, this, [this, token] {
++        if (token != this->seek_token)
++            return;
++        if (RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance()))
++            plugin->mute(false);
++    });
++    if (this->scanning) {
++        this->scan_timer->start();
++    } else {
++        this->seek_dir = 0;
++        if (this->scan_button)
++            this->scan_button->setChecked(false);
++    }
++    this->report();
++}
++
++void RadioPlayerTab::cancel_seek()
++{
++    if (this->seek_dir == 0)
++        return;
++    ++this->seek_token;
++    this->seek_dir = 0;
++    this->scanning = false;
++    this->scan_timer->stop();
++    if (this->scan_button)
++        this->scan_button->setChecked(false);
++    this->band_caption->setText(this->tuner->band() == Tuner::Band::AM ? "AM RADIO" : "FM RADIO");
++    if (RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance()))
++        plugin->mute(false);
++    this->report();
++}
++
+ // FM/AM, the presets as a row of numbers, and play
+ QWidget *RadioPlayerTab::bottom_widget()
+ {
+@@ -551,7 +777,21 @@ QWidget *RadioPlayerTab::bottom_widget()
+ 
+     this->play_button->setFixedSize(int(60 * s), int(60 * s));
+ 
++    // Scan: station to station, 5 seconds each, until tapped again (or a
++    // station is picked)
++    this->scan_button = new QPushButton("SCAN", widget);
++    this->scan_button->setCheckable(true);
++    this->scan_button->setProperty("radio", "scan");
++    this->scan_button->setFont(this->arbiter.forge().font(12, true));
++    connect(this->scan_button, &QPushButton::clicked, [this](bool checked) {
++        if (checked)
++            this->start_seek(1, true);
++        else
++            this->cancel_seek();
++    });
++
+     layout->addStretch(1);
++    layout->addWidget(this->scan_button);
+     layout->addLayout(band_row);
+     this->band_divider = divider();
+     layout->addWidget(this->band_divider);
+@@ -589,8 +829,8 @@ QWidget *RadioPlayerTab::top_widget()
+     return widget;
+ }
+ 
+-// Six presets per band. Tap: tune to it (an empty one saves the current
+-// station). Hold: save the current station there.
++// Ten presets per band. Tap: tune to it (an empty one saves the current
++// station). Hold: save the current station there, set or not.
+ QWidget *RadioPlayerTab::presets_widget()
+ {
+     auto widget = new QWidget(this);
+@@ -598,14 +838,19 @@ QWidget *RadioPlayerTab::presets_widget()
+     layout->setContentsMargins(0, 0, 0, 0);
+     layout->setSpacing(int(4 * this->arbiter.layout().scale));
+ 
+-    auto save = [this](int index) { this->save_preset(index); };
++    auto save = [this](int index) {
++        this->cancel_seek();
++        this->save_preset(index);
++        this->toast(QString("Preset %1: %2 %3").arg(index + 1).arg(this->tuner->label(this->tuner->value()),
++                                                                     this->tuner->band() == Tuner::Band::AM ? "kHz" : "MHz"));
++    };
+ 
+     for (int i = 0; i < PRESETS; i++) {
+         auto button = new QPushButton(widget);
+         button->setCheckable(true);
+         button->setProperty("radio", "preset");
+         button->setFont(this->arbiter.forge().font(13));
+-        button->setMinimumWidth(int(64 * this->arbiter.layout().scale));
++        button->setMinimumWidth(int(56 * this->arbiter.layout().scale));
+         auto hold = new QTimer(button);
+         hold->setSingleShot(true);
+         hold->setInterval(800);
+-- 
+2.43.0
+

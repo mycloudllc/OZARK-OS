@@ -101,6 +101,7 @@ SRC_URI = " \
     file://0081-Phone-banner-a-text-is-two-lines-not-half-the-screen.patch \
     file://0082-Overview-a-dash-at-each-tire-with-no-pressure-yet.patch \
     file://0083-Updates-asked-about-over-any-page-online-and-from-US.patch \
+    file://0084-RTL-SDR-radio-stereo-FM-through-GStreamer-no-freeze-.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \
@@ -236,5 +237,18 @@ RDEPENDS:${PN} += " \
     ${CAMERA_GST} \
     bluez5 \
     ozark-lightd \
+    ${RADIO_RTLSDR} \
+"
+# The RTL-SDR radio plugin (Media > Radio, 'Rtl Sdr'): rtl_fm_streamer
+# demodulates, gst-launch-1.0 plays its WAV stream over HTTP into the sound
+# server
+RADIO_RTLSDR = " \
+    rtl-fm-streamer \
+    gstreamer1.0 \
+    gstreamer1.0-plugins-good-soup \
+    gstreamer1.0-plugins-good-wavparse \
+    gstreamer1.0-plugins-good-pulseaudio \
+    gstreamer1.0-plugins-base-audioconvert \
+    gstreamer1.0-plugins-base-audioresample \
 "
 # ozark-lightd: the lighting tabs' controller service

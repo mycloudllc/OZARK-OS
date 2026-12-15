@@ -1,0 +1,189 @@
+From b14a0ea2f73fbe2a91a7bb5a2bdc7d5e8d1e7881 Mon Sep 17 00:00:00 2001
+From: Ozark <ozark@localhost>
+Date: Mon, 14 Dec 2026 18:44:32 -0600
+Subject: [PATCH] RTL-SDR radio: stereo FM through GStreamer, no freeze at
+ start
+
+- rtl_fm_streamer starts in the background; its JSON-RPC port is tried
+  until it answers (the plugin slept 3 s in the constructor, freezing Dash)
+  and the station is sent then. Restarted (at most every 5 s) when it's
+  not running: no dongle yet, or unplugged.
+- Plays the stereo stream (/FREQ/1) with gst-launch-1.0 (souphttpsrc,
+  wavparse, pulsesink as a music stream) instead of ffplay (not in the
+  image), and again a second after it drops while the radio is on.
+- Retuning stays live over JSON-RPC (SetFrequency).
+---
+ plugins/radio/rtl_sdr/rtl_sdr.cpp | 97 ++++++++++++++++++++++++++-----
+ plugins/radio/rtl_sdr/rtl_sdr.hpp | 16 +++++
+ 2 files changed, 97 insertions(+), 16 deletions(-)
+
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.cpp b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+index 73ffdb8..b751069 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.cpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+@@ -1,39 +1,104 @@
+-#include <unistd.h>
+-
+ #include <QJsonArray>
+ #include <QJsonDocument>
+ #include <QJsonObject>
+-#include <QProcess>
+-#include <QTcpSocket>
+ 
+ #include "rtl_sdr.hpp"
+ 
++namespace {
++const quint16 kStreamPort = 2346;
++const quint16 kRpcPort = 2345;
++}  // namespace
++
+ RtlSdr::RtlSdr()
+-    : server()
+-    , player()
+-    , socket()
+ {
+-    this->server.start("rtl_fm_streamer", {"-P", "2346", "-j", "2345"});
+-    sleep(3);
+-    this->socket.connectToHost("localhost", 2345);
+-    this->socket.waitForConnected();
++    // The streamer's JSON-RPC port, tried until it answers (it takes a moment
++    // to start, and the dongle to open): no blocking wait at Dash's start
++    this->connect_retry.setInterval(500);
++    connect(&this->connect_retry, &QTimer::timeout, this, [this] {
++        // Not running (no dongle, or it was unplugged): again, but not more
++        // than every 5 seconds
++        if (this->server.state() == QProcess::NotRunning && this->server_started.elapsed() > 5000)
++            this->start_server();
++        if (this->socket.state() == QAbstractSocket::UnconnectedState)
++            this->socket.connectToHost("127.0.0.1", kRpcPort);
++    });
++    connect(&this->socket, &QTcpSocket::connected, this, [this] {
++        this->connect_retry.stop();
++        this->send_frequency();
++    });
++    connect(&this->socket, &QTcpSocket::disconnected, this, [this] { this->connect_retry.start(); });
++    // Replies aren't needed
++    connect(&this->socket, &QTcpSocket::readyRead, this, [this] { this->socket.readAll(); });
++
++    // While on, a stream that ends is started again
++    this->play_retry.setSingleShot(true);
++    this->play_retry.setInterval(1000);
++    connect(&this->play_retry, &QTimer::timeout, this, [this] {
++        if (this->playing)
++            this->start_player();
++    });
++    connect(&this->player, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this] {
++        if (this->playing)
++            this->play_retry.start();
++    });
++
++    this->start_server();
++    this->connect_retry.start();
++}
++
++RtlSdr::~RtlSdr()
++{
++    this->playing = false;
++    this->player.terminate();
++    this->player.waitForFinished(1000);
++    this->server.terminate();
++    this->server.waitForFinished(1000);
++}
++
++void RtlSdr::start_server()
++{
++    this->server_started.start();
++    this->server.start("rtl_fm_streamer", {"-P", QString::number(kStreamPort), "-j", QString::number(kRpcPort)});
++}
+ 
+-    this->player.setProgram("ffplay");
+-    this->player.setArguments({"http://localhost:2346", "-nodisp"});
++void RtlSdr::start_player()
++{
++    if (this->player.state() != QProcess::NotRunning)
++        return;
++    // Stereo at the current station (the path tunes it); retuned live after
++    const QString url = this->hz > 0 ? QString("http://127.0.0.1:%1/%2/1").arg(kStreamPort).arg(this->hz)
++                                     : QString("http://127.0.0.1:%1/").arg(kStreamPort);
++    this->player.start("gst-launch-1.0", {"-q", "souphttpsrc", "location=" + url, "is-live=true", "!", "wavparse",
++                                          "!", "audioconvert", "!", "audioresample", "!", "pulsesink",
++                                          "client-name=FM radio", "stream-properties=props,media.role=music"});
+ }
+ 
+ void RtlSdr::play()
+ {
+-    this->player.start();
++    this->playing = true;
++    this->start_player();
+ }
+ 
+ void RtlSdr::stop()
+ {
++    this->playing = false;
++    this->play_retry.stop();
+     this->player.terminate();
+ }
+ 
+ void RtlSdr::freq(int hz)
+ {
+-    if(this->socket.state() == QAbstractSocket::ConnectedState)
+-        this->socket.write(QJsonDocument(QJsonObject({{"method", "SetFrequency"}, {"params", QJsonArray({hz})}})).toJson());
++    this->hz = hz;
++    this->send_frequency();
++}
++
++void RtlSdr::send_frequency()
++{
++    if (this->hz <= 0 || this->socket.state() != QAbstractSocket::ConnectedState)
++        return;
++    this->socket.write(QJsonDocument(QJsonObject({{"jsonrpc", "2.0"},
++                                                  {"method", "SetFrequency"},
++                                                  {"params", QJsonArray({this->hz})},
++                                                  {"id", 1}}))
++                           .toJson(QJsonDocument::Compact));
+ }
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.hpp b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+index 319c773..7cacfbe 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.hpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+@@ -3,9 +3,15 @@
+ #include <QObject>
+ #include <QProcess>
+ #include <QTcpSocket>
++#include <QElapsedTimer>
++#include <QTimer>
+ 
+ #include "plugins/radio_plugin.hpp"
+ 
++// FM through an RTL-SDR dongle: rtl_fm_streamer demodulates (stereo) and
++// serves a WAV stream over HTTP, retuned live over JSON-RPC; GStreamer
++// (gst-launch-1.0) plays the stream into the sound server like any music
++// (through the equalizer). No AM: that needs a dongle with direct sampling.
+ class RtlSdr : public QObject, RadioPlugin {
+     Q_OBJECT
+     Q_PLUGIN_METADATA(IID RadioPlugin_iid FILE "rtl_sdr.json")
+@@ -13,6 +19,7 @@ class RtlSdr : public QObject, RadioPlugin {
+ 
+    public:
+     RtlSdr();
++    ~RtlSdr() override;
+     void play() override;
+     void stop() override;
+     void freq(int hz) override;
+@@ -21,4 +28,13 @@ class RtlSdr : public QObject, RadioPlugin {
+     QProcess server;
+     QProcess player;
+     QTcpSocket socket;
++    QTimer connect_retry;  // until the streamer's JSON-RPC port answers
++    QTimer play_retry;     // the stream dropped (dongle out, streamer restarting)
++    QElapsedTimer server_started;
++    int hz = 0;
++    bool playing = false;
++
++    void start_server();
++    void start_player();
++    void send_frequency();
+ };
+-- 
+2.43.0
+

@@ -1,0 +1,359 @@
+From c4534015bfed13e8a9ba5754baf5db1eb97d1e77 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 21:57:39 -0600
+Subject: [PATCH] Radio seek: stations by power above the empty channels;
+ reliable mute
+
+The envelope reading alone found no stations on the radio (rtl_fm's
+channel filter bends the FM envelope), so a channel is a station when it
+is 10 dB above the empty channels around it (the quietest quarter of
+those measured, remembered across starts) or its envelope is steady.
+Readings 300 ms after a retune. The RTL-SDR plugin sends one request at a
+time (the streamer lost the second of two that arrived together: the
+unmute after a scan, a retune), and on reconnecting sets the mute either
+way. The log has each channel's readings.
+---
+ include/app/pages/media.hpp       |  8 ++--
+ include/plugins/radio_plugin.hpp  |  9 ++--
+ plugins/radio/rtl_sdr/rtl_sdr.cpp | 57 ++++++++++++++++++++----
+ plugins/radio/rtl_sdr/rtl_sdr.hpp | 18 +++++++-
+ src/app/pages/media.cpp           | 73 ++++++++++++++++++++++---------
+ 5 files changed, 126 insertions(+), 39 deletions(-)
+
+diff --git a/include/app/pages/media.hpp b/include/app/pages/media.hpp
+index d5ee233..1200438 100644
+--- a/include/app/pages/media.hpp
++++ b/include/app/pages/media.hpp
+@@ -94,13 +94,15 @@ class RadioPlayerTab : public QWidget {
+     int seek_from = 0;
+     int seek_steps = 0;
+     int seek_found = 0;             // a station, checked against the next one
+-    double seek_found_q = 0;
+-    double seek_prev_q = 0;         // the step before
++    double seek_found_q = 0;        // its power (dBFS)
++    double seek_prev_q = 0;         // the step before's power
++    QList<double> seek_powers;      // channels measured lately: the noise floor
+ 
+     bool can_seek() const;
+     void start_seek(int dir, bool scan);
+     void seek_step(int settle_ms);
+-    void seek_measured(int value, double q);
++    void seek_measured(int value, double quality, double power);
++    double noise_floor() const;
+     void seek_land(int value);
+     void cancel_seek();
+     void tune(int value);
+diff --git a/include/plugins/radio_plugin.hpp b/include/plugins/radio_plugin.hpp
+index 732ca3a..eb031da 100644
+--- a/include/plugins/radio_plugin.hpp
++++ b/include/plugins/radio_plugin.hpp
+@@ -15,11 +15,12 @@ class RadioPlugin : public Plugin {
+     virtual void am(bool enabled) { (void)enabled; }
+     // Whether it receives AM at all (the AM button shows only if it does)
+     virtual bool has_am() const { return true; }
+-    // Seek and scan. How clearly the tuned station comes in, in dB (static
+-    // reads about 6, a listenable station 11 and up), handed to done when
+-    // the tuner answers; tuners that can't tell say so with can_seek()
++    // Seek and scan: the tuned channel, handed to done when the tuner
++    // answers: quality (how steady its envelope is, dB; static about 6) and
++    // power (dBFS; a station stands above the empty channels). Tuners that
++    // can't tell say so with can_seek().
+     virtual bool can_seek() const { return false; }
+-    virtual void quality(std::function<void(double)> done) { (void)done; }
++    virtual void signal(std::function<void(double quality, double power)> done) { (void)done; }
+     // Silence while seeking from station to station
+     virtual void mute(bool muted) { (void)muted; }
+ };
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.cpp b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+index 98b5bb7..9862f4f 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.cpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+@@ -24,16 +24,29 @@ RtlSdr::RtlSdr()
+     });
+     connect(&this->socket, &QTcpSocket::connected, this, [this] {
+         this->connect_retry.stop();
++        this->outbox.clear();
++        this->in_flight = false;
++        // Where it should be: the station, and the sound on or off (a new
++        // streamer starts unmuted, an old one may have been left muted)
+         this->send_frequency();
+-        if (this->muted)
+-            this->call("SetMute", QJsonArray({1}), 2);
++        this->call("SetMute", QJsonArray({this->muted ? 1 : 0}), 2);
+     });
+     connect(&this->socket, &QTcpSocket::disconnected, this, [this] {
+         // Questions that won't be answered: whoever asked times out
+         this->waiting.clear();
+         this->replies.clear();
++        this->outbox.clear();
++        this->in_flight = false;
++        this->answer_timeout.stop();
+         this->connect_retry.start();
+     });
++    // No answer: on with the next anyway
++    this->answer_timeout.setSingleShot(true);
++    this->answer_timeout.setInterval(1000);
++    connect(&this->answer_timeout, &QTimer::timeout, this, [this] {
++        this->in_flight = false;
++        this->send_next();
++    });
+     connect(&this->socket, &QTcpSocket::readyRead, this, [this] { this->read_replies(); });
+ 
+     // While on, a stream that ends is started again
+@@ -108,7 +121,7 @@ void RtlSdr::send_frequency()
+         this->call("SetFrequency", QJsonArray({this->hz}), 1);
+ }
+ 
+-void RtlSdr::quality(std::function<void(double)> done)
++void RtlSdr::signal(std::function<void(double quality, double power)> done)
+ {
+     if (this->socket.state() != QAbstractSocket::ConnectedState)
+         return;
+@@ -116,7 +129,7 @@ void RtlSdr::quality(std::function<void(double)> done)
+     if (this->next_id > 1000000)
+         this->next_id = 10;
+     this->waiting.insert(id, done);
+-    this->call("GetSignalQuality", QJsonArray(), id);
++    this->call("GetSignal", QJsonArray(), id);
+ }
+ 
+ void RtlSdr::mute(bool muted)
+@@ -129,10 +142,30 @@ void RtlSdr::call(const QString &method, const QJsonArray &params, int id)
+ {
+     if (this->socket.state() != QAbstractSocket::ConnectedState)
+         return;
++    // A newer station or mute replaces one still waiting to go
++    if (method == "SetFrequency" || method == "SetMute") {
++        for (Request &request : this->outbox) {
++            if (request.method == method) {
++                request.params = params;
++                return;
++            }
++        }
++    }
++    this->outbox.append({method, params, id});
++    this->send_next();
++}
++
++void RtlSdr::send_next()
++{
++    if (this->in_flight || this->outbox.isEmpty() || this->socket.state() != QAbstractSocket::ConnectedState)
++        return;
++    const Request request = this->outbox.takeFirst();
++    this->in_flight = true;
++    this->answer_timeout.start();
+     this->socket.write(QJsonDocument(QJsonObject({{"jsonrpc", "2.0"},
+-                                                  {"method", method},
+-                                                  {"params", params},
+-                                                  {"id", id}}))
++                                                  {"method", request.method},
++                                                  {"params", request.params},
++                                                  {"id", request.id}}))
+                            .toJson(QJsonDocument::Compact));
+ }
+ 
+@@ -152,13 +185,19 @@ void RtlSdr::read_replies()
+             const QJsonObject reply = QJsonDocument::fromJson(this->replies.mid(start, i - start + 1)).object();
+             used = i + 1;
+             const int id = reply.value("id").toInt();
+-            if (this->waiting.contains(id) && reply.contains("result"))
+-                this->waiting.take(id)(reply.value("result").toDouble());
++            if (this->waiting.contains(id) && reply.value("result").isObject()) {
++                const QJsonObject result = reply.value("result").toObject();
++                this->waiting.take(id)(result.value("quality").toDouble(-100), result.value("power").toDouble(-200));
++            }
+             else
+                 this->waiting.remove(id);
++            // Answered: the next one can go
++            this->in_flight = false;
++            this->answer_timeout.stop();
+         }
+     }
+     this->replies.remove(0, used);
++    this->send_next();
+     if (this->replies.size() > 65536)
+         this->replies.clear();
+ }
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.hpp b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+index 8a2bceb..26e9076 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.hpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+@@ -5,6 +5,8 @@
+ #include <QTcpSocket>
+ #include <QElapsedTimer>
+ #include <QHash>
++#include <QJsonArray>
++#include <QList>
+ #include <QTimer>
+ 
+ #include "plugins/radio_plugin.hpp"
+@@ -28,7 +30,7 @@ class RtlSdr : public QObject, RadioPlugin {
+     bool has_am() const override { return false; }
+     // The streamer (patched in Ozark OS) answers GetSignalQuality and SetMute
+     bool can_seek() const override { return true; }
+-    void quality(std::function<void(double)> done) override;
++    void signal(std::function<void(double quality, double power)> done) override;
+     void mute(bool muted) override;
+ 
+    private:
+@@ -43,9 +45,21 @@ class RtlSdr : public QObject, RadioPlugin {
+     bool muted = false;
+     int next_id = 10;
+     QByteArray replies;  // what the streamer sent, split into objects
+-    QHash<int, std::function<void(double)>> waiting;  // quality() by id
++    QHash<int, std::function<void(double, double)>> waiting;  // signal() by id
++    // One request at a time: the streamer's JSON-RPC server reads only the
++    // first of requests that arrive together, and the rest lag behind (a
++    // mute or a retune left undone). The next goes when the answer comes.
++    struct Request {
++        QString method;
++        QJsonArray params;
++        int id;
++    };
++    QList<Request> outbox;
++    bool in_flight = false;
++    QTimer answer_timeout;
+ 
+     void call(const QString &method, const QJsonArray &params, int id);
++    void send_next();
+     void read_replies();
+ 
+     void start_server();
+diff --git a/src/app/pages/media.cpp b/src/app/pages/media.cpp
+index a6c086a..448cd9e 100644
+--- a/src/app/pages/media.cpp
++++ b/src/app/pages/media.cpp
+@@ -20,6 +20,20 @@
+ #include "app/widgets/dialog.hpp"
+ #include "DashLog.hpp"
+ 
++#include <algorithm>
++
++namespace {
++// A station: its envelope this steady or better (static reads about 6 dB),
++// or its power this far above the empty channels (rtl_fm_streamer's
++// GetSignal, patched in Ozark OS)
++const double kStationQuality = 11.0;
++const double kStationAboveFloor = 10.0;
++// Long enough after a retune for the streamer's reading to be of the new
++// channel (it reads a block behind)
++const int kSettleMs = 300;
++const char *kFloorKey = "Pages/Media/Radio/noise_floor";
++}  // namespace
++
+ MediaPage::MediaPage(Arbiter &arbiter, QWidget *parent)
+     : QTabWidget(parent)
+     , Page(arbiter, "Media", "play_circle_outline", true, this)
+@@ -290,7 +304,7 @@ RadioPlayerTab::RadioPlayerTab(Arbiter &arbiter, QWidget *parent)
+         this->seek_prev_q = 1000;
+         this->band_caption->setText("SCANNING");
+         plugin->mute(true);
+-        this->seek_step(150);
++        this->seek_step(kSettleMs);
+     });
+ 
+     this->play_button->setCheckable(true);
+@@ -657,11 +671,17 @@ void RadioPlayerTab::tune(int value)
+     this->seek_tuning = false;
+ }
+ 
+-namespace {
+-// A station: the envelope this steady or better (static reads about 6 dB;
+-// rtl_fm_streamer's GetSignalQuality, patched in Ozark OS)
+-const double kStationQuality = 11.0;
+-}  // namespace
++
++// The empty channels' power: the quietest quarter of those measured lately
++// (or as last time, until there are enough)
++double RadioPlayerTab::noise_floor() const
++{
++    if (this->seek_powers.size() < 8)
++        return this->settings.value(kFloorKey, 1000.0).toDouble();
++    QList<double> sorted = this->seek_powers;
++    std::sort(sorted.begin(), sorted.end());
++    return sorted.at(sorted.size() / 4);
++}
+ 
+ // Muted, the tuner goes station to station (FM: the odd tenths, 88.1 to
+ // 107.9; AM: every 10 kHz), stopping on the first one that comes in clearly
+@@ -687,7 +707,7 @@ void RadioPlayerTab::start_seek(int dir, bool scan)
+     if (!was_playing)
+         this->set_playing(true);
+     plugin->mute(true);
+-    this->seek_step(was_playing ? 150 : 1500);
++    this->seek_step(was_playing ? kSettleMs : 1500);
+     this->report();
+ }
+ 
+@@ -722,43 +742,54 @@ void RadioPlayerTab::seek_step(int settle_ms)
+         if (!plugin)
+             return this->cancel_seek();
+         const int ask = ++this->seek_token;
+-        plugin->quality([this, ask, value](double q) {
++        plugin->signal([this, ask, value](double quality, double power) {
+             if (ask != this->seek_token)
+                 return;
+             ++this->seek_token;
+-            this->seek_measured(value, q);
++            this->seek_measured(value, quality, power);
+         });
+         // No answer (the streamer restarting): count it as static
+-        QTimer::singleShot(800, this, [this, ask, value] {
++        QTimer::singleShot(1500, this, [this, ask, value] {
+             if (ask != this->seek_token)
+                 return;
+             ++this->seek_token;
+-            this->seek_measured(value, -100);
++            this->seek_measured(value, -100, -200);
+         });
+     });
+ }
+ 
+-void RadioPlayerTab::seek_measured(int value, double q)
++void RadioPlayerTab::seek_measured(int value, double quality, double power)
+ {
+-    DASH_LOG(info) << "[Radio] seek " << this->tuner->label(value).toStdString() << " quality " << q << " dB";
++    if (power > -150) {
++        this->seek_powers.append(power);
++        while (this->seek_powers.size() > 150)
++            this->seek_powers.removeFirst();
++    }
++    const double floor = this->noise_floor();
++    DASH_LOG(info) << "[Radio] seek " << this->tuner->label(value).toStdString() << " quality " << quality
++                   << " dB, power " << power << " dBFS (floor " << floor << ")";
++    if (this->seek_powers.size() >= 8 && this->seek_powers.size() % 10 == 0)
++        this->settings.setValue(kFloorKey, floor);
++
+     if (this->seek_found) {
+         // The one after a find: stronger means the find was its edge
+-        if (q > this->seek_found_q) {
++        if (power > this->seek_found_q) {
+             this->seek_found = value;
+-            this->seek_found_q = q;
+-            this->seek_prev_q = q;
+-            this->seek_step(150);
++            this->seek_found_q = power;
++            this->seek_prev_q = power;
++            this->seek_step(kSettleMs);
+         } else {
+             this->seek_land(this->seek_found);
+         }
+         return;
+     }
+-    if (q >= kStationQuality && q >= this->seek_prev_q) {
++    const bool station = quality >= kStationQuality || power >= floor + kStationAboveFloor;
++    if (station && power >= this->seek_prev_q) {
+         this->seek_found = value;
+-        this->seek_found_q = q;
++        this->seek_found_q = power;
+     }
+-    this->seek_prev_q = q;
+-    this->seek_step(150);
++    this->seek_prev_q = power;
++    this->seek_step(kSettleMs);
+ }
+ 
+ void RadioPlayerTab::seek_land(int value)
+-- 
+2.43.0
+

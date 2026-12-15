@@ -109,6 +109,7 @@ SRC_URI = " \
     file://0089-Overview-now-playing-follows-what-is-playing.patch \
     file://0090-Updates-release-notes-popups-a-progress-banner-quiet.patch \
     file://0091-Media-one-source-at-a-time.patch \
+    file://0092-Radio-seek-stations-by-power-above-the-empty-channel.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \

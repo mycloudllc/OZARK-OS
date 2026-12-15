@@ -1,0 +1,139 @@
+Upstream-Status: Inappropriate [Ozark OS: seek and scan in Dash's radio]
+
+Add GetSignal (envelope steadiness and channel power) and SetMute (silence
+in the stream while seeking) over JSON-RPC. jsonrpc-c: every request that
+arrives in one read is answered (only the first was, and the rest of the
+buffer was wiped, losing e.g. an unmute sent next to a retune).
+
+diff --git a/src/jsonrpc-c/jsonrpc-c.c b/src/jsonrpc-c/jsonrpc-c.c
+index 869dd79..d61d159 100644
+--- a/src/jsonrpc-c/jsonrpc-c.c
++++ b/src/jsonrpc-c/jsonrpc-c.c
+@@ -179,7 +179,9 @@ static void connection_cb(struct ev_loop *loop, ev_io *w, int revents) {
+ 		char *str_result;
+ 		conn->pos += bytes_read;
+ 
+-		if ((root = cJSON_Parse_Stream(conn->buffer, &end_ptr)) != NULL) {
++		/* Every request that came in, not only the first (Ozark OS: requests
++		 * that arrive together were left to lag behind) */
++		while ((root = cJSON_Parse_Stream(conn->buffer, &end_ptr)) != NULL) {
+ 			if (server->debug_level > 1) {
+ 				str_result = cJSON_Print(root);
+ 				printf("Valid JSON Received:\n%s\n", str_result);
+@@ -190,14 +192,19 @@ static void connection_cb(struct ev_loop *loop, ev_io *w, int revents) {
+ 				eval_request(server, conn, root);
+ 			}
+ 			//shift processed request, discarding it
+-			memmove(conn->buffer, end_ptr, strlen(end_ptr) + 2);
+-
+-			conn->pos = strlen(end_ptr);
++			/* The length measured before the move (after it, end_ptr
++			 * points into what moved, and the rest was wiped) */
++			{
++				size_t rest = strlen(end_ptr);
++				memmove(conn->buffer, end_ptr, rest + 1);
++				conn->pos = rest;
++			}
+ 			memset(conn->buffer + conn->pos, 0,
+ 					conn->buffer_size - conn->pos - 1);
+ 
+ 			cJSON_Delete(root);
+-		} else {
++		}
++		{
+ 			// did we parse the all buffer? If so, just wait for more.
+ 			// else there was an error before the buffer's end
+ 			if (end_ptr != (conn->buffer + conn->pos)) {
+diff --git a/src/rtl_fm_streamer.c b/src/rtl_fm_streamer.c
+index e3aa47d..4a53ef2 100644
+--- a/src/rtl_fm_streamer.c
++++ b/src/rtl_fm_streamer.c
+@@ -268,6 +268,9 @@ typedef struct
+ 	float RMSShadowBuf[MAXIMUM_BUF_LENGTH << 1];
+ 	int RMSShadowBuf_len;
+ 
++	// SetMute: the stream carries silence (seeking)
++	volatile int Mute;
++
+ 	pthread_t thread;
+ } json_rpc_state;
+ 
+@@ -946,6 +949,13 @@ void full_demod(struct demod_state *d)
+ 	if (d->deemph)
+ 		deemph_filter_f32(d);
+ 
++	if (json_rpc.Mute)
++	{
++		float *ob = (float*) d->result;
++		for (i = 0; i < d->result_len; i++)
++			ob[i] = 0;
++	}
++
+ 	convert_f32_s16(d);
+ }
+ 
+@@ -1585,6 +1595,55 @@ JsonRPC_GetPowerLevel(jrpc_context * ctx, cJSON * params, cJSON *id)
+ 	return cJSON_CreateNumber(PowerLevel);
+ }
+ 
++/*
++ * The tuned channel, for seek and scan: {"quality": dB, "power": dBFS}.
++ * quality: how steady the envelope is (FM keeps a constant envelope; noise,
++ * Rayleigh, reads about 5.7 dB): mean squared over variance of |IQ|.
++ * power: the channel's power (I and Q), which stands above the empty
++ * channels around it.
++ */
++cJSON *
++JsonRPC_GetSignal(jrpc_context * ctx, cJSON * params, cJSON *id)
++{
++	int i, n = 0;
++	double sum = 0, sum2 = 0, mean, var, quality, power;
++	int len = json_rpc.RMSShadowBuf_len;
++	cJSON *out;
++
++	for (i = 0; i + 1 < len; i = i + 2)
++	{
++		double I = json_rpc.RMSShadowBuf[i], Q = json_rpc.RMSShadowBuf[i + 1];
++		double m2 = I * I + Q * Q;
++		double m = sqrt(m2);
++		sum += m;
++		sum2 += m2;
++		n++;
++	}
++	out = cJSON_CreateObject();
++	if (n < 16)
++	{
++		cJSON_AddNumberToObject(out, "quality", -100);
++		cJSON_AddNumberToObject(out, "power", -200);
++		return out;
++	}
++	mean = sum / n;
++	var = sum2 / n - mean * mean;
++	quality = var > 1e-12 ? 10 * log10(mean * mean / var) : 60;
++	if (quality > 60)
++		quality = 60;
++	power = sum2 > 0 ? 10 * log10(sum2 / n) : -200;
++	cJSON_AddNumberToObject(out, "quality", quality);
++	cJSON_AddNumberToObject(out, "power", power);
++	return out;
++}
++
++cJSON *
++JsonRPC_SetMute(jrpc_context * ctx, cJSON * params, cJSON *id)
++{
++	json_rpc.Mute = (params && params->child) ? params->child->valueint != 0 : 0;
++	return cJSON_CreateNumber(json_rpc.Mute);
++}
++
+ cJSON *
+ JsonRPC_Exit(jrpc_context * ctx, cJSON * params, cJSON *id)
+ {
+@@ -1599,6 +1658,8 @@ JsonRPC_thread_fn(void *arg)
+ 	jrpc_server_init(&json_rpc.Server, json_rpc.Port);
+ 	jrpc_register_procedure(&json_rpc.Server, JsonRPC_SetFrequency, "SetFrequency", NULL);
+ 	jrpc_register_procedure(&json_rpc.Server, JsonRPC_GetPowerLevel, "GetPowerLevel", NULL);
++	jrpc_register_procedure(&json_rpc.Server, JsonRPC_GetSignal, "GetSignal", NULL);
++	jrpc_register_procedure(&json_rpc.Server, JsonRPC_SetMute, "SetMute", NULL);
+ 	jrpc_register_procedure(&json_rpc.Server, JsonRPC_Exit, "Exit", NULL);
+ 	jrpc_server_run(&json_rpc.Server);
+ 	jrpc_server_destroy(&json_rpc.Server);

@@ -110,6 +110,7 @@ SRC_URI = " \
     file://0090-Updates-release-notes-popups-a-progress-banner-quiet.patch \
     file://0091-Media-one-source-at-a-time.patch \
     file://0092-Radio-seek-stations-by-power-above-the-empty-channel.patch \
+    file://0093-Radio-HD-Radio-first-analog-when-there-s-none.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \
@@ -249,9 +250,10 @@ RDEPENDS:${PN} += " \
 "
 # The RTL-SDR radio plugin (Media > Radio, 'Rtl Sdr'): rtl_fm_streamer
 # demodulates, gst-launch-1.0 plays its WAV stream over HTTP into the sound
-# server
+# server; nrsc5 decodes HD Radio (its WAV played the same way, from a pipe)
 RADIO_RTLSDR = " \
     rtl-fm-streamer \
+    nrsc5 \
     gstreamer1.0 \
     gstreamer1.0-plugins-good-soup \
     gstreamer1.0-plugins-good-wavparse \

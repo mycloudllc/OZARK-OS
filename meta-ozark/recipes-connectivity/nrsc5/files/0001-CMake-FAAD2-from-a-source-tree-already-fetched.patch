@@ -1,0 +1,32 @@
+From: Ozark OS
+Subject: [PATCH] CMake: FAAD2 from a source tree already fetched
+
+Upstream-Status: Inappropriate [Yocto builds without network]
+
+FAAD2_SOURCE: a FAAD2 checkout to build (patched for HDC) instead of
+cloning it from GitHub at build time.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5619835..16b3558 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -237,11 +237,17 @@ if (USE_FAAD2)
+ 
+     if (NOT FAAD2_FOUND)
+         set (FAAD2_PREFIX "${CMAKE_BINARY_DIR}/faad2-prefix")
++        # FAAD2 from a source tree already fetched (builds without network,
++        # e.g. Yocto), or from GitHub
++        if (FAAD2_SOURCE)
++            set (FAAD2_SOURCE_ARGS SOURCE_DIR "${FAAD2_SOURCE}" DOWNLOAD_COMMAND "")
++        else ()
++            set (FAAD2_SOURCE_ARGS GIT_REPOSITORY "https://github.com/knik0/faad2.git" GIT_TAG 2.11.2)
++        endif ()
+         ExternalProject_Add (
+             faad2_external
+             TIMEOUT 120
+-            GIT_REPOSITORY "https://github.com/knik0/faad2.git"
+-            GIT_TAG 2.11.2
++            ${FAAD2_SOURCE_ARGS}
+             PREFIX ${FAAD2_PREFIX}
+ 
+             UPDATE_COMMAND ""

@@ -1,0 +1,677 @@
+From ca83bf380ebc19f374d4f9531cb010e2d3006ac2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 22:34:52 -0600
+Subject: [PATCH] Radio: HD Radio first, analog when there's none
+
+The RTL-SDR plugin tries HD Radio on each station it settles on (not while
+seeking): nrsc5 takes the dongle and decodes HD1. No lock within 5 s, or
+HD lost for 5 s, and it's back to analog (rtl_fm_streamer); a station that
+never locked isn't tried again for a day (remembered), one that lost HD
+for 10 minutes. Seek and scan run on analog and try HD where they land.
+
+What the station sends shows: its name with HD over the station, the song
+(title and artist) under it, and its album art or logo beside it; the
+Overview's card shows the art and the song too.
+---
+ include/app/pages/media.hpp       |   6 +
+ include/plugins/radio_plugin.hpp  |   6 +
+ plugins/radio/rtl_sdr/rtl_sdr.cpp | 254 +++++++++++++++++++++++++++++-
+ plugins/radio/rtl_sdr/rtl_sdr.hpp |  32 ++++
+ src/app/pages/media.cpp           |  88 ++++++++++-
+ src/app/pages/overview.cpp        |  37 ++++-
+ 6 files changed, 412 insertions(+), 11 deletions(-)
+
+diff --git a/include/app/pages/media.hpp b/include/app/pages/media.hpp
+index 1200438..aef5e36 100644
+--- a/include/app/pages/media.hpp
++++ b/include/app/pages/media.hpp
+@@ -79,6 +79,12 @@ class RadioPlayerTab : public QWidget {
+     QWidget *band_divider = nullptr;
+     QLabel *unit;
+     QLabel *band_caption;
++    // HD Radio: what the station sends (RadioPlugin::on_info)
++    QVariantMap hd_info;
++    QLabel *hd_art = nullptr;   // the song's art or the station's logo
++    QLabel *hd_meta = nullptr;  // title and artist
++    void show_hd_info();
++    QString caption() const;
+     QList<QPushButton *> preset_buttons;
+     QSettings settings;
+ 
+diff --git a/include/plugins/radio_plugin.hpp b/include/plugins/radio_plugin.hpp
+index eb031da..cbb7fe0 100644
+--- a/include/plugins/radio_plugin.hpp
++++ b/include/plugins/radio_plugin.hpp
+@@ -2,6 +2,8 @@
+ 
+ #include <functional>
+ 
++#include <QVariantMap>
++
+ #include "plugins/plugin.hpp"
+ 
+ class RadioPlugin : public Plugin {
+@@ -23,6 +25,10 @@ class RadioPlugin : public Plugin {
+     virtual void signal(std::function<void(double quality, double power)> done) { (void)done; }
+     // Silence while seeking from station to station
+     virtual void mute(bool muted) { (void)muted; }
++    // What the station sends (HD Radio), whenever it changes: hd (bool),
++    // station (its name), title, artist, image (a file: the album art, or
++    // else the station's logo). Empty when there's nothing.
++    virtual void on_info(std::function<void(const QVariantMap &info)> changed) { (void)changed; }
+ };
+ 
+ #define RadioPlugin_iid "openDsh.plugins.RadioPlugin"
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.cpp b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+index 9862f4f..c1af13f 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.cpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+@@ -1,3 +1,5 @@
++#include <QDir>
++#include <QFileInfo>
+ #include <QJsonArray>
+ #include <QJsonDocument>
+ #include <QJsonObject>
+@@ -7,6 +9,19 @@
+ namespace {
+ const quint16 kStreamPort = 2346;
+ const quint16 kRpcPort = 2345;
++// HD Radio: on a station this long before trying it (stepping through
++// doesn't start nrsc5 at each), this long for it to lock on, and HD lost
++// this long before going back to analog
++const int kHdStartMs = 800;
++const int kHdLockMs = 5000;
++const int kHdLostMs = 5000;
++// A station that never locked on isn't tried again for a day (remembered
++// across starts); one whose HD went (a weak spot) for 10 minutes
++const int kNoHdHours = 24;
++const int kLostHdMinutes = 10;
++const char *kNoHdKey = "no_hd";
++// What nrsc5 sends (logos, album art): on tmpfs
++const char *kHdFiles = "/tmp/ozark-hd";
+ }  // namespace
+ 
+ RtlSdr::RtlSdr()
+@@ -15,6 +30,9 @@ RtlSdr::RtlSdr()
+     // to start, and the dongle to open): no blocking wait at Dash's start
+     this->connect_retry.setInterval(500);
+     connect(&this->connect_retry, &QTimer::timeout, this, [this] {
++        // nrsc5 has the dongle
++        if (this->mode != Mode::Analog)
++            return;
+         // Not running (no dongle, or it was unplugged): again, but not more
+         // than every 5 seconds
+         if (this->server.state() == QProcess::NotRunning && this->server_started.elapsed() > 5000)
+@@ -38,7 +56,8 @@ RtlSdr::RtlSdr()
+         this->outbox.clear();
+         this->in_flight = false;
+         this->answer_timeout.stop();
+-        this->connect_retry.start();
++        if (this->mode == Mode::Analog)
++            this->connect_retry.start();
+     });
+     // No answer: on with the next anyway
+     this->answer_timeout.setSingleShot(true);
+@@ -53,14 +72,55 @@ RtlSdr::RtlSdr()
+     this->play_retry.setSingleShot(true);
+     this->play_retry.setInterval(1000);
+     connect(&this->play_retry, &QTimer::timeout, this, [this] {
+-        if (this->playing)
++        if (this->playing && this->mode == Mode::Analog)
+             this->start_player();
+     });
+     connect(&this->player, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this] {
+-        if (this->playing)
++        if (this->playing && this->mode == Mode::Analog)
+             this->play_retry.start();
+     });
+ 
++    // HD Radio
++    this->hd_start.setSingleShot(true);
++    this->hd_start.setInterval(kHdStartMs);
++    connect(&this->hd_start, &QTimer::timeout, this, [this] {
++        if (this->want_hd())
++            this->try_hd();
++    });
++    this->hd_give_up.setSingleShot(true);
++    this->hd_give_up.setInterval(kHdLockMs);
++    connect(&this->hd_give_up, &QTimer::timeout, this, [this] { this->to_analog(true); });
++    this->hd_lost.setSingleShot(true);
++    this->hd_lost.setInterval(kHdLostMs);
++    connect(&this->hd_lost, &QTimer::timeout, this, [this] { this->to_analog(true); });
++    // nrsc5's log: sync, the station, the song, the files it saved
++    this->hd.setStandardOutputProcess(&this->hd_player);
++    connect(&this->hd, &QProcess::readyReadStandardError, this, [this] {
++        this->hd_log += this->hd.readAllStandardError();
++        int end;
++        while ((end = this->hd_log.indexOf('\n')) >= 0) {
++            this->hd_line(QString::fromUtf8(this->hd_log.left(end)).trimmed());
++            this->hd_log.remove(0, end + 1);
++        }
++    });
++    // It ended (the dongle unplugged, no HD library): analog
++    connect(&this->hd, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this] {
++        if (this->mode != Mode::Analog)
++            this->to_analog(true);
++    });
++    connect(&this->hd, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
++        if (error == QProcess::FailedToStart && this->mode != Mode::Analog)
++            this->to_analog(true);
++    });
++
++    // Stations without HD, from before
++    const QVariantMap saved = this->settings.value(kNoHdKey).toMap();
++    for (auto it = saved.begin(); it != saved.end(); ++it) {
++        const QDateTime until = QDateTime::fromString(it.value().toString(), Qt::ISODate);
++        if (until.isValid() && until > QDateTime::currentDateTime())
++            this->no_hd_until.insert(it.key().toInt(), until);
++    }
++
+     this->start_server();
+     this->connect_retry.start();
+ }
+@@ -68,6 +128,7 @@ RtlSdr::RtlSdr()
+ RtlSdr::~RtlSdr()
+ {
+     this->playing = false;
++    this->stop_hd();
+     this->player.terminate();
+     this->player.waitForFinished(1000);
+     this->server.terminate();
+@@ -99,7 +160,9 @@ void RtlSdr::start_player()
+ void RtlSdr::play()
+ {
+     this->playing = true;
+-    this->start_player();
++    if (this->mode == Mode::Analog)
++        this->start_player();
++    this->hd_start.start();
+ }
+ 
+ void RtlSdr::stop()
+@@ -107,12 +170,185 @@ void RtlSdr::stop()
+     this->playing = false;
+     this->play_retry.stop();
+     this->player.terminate();
++    this->hd_start.stop();
++    // The dongle back to the streamer, ready for the next play (and seek)
++    if (this->mode != Mode::Analog)
++        this->to_analog(false);
+ }
+ 
+ void RtlSdr::freq(int hz)
+ {
++    const bool changed = hz != this->hz;
+     this->hz = hz;
+-    this->send_frequency();
++    if (this->mode == Mode::Analog) {
++        this->send_frequency();
++    } else if (changed) {
++        // nrsc5 doesn't retune: analog meanwhile, HD again once settled
++        this->to_analog(false);
++    }
++    if (changed) {
++        this->set_info({{"hd", false}, {"station", QString()}, {"title", QString()}, {"artist", QString()},
++                        {"image", QString()}});
++        this->hd_start.start();
++    }
++}
++
++bool RtlSdr::want_hd() const
++{
++    if (!this->playing || this->muted || this->hz <= 0 || this->mode != Mode::Analog)
++        return false;
++    const QDateTime until = this->no_hd_until.value(this->hz);
++    return !until.isValid() || QDateTime::currentDateTime() >= until;
++}
++
++// The dongle from the streamer to nrsc5, playing its WAV
++void RtlSdr::try_hd()
++{
++    this->mode = Mode::TryingHD;
++    this->connect_retry.stop();
++    this->play_retry.stop();
++    this->player.terminate();
++    this->socket.abort();
++    this->server.terminate();
++    if (!this->server.waitForFinished(1500))
++        this->server.kill();
++    this->player.waitForFinished(500);
++
++    QDir(kHdFiles).removeRecursively();
++    QDir().mkpath(kHdFiles);
++    this->lot_files.clear();
++    this->art_lot = -1;
++    this->logo.clear();
++    this->hd_log.clear();
++
++    this->hd_player.start("gst-launch-1.0", {"-q", "fdsrc", "fd=0", "!", "queue", "max-size-time=1000000000", "!",
++                                             "wavparse", "!", "audioconvert", "!", "audioresample", "!", "pulsesink",
++                                             "sync=false", "client-name=FM radio",
++                                             "stream-properties=props,media.role=music"});
++    this->hd.start("nrsc5", {"-o", "-", "--dump-aas-files", kHdFiles, QString::number(this->hz / 1e6, 'f', 1), "0"});
++    this->hd_give_up.start();
++}
++
++void RtlSdr::stop_hd()
++{
++    this->hd_give_up.stop();
++    this->hd_lost.stop();
++    if (this->hd.state() != QProcess::NotRunning) {
++        this->hd.terminate();
++        if (!this->hd.waitForFinished(1500))
++            this->hd.kill();
++    }
++    if (this->hd_player.state() != QProcess::NotRunning) {
++        this->hd_player.terminate();
++        if (!this->hd_player.waitForFinished(500))
++            this->hd_player.kill();
++    }
++}
++
++// Back to the streamer. hd_failed: none here (or it went), so not tried
++// again on this station for a while
++void RtlSdr::to_analog(bool hd_failed)
++{
++    if (this->mode == Mode::Analog)
++        return;
++    if (hd_failed && this->hz > 0) {
++        const bool never = this->mode == Mode::TryingHD;
++        this->no_hd_until.insert(this->hz, never ? QDateTime::currentDateTime().addSecs(kNoHdHours * 3600)
++                                                 : QDateTime::currentDateTime().addSecs(kLostHdMinutes * 60));
++        if (never) {
++            QVariantMap saved;
++            for (auto it = this->no_hd_until.begin(); it != this->no_hd_until.end(); ++it)
++                if (it.value() > QDateTime::currentDateTime())
++                    saved.insert(QString::number(it.key()), it.value().toString(Qt::ISODate));
++            this->settings.setValue(kNoHdKey, saved);
++        }
++    }
++    this->mode = Mode::Analog;
++    this->stop_hd();
++    this->set_info({{"hd", false}});
++    this->start_server();
++    this->connect_retry.start();
++    if (this->playing)
++        this->play_retry.start();
++}
++
++// nrsc5's lines: "HH:MM:SS Synchronized", "... Station name: KUT", ...
++void RtlSdr::hd_line(const QString &line)
++{
++    const int space = line.indexOf(' ');
++    const QString text = space > 0 ? line.mid(space + 1) : line;
++    auto value = [&text](const QString &key) { return text.mid(key.size()).trimmed(); };
++
++    if (text == "Synchronized") {
++        this->hd_lost.stop();
++        if (this->mode == Mode::TryingHD) {
++            this->mode = Mode::HD;
++            this->hd_give_up.stop();
++            if (this->no_hd_until.remove(this->hz)) {
++                QVariantMap saved = this->settings.value(kNoHdKey).toMap();
++                saved.remove(QString::number(this->hz));
++                this->settings.setValue(kNoHdKey, saved);
++            }
++        }
++        this->set_info({{"hd", true}});
++    } else if (text == "Lost synchronization") {
++        if (this->mode == Mode::HD)
++            this->hd_lost.start();
++    } else if (text.startsWith("Station name:")) {
++        this->set_info({{"station", value("Station name:")}});
++    } else if (text.startsWith("Title:")) {
++        this->set_info({{"title", value("Title:")}});
++    } else if (text.startsWith("Artist:")) {
++        this->set_info({{"artist", value("Artist:")}});
++    } else if (text.startsWith("LOT file:")) {
++        // LOT file: port=1001 lot=12 name=SLKUT$$010001.png size=... (saved
++        // as 12_SLKUT$$010001.png)
++        const QStringList fields = text.mid(9).trimmed().split(' ', Qt::SkipEmptyParts);
++        int lot = -1;
++        QString name;
++        for (const QString &field : fields) {
++            if (field.startsWith("lot="))
++                lot = field.mid(4).toInt();
++            else if (field.startsWith("name="))
++                name = field.mid(5);
++        }
++        if (lot < 0 || name.isEmpty())
++            return;
++        const QString path = QString("%1/%2_%3").arg(kHdFiles).arg(lot).arg(name);
++        const bool image = name.endsWith(".png", Qt::CaseInsensitive) || name.endsWith(".jpg", Qt::CaseInsensitive) ||
++                           name.endsWith(".jpeg", Qt::CaseInsensitive);
++        if (!image)
++            return;
++        this->lot_files.insert(lot, path);
++        // The station's logo: its name starts with "SL"
++        if (name.startsWith("SL"))
++            this->logo = path;
++        const QString art = this->lot_files.value(this->art_lot);
++        this->set_info({{"image", !art.isEmpty() ? art : this->logo}});
++    } else if (text.startsWith("XHDR:")) {
++        // XHDR: PARAM MIME LOT: 0 shows that LOT as the song's art, 1 none
++        const QStringList fields = text.mid(5).trimmed().split(' ', Qt::SkipEmptyParts);
++        const int param = fields.value(0).toInt();
++        if (param == 0)
++            this->art_lot = fields.value(2).toInt();
++        else if (param == 1)
++            this->art_lot = -1;
++        const QString art = this->lot_files.value(this->art_lot);
++        this->set_info({{"image", !art.isEmpty() ? art : this->logo}});
++    }
++}
++
++void RtlSdr::set_info(const QVariantMap &changes)
++{
++    bool changed = false;
++    for (auto it = changes.begin(); it != changes.end(); ++it) {
++        if (this->info.value(it.key()) != it.value()) {
++            this->info[it.key()] = it.value();
++            changed = true;
++        }
++    }
++    if (changed && this->info_changed)
++        this->info_changed(this->info);
+ }
+ 
+ void RtlSdr::send_frequency()
+@@ -135,6 +371,14 @@ void RtlSdr::signal(std::function<void(double quality, double power)> done)
+ void RtlSdr::mute(bool muted)
+ {
+     this->muted = muted;
++    // Seeking: the streamer measures; HD again once it lands
++    if (muted) {
++        this->hd_start.stop();
++        if (this->mode != Mode::Analog)
++            this->to_analog(false);
++    } else {
++        this->hd_start.start();
++    }
+     this->call("SetMute", QJsonArray({muted ? 1 : 0}), 2);
+ }
+ 
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.hpp b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+index 26e9076..5a5765e 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.hpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+@@ -4,7 +4,9 @@
+ #include <QProcess>
+ #include <QTcpSocket>
+ #include <QElapsedTimer>
++#include <QDateTime>
+ #include <QHash>
++#include <QVariantMap>
+ #include <QJsonArray>
+ #include <QList>
+ #include <QTimer>
+@@ -15,6 +17,12 @@
+ // serves a WAV stream over HTTP, retuned live over JSON-RPC; GStreamer
+ // (gst-launch-1.0) plays the stream into the sound server like any music
+ // (through the equalizer). No AM: that needs a dongle with direct sampling.
++//
++// HD Radio first: on a station (not while seeking), nrsc5 takes the dongle
++// (one program has it at a time) and decodes HD1, with the station's name,
++// the song and its art. No HD within a few seconds, or HD lost for a few,
++// and it's back to analog (a station that never locked on isn't tried again
++// for a day; one that lost it, for 10 minutes).
+ class RtlSdr : public QObject, RadioPlugin {
+     Q_OBJECT
+     Q_PLUGIN_METADATA(IID RadioPlugin_iid FILE "rtl_sdr.json")
+@@ -32,6 +40,7 @@ class RtlSdr : public QObject, RadioPlugin {
+     bool can_seek() const override { return true; }
+     void signal(std::function<void(double quality, double power)> done) override;
+     void mute(bool muted) override;
++    void on_info(std::function<void(const QVariantMap &info)> changed) override { this->info_changed = changed; }
+ 
+    private:
+     QProcess server;
+@@ -65,4 +74,27 @@ class RtlSdr : public QObject, RadioPlugin {
+     void start_server();
+     void start_player();
+     void send_frequency();
++
++    // HD Radio (nrsc5)
++    enum class Mode { Analog, TryingHD, HD };
++    Mode mode = Mode::Analog;
++    QProcess hd;         // nrsc5: the dongle, decoding; WAV out
++    QProcess hd_player;  // gst-launch-1.0 playing nrsc5's WAV
++    QTimer hd_start;     // on a station a moment: try HD there
++    QTimer hd_give_up;   // no HD in time: analog
++    QTimer hd_lost;      // HD gone a while: analog
++    QHash<int, QDateTime> no_hd_until;  // stations without HD, not tried again before then
++    QByteArray hd_log;
++    QVariantMap info;
++    QHash<int, QString> lot_files;  // what the station sent, by LOT number
++    int art_lot = -1;               // the song's art (XHDR), maybe not here yet
++    QString logo;
++    std::function<void(const QVariantMap &)> info_changed;
++
++    bool want_hd() const;
++    void try_hd();
++    void to_analog(bool hd_failed);
++    void stop_hd();
++    void hd_line(const QString &line);
++    void set_info(const QVariantMap &changes);
+ };
+diff --git a/src/app/pages/media.cpp b/src/app/pages/media.cpp
+index 448cd9e..4994760 100644
+--- a/src/app/pages/media.cpp
++++ b/src/app/pages/media.cpp
+@@ -7,6 +7,7 @@
+ #include "app/services/media_remote.hpp"
+ #include <QDirIterator>
+ #include <QPainter>
++#include <QPainterPath>
+ #include <QSvgRenderer>
+ #include <QListWidget>
+ #include <QListWidgetItem>
+@@ -458,6 +459,11 @@ void RadioPlayerTab::report()
+         {"min", this->tuner->minimum()},
+         {"max", this->tuner->maximum()},
+         {"presets", presets},
++        {"hd", this->hd_info.value("hd").toBool()},
++        {"station", this->hd_info.value("station").toString()},
++        {"song", this->hd_info.value("title").toString()},
++        {"artist", this->hd_info.value("artist").toString()},
++        {"image", this->hd_info.value("hd").toBool() ? this->hd_info.value("image").toString() : QString()},
+         {"seeking", this->seek_dir != 0 && !this->scanning},
+         {"scanning", this->scanning},
+         {"can_seek", this->can_seek()},
+@@ -465,6 +471,57 @@ void RadioPlayerTab::report()
+     });
+ }
+ 
++// FM RADIO; on HD the station's name (or the band) with HD after it
++QString RadioPlayerTab::caption() const
++{
++    const bool am = this->tuner->band() == Tuner::Band::AM;
++    if (!this->hd_info.value("hd").toBool())
++        return am ? "AM RADIO" : "FM RADIO";
++    const QString name = this->hd_info.value("station").toString().trimmed().toUpper();
++    return QString("%1 \u00b7 HD").arg(name.isEmpty() ? (am ? "AM RADIO" : "FM RADIO") : name);
++}
++
++void RadioPlayerTab::show_hd_info()
++{
++    const bool hd = this->hd_info.value("hd").toBool();
++    if (this->seek_dir == 0)
++        this->band_caption->setText(this->caption());
++
++    QStringList song;
++    for (const char *key : {"title", "artist"}) {
++        const QString text = this->hd_info.value(key).toString().trimmed();
++        if (!text.isEmpty())
++            song << text;
++    }
++    const QString meta = song.join(" \u00b7 ");
++    this->hd_meta->setText(QFontMetrics(this->hd_meta->font()).elidedText(meta, Qt::ElideRight,
++                                                                          qMax(100, this->width() - 80)));
++    this->hd_meta->setVisible(hd && !meta.isEmpty());
++
++    QPixmap art;
++    const QString image = this->hd_info.value("image").toString();
++    if (hd && !image.isEmpty())
++        art.load(image);
++    if (!art.isNull()) {
++        // Rounded, filling the square
++        const int side = this->hd_art->width();
++        QPixmap square(side, side);
++        square.fill(Qt::transparent);
++        QPainter p(&square);
++        p.setRenderHint(QPainter::Antialiasing);
++        p.setRenderHint(QPainter::SmoothPixmapTransform);
++        QPainterPath clip;
++        clip.addRoundedRect(QRectF(0, 0, side, side), side * 0.14, side * 0.14);
++        p.setClipPath(clip);
++        const QPixmap scaled = art.scaled(side, side, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
++        p.drawPixmap((side - scaled.width()) / 2, (side - scaled.height()) / 2, scaled);
++        p.end();
++        this->hd_art->setPixmap(square);
++    }
++    this->hd_art->setVisible(!art.isNull());
++    this->report();
++}
++
+ QString RadioPlayerTab::band_key() const
+ {
+     return this->tuner->band() == Tuner::Band::AM ? "am" : "fm";
+@@ -485,7 +542,7 @@ void RadioPlayerTab::set_band(Tuner::Band band)
+     this->fm_button->setChecked(!am);
+     this->am_button->setChecked(am);
+     this->unit->setText(am ? "kHz" : "MHz");
+-    this->band_caption->setText(am ? "AM RADIO" : "FM RADIO");
++    this->band_caption->setText(this->caption());
+     this->settings.setValue("Pages/Media/Radio/band", am ? "am" : "fm");
+     if (RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance())) {
+         plugin->am(am);
+@@ -532,6 +589,12 @@ void RadioPlayerTab::load_plugin()
+                 this->set_band(Tuner::Band::FM);
+             plugin->am(this->tuner->band() == Tuner::Band::AM);
+             plugin->freq(this->tuner->hz());
++            plugin->on_info([this](const QVariantMap &info) {
++                QMetaObject::invokeMethod(this, [this, info] {
++                    this->hd_info = info;
++                    this->show_hd_info();
++                }, Qt::QueuedConnection);
++            });
+         }
+     }
+     this->config->set_radio_plugin(key);
+@@ -567,6 +630,16 @@ QWidget *RadioPlayerTab::station_widget()
+     this->band_caption->setAlignment(Qt::AlignHCenter);
+ 
+     auto station = new QLabel(this->tuner->label(this->tuner->value()), widget);
++    // HD: the song's art (or the station's logo) beside the station
++    this->hd_art = new QLabel(widget);
++    this->hd_art->setFixedSize(int(120 * s), int(120 * s));
++    this->hd_art->setAlignment(Qt::AlignCenter);
++    this->hd_art->hide();
++    this->hd_meta = new QLabel(widget);
++    this->hd_meta->setFont(this->arbiter.forge().font(14));
++    this->hd_meta->setAlignment(Qt::AlignHCenter);
++    this->hd_meta->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
++    this->hd_meta->hide();
+     QFont huge = this->arbiter.forge().font(100);
+     huge.setWeight(QFont::Black);
+     huge.setLetterSpacing(QFont::AbsoluteSpacing, -6 * s);
+@@ -597,8 +670,15 @@ QWidget *RadioPlayerTab::station_widget()
+ 
+     layout->addStretch(1);
+     layout->addWidget(this->band_caption);
+-    layout->addWidget(station);
++    auto station_row = new QHBoxLayout();
++    station_row->setSpacing(int(24 * s));
++    station_row->addStretch(1);
++    station_row->addWidget(this->hd_art, 0, Qt::AlignVCenter);
++    station_row->addWidget(station);
++    station_row->addStretch(1);
++    layout->addLayout(station_row);
+     layout->addWidget(this->unit);
++    layout->addWidget(this->hd_meta);
+     layout->addSpacing(int(24 * s));
+     layout->addWidget(this->tuner, 0, Qt::AlignHCenter);
+     layout->addStretch(1);
+@@ -795,7 +875,7 @@ void RadioPlayerTab::seek_measured(int value, double quality, double power)
+ void RadioPlayerTab::seek_land(int value)
+ {
+     this->tune(value);
+-    this->band_caption->setText(this->tuner->band() == Tuner::Band::AM ? "AM RADIO" : "FM RADIO");
++    this->band_caption->setText(this->caption());
+     const int token = ++this->seek_token;
+     // A moment for the retune back before the sound comes on
+     QTimer::singleShot(200, this, [this, token] {
+@@ -824,7 +904,7 @@ void RadioPlayerTab::cancel_seek()
+     this->scan_timer->stop();
+     if (this->scan_button)
+         this->scan_button->setChecked(false);
+-    this->band_caption->setText(this->tuner->band() == Tuner::Band::AM ? "AM RADIO" : "FM RADIO");
++    this->band_caption->setText(this->caption());
+     if (RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance()))
+         plugin->mute(false);
+     this->report();
+diff --git a/src/app/pages/overview.cpp b/src/app/pages/overview.cpp
+index 74b096b..f61f7d1 100644
+--- a/src/app/pages/overview.cpp
++++ b/src/app/pages/overview.cpp
+@@ -5,6 +5,8 @@
+ #include "app/md3.hpp"
+ #include "app/session.hpp"
+ #include "app/services/media_remote.hpp"
++#include <QPainterPath>
++#include <QPainter>
+ #include "app/services/phone_alerts.hpp"
+ #include "app/services/vehicle_client.hpp"
+ #include "app/pages/vehicle.hpp"
+@@ -1192,6 +1194,17 @@ void OverviewPage::update_media()
+         if (title.isEmpty())
+             title = "Radio";
+         subtitle = st.value("band").toString() == "am" ? "AM radio" : "FM radio";
++        // HD: the song, or the station
++        if (st.value("hd").toBool()) {
++            QStringList song;
++            for (const char *key : {"song", "artist"})
++                if (!st.value(key).toString().trimmed().isEmpty())
++                    song << st.value(key).toString().trimmed();
++            if (!song.isEmpty())
++                subtitle = song.join(" \u00b7 ");
++            else if (!st.value("station").toString().trimmed().isEmpty())
++                subtitle = st.value("station").toString().trimmed();
++        }
+     } else {
+         title = st.value("title").toString();
+         if (title.isEmpty())
+@@ -1216,8 +1229,28 @@ void OverviewPage::update_media()
+         QString("background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(%1, %2, %3, %4), stop:1 %5);"
+                 "border-radius: %6px;")
+             .arg(a.red()).arg(a.green()).arg(a.blue()).arg(a.alpha()).arg(m.surface_container_high.name()).arg(r));
+-    this->media_art->setPixmap(this->icon(radio ? "radio" : aa ? "android_auto" : source == "bluetooth" ? "bluetooth" : "music_note",
+-                                          m.on_surface, 34));
++    // HD Radio's art or logo, in place of the icon
++    QPixmap art;
++    if (radio && !st.value("image").toString().isEmpty())
++        art.load(st.value("image").toString());
++    if (!art.isNull()) {
++        const int side = this->media_art->width();
++        QPixmap square(side, side);
++        square.fill(Qt::transparent);
++        QPainter p(&square);
++        p.setRenderHint(QPainter::Antialiasing);
++        p.setRenderHint(QPainter::SmoothPixmapTransform);
++        QPainterPath clip;
++        clip.addRoundedRect(QRectF(0, 0, side, side), r, r);
++        p.setClipPath(clip);
++        const QPixmap scaled = art.scaled(side, side, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
++        p.drawPixmap((side - scaled.width()) / 2, (side - scaled.height()) / 2, scaled);
++        p.end();
++        this->media_art->setPixmap(square);
++    } else {
++        this->media_art->setPixmap(this->icon(radio ? "radio" : aa ? "android_auto" : source == "bluetooth" ? "bluetooth" : "music_note",
++                                              m.on_surface, 34));
++    }
+ 
+     this->media_play->setEnabled(available);
+     this->media_play->setIcon(QIcon(this->icon(playing ? (radio ? "stop" : "pause") : "play", available ? m.on_primary : m.on_surface_variant, 26)));
+-- 
+2.43.0
+

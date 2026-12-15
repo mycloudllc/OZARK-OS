@@ -102,6 +102,7 @@ SRC_URI = " \
     file://0082-Overview-a-dash-at-each-tire-with-no-pressure-yet.patch \
     file://0083-Updates-asked-about-over-any-page-online-and-from-US.patch \
     file://0084-RTL-SDR-radio-stereo-FM-through-GStreamer-no-freeze-.patch \
+    file://0085-Radio-the-RTL-SDR-is-the-Radio-tab-s-tuner-FM-only.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \

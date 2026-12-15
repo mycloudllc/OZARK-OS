@@ -1,0 +1,125 @@
+From 13c9dc839c34409bd2a0f00e72627e0400bfc931 Mon Sep 17 00:00:00 2001
+From: Ozark <ozark@localhost>
+Date: Mon, 14 Dec 2026 19:13:35 -0600
+Subject: [PATCH] Radio: the RTL-SDR is the Radio tab's tuner, FM only
+
+The RTL-SDR plugin had to be picked under the Radio tab's gear (it started
+as no tuner at all). It's now the tuner by default (a choice made before
+stays), the gear shows only with more than one tuner, and a tuner that
+can't receive AM (RadioPlugin::has_am(); the RTL-SDR, without direct
+sampling) has no band switch: FM, also when the phone app asks for AM.
+---
+ include/app/pages/media.hpp       |  2 ++
+ include/plugins/radio_plugin.hpp  |  2 ++
+ plugins/radio/rtl_sdr/rtl_sdr.hpp |  2 ++
+ src/app/config.cpp                |  6 +++++-
+ src/app/pages/media.cpp           | 16 +++++++++++++++-
+ 5 files changed, 26 insertions(+), 2 deletions(-)
+
+diff --git a/include/app/pages/media.hpp b/include/app/pages/media.hpp
+index 147cc38..d93e8ea 100644
+--- a/include/app/pages/media.hpp
++++ b/include/app/pages/media.hpp
+@@ -72,6 +72,8 @@ class RadioPlayerTab : public QWidget {
+     QPushButton *play_button;
+     QPushButton *fm_button;
+     QPushButton *am_button;
++    bool am_ok = true;  // the tuner receives AM
++    QWidget *band_divider = nullptr;
+     QLabel *unit;
+     QLabel *band_caption;
+     QList<QPushButton *> preset_buttons;
+diff --git a/include/plugins/radio_plugin.hpp b/include/plugins/radio_plugin.hpp
+index e4fd7e0..5b33b4e 100644
+--- a/include/plugins/radio_plugin.hpp
++++ b/include/plugins/radio_plugin.hpp
+@@ -11,6 +11,8 @@ class RadioPlugin : public Plugin {
+     virtual void freq(int hz) = 0;
+     // Called before freq() when the band changes. Tuners without AM ignore it.
+     virtual void am(bool enabled) { (void)enabled; }
++    // Whether it receives AM at all (the AM button shows only if it does)
++    virtual bool has_am() const { return true; }
+ };
+ 
+ #define RadioPlugin_iid "openDsh.plugins.RadioPlugin"
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.hpp b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+index 7cacfbe..bfd8e7a 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.hpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+@@ -23,6 +23,8 @@ class RtlSdr : public QObject, RadioPlugin {
+     void play() override;
+     void stop() override;
+     void freq(int hz) override;
++    // FM only: AM needs a dongle with direct sampling (not the V2)
++    bool has_am() const override { return false; }
+ 
+    private:
+     QProcess server;
+diff --git a/src/app/config.cpp b/src/app/config.cpp
+index e7c6921..79f5a4a 100644
+--- a/src/app/config.cpp
++++ b/src/app/config.cpp
+@@ -11,7 +11,11 @@ Config::Config()
+ {
+     this->radio_station = this->settings.value("Pages/Media/Radio/station", 98.0).toDouble();
+     this->radio_muted = this->settings.value("Pages/Media/Radio/muted", true).toBool();
+-    this->radio_plugin = this->settings.value("Pages/Media/Radio/plugin", "unloader").toString();
++    // The radio's tuner: the RTL-SDR, unless another was chosen ("unloader" or
++    // nothing saved: never chosen, from before the RTL-SDR was in the image)
++    this->radio_plugin = this->settings.value("Pages/Media/Radio/plugin").toString();
++    if (this->radio_plugin.isEmpty() || this->radio_plugin == "unloader")
++        this->radio_plugin = "rtl sdr";
+     this->media_home = this->settings.value("Pages/Media/Local/home", QDir().absolutePath()).toString();
+     this->si_units = this->settings.value("Pages/Vehicle/si_units", false).toBool();
+     // 0 - SocketCAN
+diff --git a/src/app/pages/media.cpp b/src/app/pages/media.cpp
+index d5b6e81..8bc8102 100644
+--- a/src/app/pages/media.cpp
++++ b/src/app/pages/media.cpp
+@@ -346,6 +346,9 @@ QString RadioPlayerTab::band_key() const
+ // Each band keeps its own station and presets
+ void RadioPlayerTab::set_band(Tuner::Band band)
+ {
++    // A tuner without AM stays on FM (the phone app can ask for AM too)
++    if (band == Tuner::Band::AM && !this->am_ok)
++        band = Tuner::Band::FM;
+     const bool am = band == Tuner::Band::AM;
+     this->tuner->blockSignals(true);
+     this->tuner->set_band(band);
+@@ -392,6 +395,14 @@ void RadioPlayerTab::load_plugin()
+     if (!key.isNull()) {
+         this->loader.setFileName(this->plugins[key].absoluteFilePath());
+         if (RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance())) {
++            // FM only (the RTL-SDR): no AM button, and off AM if it was there
++            this->am_ok = plugin->has_am();
++            // ...nor the band switch at all: FM is all there is
++            this->am_button->setVisible(this->am_ok);
++            this->fm_button->setVisible(this->am_ok);
++            this->band_divider->setVisible(this->am_ok);
++            if (!this->am_ok && this->tuner->band() == Tuner::Band::AM)
++                this->set_band(Tuner::Band::FM);
+             plugin->am(this->tuner->band() == Tuner::Band::AM);
+             plugin->freq(this->tuner->hz());
+         }
+@@ -520,7 +531,8 @@ QWidget *RadioPlayerTab::bottom_widget()
+ 
+     layout->addStretch(1);
+     layout->addLayout(band_row);
+-    layout->addWidget(divider());
++    this->band_divider = divider();
++    layout->addWidget(this->band_divider);
+     layout->addWidget(this->presets_widget());
+     layout->addWidget(divider());
+     layout->addWidget(this->play_button);
+@@ -549,6 +561,8 @@ QWidget *RadioPlayerTab::top_widget()
+     this->arbiter.forge().iconize("settings", settings_button, 24);
+     connect(settings_button, &QPushButton::clicked, [dialog]{ dialog->open(); });
+     layout->addWidget(settings_button, 0, Qt::AlignTop);
++    // Only one tuner (the RTL-SDR): nothing to choose
++    settings_button->setVisible(this->plugins.size() > 1);
+ 
+     return widget;
+ }
+-- 
+2.43.0
+

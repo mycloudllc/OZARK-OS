@@ -1,0 +1,36 @@
+From 727fc8fd582eff7e4d8fe2f2b386883a810e1410 Mon Sep 17 00:00:00 2001
+From: Ozark <ozark@localhost>
+Date: Mon, 14 Dec 2026 19:47:13 -0600
+Subject: [PATCH] RTL-SDR radio: smooth playback (no late chunks dropped)
+
+Timed as a live source, pulsesink dropped the chunks that arrived late in
+rtl_fm_streamer's bursts, and FM was choppy. Play as it arrives
+(sync=false) with up to 2 s queued. Tried on the radio: smooth.
+---
+ plugins/radio/rtl_sdr/rtl_sdr.cpp | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.cpp b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+index b751069..1ab4fcf 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.cpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+@@ -68,9 +68,13 @@ void RtlSdr::start_player()
+     // Stereo at the current station (the path tunes it); retuned live after
+     const QString url = this->hz > 0 ? QString("http://127.0.0.1:%1/%2/1").arg(kStreamPort).arg(this->hz)
+                                      : QString("http://127.0.0.1:%1/").arg(kStreamPort);
+-    this->player.start("gst-launch-1.0", {"-q", "souphttpsrc", "location=" + url, "is-live=true", "!", "wavparse",
+-                                          "!", "audioconvert", "!", "audioresample", "!", "pulsesink",
+-                                          "client-name=FM radio", "stream-properties=props,media.role=music"});
++    // Played as it arrives (sync=false), with up to 2 s queued to ride out
++    // the streamer's bursts: timed as a live source, late chunks were
++    // dropped and it was choppy (tried on the radio)
++    this->player.start("gst-launch-1.0", {"-q", "souphttpsrc", "location=" + url, "!", "queue",
++                                          "max-size-time=2000000000", "!", "wavparse", "!", "audioconvert", "!",
++                                          "audioresample", "!", "pulsesink", "sync=false", "client-name=FM radio",
++                                          "stream-properties=props,media.role=music"});
+ }
+ 
+ void RtlSdr::play()
+-- 
+2.43.0
+

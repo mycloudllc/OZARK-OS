@@ -111,6 +111,7 @@ SRC_URI = " \
     file://0091-Media-one-source-at-a-time.patch \
     file://0092-Radio-seek-stations-by-power-above-the-empty-channel.patch \
     file://0093-Radio-HD-Radio-first-analog-when-there-s-none.patch \
+    file://0094-Radio-RDS-on-analog-stations-quicker-back-to-analog-.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \

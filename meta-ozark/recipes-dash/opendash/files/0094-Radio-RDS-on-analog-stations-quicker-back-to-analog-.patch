@@ -1,0 +1,212 @@
+From 2c9e2fda0b53574190a0169f144d44a704bdb586 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 23:15:33 -0600
+Subject: [PATCH] Radio: RDS on analog stations; quicker back to analog from HD
+
+On analog the RTL-SDR plugin asks the streamer for RDS every second: the
+station's name shows over the frequency and its RadioText under it (and
+on the Overview's card). HD is tried half a second after settling on a
+station and given 3 s to lock on (was 0.8 s and 5 s); back on analog the
+sound starts as soon as the streamer answers.
+---
+ plugins/radio/rtl_sdr/rtl_sdr.cpp | 48 ++++++++++++++++++++++++++-----
+ plugins/radio/rtl_sdr/rtl_sdr.hpp |  7 ++++-
+ src/app/pages/media.cpp           | 13 +++++----
+ src/app/pages/overview.cpp        |  4 +--
+ 4 files changed, 57 insertions(+), 15 deletions(-)
+
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.cpp b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+index c1af13f..1a94510 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.cpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+@@ -12,8 +12,8 @@ const quint16 kRpcPort = 2345;
+ // HD Radio: on a station this long before trying it (stepping through
+ // doesn't start nrsc5 at each), this long for it to lock on, and HD lost
+ // this long before going back to analog
+-const int kHdStartMs = 800;
+-const int kHdLockMs = 5000;
++const int kHdStartMs = 500;
++const int kHdLockMs = 3000;
+ const int kHdLostMs = 5000;
+ // A station that never locked on isn't tried again for a day (remembered
+ // across starts); one whose HD went (a weak spot) for 10 minutes
+@@ -28,7 +28,7 @@ RtlSdr::RtlSdr()
+ {
+     // The streamer's JSON-RPC port, tried until it answers (it takes a moment
+     // to start, and the dongle to open): no blocking wait at Dash's start
+-    this->connect_retry.setInterval(500);
++    this->connect_retry.setInterval(250);
+     connect(&this->connect_retry, &QTimer::timeout, this, [this] {
+         // nrsc5 has the dongle
+         if (this->mode != Mode::Analog)
+@@ -48,6 +48,11 @@ RtlSdr::RtlSdr()
+         // streamer starts unmuted, an old one may have been left muted)
+         this->send_frequency();
+         this->call("SetMute", QJsonArray({this->muted ? 1 : 0}), 2);
++        // Back from HD (or started): the sound straight away
++        if (this->playing && this->mode == Mode::Analog && this->player.state() == QProcess::NotRunning) {
++            this->play_retry.stop();
++            this->start_player();
++        }
+     });
+     connect(&this->socket, &QTcpSocket::disconnected, this, [this] {
+         // Questions that won't be answered: whoever asked times out
+@@ -80,6 +85,21 @@ RtlSdr::RtlSdr()
+             this->play_retry.start();
+     });
+ 
++    // RDS, on analog while playing
++    this->rds_poll.setInterval(1000);
++    connect(&this->rds_poll, &QTimer::timeout, this, [this] {
++        if (!this->playing || this->muted || this->mode != Mode::Analog)
++            return;
++        if (this->socket.state() != QAbstractSocket::ConnectedState || this->in_flight || !this->outbox.isEmpty())
++            return;
++        const int id = this->next_id++;
++        if (this->next_id > 1000000)
++            this->next_id = 10;
++        this->rds_waiting.insert(id);
++        this->call("GetRds", QJsonArray(), id);
++    });
++    this->rds_poll.start();
++
+     // HD Radio
+     this->hd_start.setSingleShot(true);
+     this->hd_start.setInterval(kHdStartMs);
+@@ -220,6 +240,7 @@ void RtlSdr::try_hd()
+     this->art_lot = -1;
+     this->logo.clear();
+     this->hd_log.clear();
++    this->set_info({{"station", QString()}, {"title", QString()}, {"artist", QString()}, {"image", QString()}});
+ 
+     this->hd_player.start("gst-launch-1.0", {"-q", "fdsrc", "fd=0", "!", "queue", "max-size-time=1000000000", "!",
+                                              "wavparse", "!", "audioconvert", "!", "audioresample", "!", "pulsesink",
+@@ -265,11 +286,17 @@ void RtlSdr::to_analog(bool hd_failed)
+     }
+     this->mode = Mode::Analog;
+     this->stop_hd();
+-    this->set_info({{"hd", false}});
++    // HD's name and song go; RDS fills them in on analog
++    this->set_info({{"hd", false}, {"station", QString()}, {"title", QString()}, {"artist", QString()},
++                    {"image", QString()}});
+     this->start_server();
++    // The streamer's port tried right away (the sound starts as soon as it
++    // answers)
+     this->connect_retry.start();
+-    if (this->playing)
+-        this->play_retry.start();
++    QTimer::singleShot(150, this, [this] {
++        if (this->mode == Mode::Analog && this->socket.state() == QAbstractSocket::UnconnectedState)
++            this->socket.connectToHost("127.0.0.1", kRpcPort);
++    });
+ }
+ 
+ // nrsc5's lines: "HH:MM:SS Synchronized", "... Station name: KUT", ...
+@@ -429,7 +456,14 @@ void RtlSdr::read_replies()
+             const QJsonObject reply = QJsonDocument::fromJson(this->replies.mid(start, i - start + 1)).object();
+             used = i + 1;
+             const int id = reply.value("id").toInt();
+-            if (this->waiting.contains(id) && reply.value("result").isObject()) {
++            if (this->rds_waiting.remove(id)) {
++                // RDS: the station's name and its RadioText (on analog)
++                const QJsonObject rds = reply.value("result").toObject();
++                if (this->mode == Mode::Analog && !this->muted)
++                    this->set_info({{"station", rds.value("ps").toString().trimmed()},
++                                    {"title", rds.value("rt").toString().trimmed()},
++                                    {"artist", QString()}});
++            } else if (this->waiting.contains(id) && reply.value("result").isObject()) {
+                 const QJsonObject result = reply.value("result").toObject();
+                 this->waiting.take(id)(result.value("quality").toDouble(-100), result.value("power").toDouble(-200));
+             }
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.hpp b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+index 5a5765e..d25f56a 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.hpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+@@ -9,6 +9,7 @@
+ #include <QVariantMap>
+ #include <QJsonArray>
+ #include <QList>
++#include <QSet>
+ #include <QTimer>
+ 
+ #include "plugins/radio_plugin.hpp"
+@@ -22,7 +23,9 @@
+ // (one program has it at a time) and decodes HD1, with the station's name,
+ // the song and its art. No HD within a few seconds, or HD lost for a few,
+ // and it's back to analog (a station that never locked on isn't tried again
+-// for a day; one that lost it, for 10 minutes).
++// for a day; one that lost it, for 10 minutes). On analog, RDS (decoded by
++// the streamer, patched in Ozark OS) gives the station's name and its
++// RadioText.
+ class RtlSdr : public QObject, RadioPlugin {
+     Q_OBJECT
+     Q_PLUGIN_METADATA(IID RadioPlugin_iid FILE "rtl_sdr.json")
+@@ -55,6 +58,7 @@ class RtlSdr : public QObject, RadioPlugin {
+     int next_id = 10;
+     QByteArray replies;  // what the streamer sent, split into objects
+     QHash<int, std::function<void(double, double)>> waiting;  // signal() by id
++    QSet<int> rds_waiting;  // GetRds by id
+     // One request at a time: the streamer's JSON-RPC server reads only the
+     // first of requests that arrive together, and the rest lag behind (a
+     // mute or a retune left undone). The next goes when the answer comes.
+@@ -83,6 +87,7 @@ class RtlSdr : public QObject, RadioPlugin {
+     QTimer hd_start;     // on a station a moment: try HD there
+     QTimer hd_give_up;   // no HD in time: analog
+     QTimer hd_lost;      // HD gone a while: analog
++    QTimer rds_poll;     // analog: what RDS has found, every second
+     QHash<int, QDateTime> no_hd_until;  // stations without HD, not tried again before then
+     QByteArray hd_log;
+     QVariantMap info;
+diff --git a/src/app/pages/media.cpp b/src/app/pages/media.cpp
+index 4994760..b6d601e 100644
+--- a/src/app/pages/media.cpp
++++ b/src/app/pages/media.cpp
+@@ -471,14 +471,16 @@ void RadioPlayerTab::report()
+     });
+ }
+ 
+-// FM RADIO; on HD the station's name (or the band) with HD after it
++// FM RADIO; the station's name when it sends one (RDS, HD), with HD after
++// it on HD
+ QString RadioPlayerTab::caption() const
+ {
+     const bool am = this->tuner->band() == Tuner::Band::AM;
+-    if (!this->hd_info.value("hd").toBool())
+-        return am ? "AM RADIO" : "FM RADIO";
++    const bool hd = this->hd_info.value("hd").toBool();
+     const QString name = this->hd_info.value("station").toString().trimmed().toUpper();
+-    return QString("%1 \u00b7 HD").arg(name.isEmpty() ? (am ? "AM RADIO" : "FM RADIO") : name);
++    if (name.isEmpty())
++        return hd ? QString("%1 \u00b7 HD").arg(am ? "AM RADIO" : "FM RADIO") : (am ? "AM RADIO" : "FM RADIO");
++    return hd ? QString("%1 \u00b7 HD").arg(name) : name;
+ }
+ 
+ void RadioPlayerTab::show_hd_info()
+@@ -496,7 +498,8 @@ void RadioPlayerTab::show_hd_info()
+     const QString meta = song.join(" \u00b7 ");
+     this->hd_meta->setText(QFontMetrics(this->hd_meta->font()).elidedText(meta, Qt::ElideRight,
+                                                                           qMax(100, this->width() - 80)));
+-    this->hd_meta->setVisible(hd && !meta.isEmpty());
++    // The song (HD) or RadioText (RDS)
++    this->hd_meta->setVisible(!meta.isEmpty());
+ 
+     QPixmap art;
+     const QString image = this->hd_info.value("image").toString();
+diff --git a/src/app/pages/overview.cpp b/src/app/pages/overview.cpp
+index f61f7d1..109e065 100644
+--- a/src/app/pages/overview.cpp
++++ b/src/app/pages/overview.cpp
+@@ -1194,8 +1194,8 @@ void OverviewPage::update_media()
+         if (title.isEmpty())
+             title = "Radio";
+         subtitle = st.value("band").toString() == "am" ? "AM radio" : "FM radio";
+-        // HD: the song, or the station
+-        if (st.value("hd").toBool()) {
++        // HD or RDS: the song (RadioText), or the station's name
++        {
+             QStringList song;
+             for (const char *key : {"song", "artist"})
+                 if (!st.value(key).toString().trimmed().isEmpty())
+-- 
+2.43.0
+

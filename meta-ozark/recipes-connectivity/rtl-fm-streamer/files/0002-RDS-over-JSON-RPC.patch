@@ -1,0 +1,536 @@
+Upstream-Status: Inappropriate [Ozark OS: RDS in Dash's radio]
+
+Decode RDS from the multiplex (the station name, RadioText, PI, programme
+type) and answer it over JSON-RPC (GetRds); forgotten on SetFrequency.
+
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 644ea8f..467f6ea 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -35,7 +35,7 @@ endif()
+ ########################################################################
+ # Build utility
+ ########################################################################
+-add_executable(rtl_fm_streamer rtl_fm_streamer.c)
++add_executable(rtl_fm_streamer rtl_fm_streamer.c rds.c)
+ 
+ set(INSTALL_TARGETS rtl_fm_streamer)
+ 
+diff --git a/src/rds.c b/src/rds.c
+new file mode 100644
+index 0000000..963ff42
+--- /dev/null
++++ b/src/rds.c
+@@ -0,0 +1,368 @@
++/*
++ * RDS decoder (Ozark OS). The 57 kHz subcarrier is BPSK at 1187.5 bit/s,
++ * each bit biphase coded and the data differentially coded, so: mix 57 kHz
++ * down, low-pass, resample to 16 samples a bit, correlate with the biphase
++ * shape, pick the bit timing with the most energy, and compare each bit
++ * with the one before (no carrier recovery needed). Blocks are 26 bits:
++ * 16 of data, 10 of check with an offset word naming the block (A, B, C,
++ * C', D); four make a group.
++ */
++#include <math.h>
++#include <string.h>
++
++#include "rds.h"
++
++#define RDS_CARRIER 57000.0
++#define RDS_BITRATE 1187.5
++#define BB_RATE 24000.0
++#define SPB 16 /* samples a bit after resampling */
++
++/* Offset words: A, B, C, D, C' */
++static const uint16_t offsets[5] = {0x0FC, 0x198, 0x168, 0x1B4, 0x350};
++
++static uint16_t checkword(uint16_t info)
++{
++	/* g(x) = x^10 + x^8 + x^7 + x^5 + x^4 + x^3 + 1 */
++	uint32_t reg = (uint32_t)info << 10;
++	int i;
++	for (i = 25; i >= 10; i--)
++		if (reg & (1u << i))
++			reg ^= 0x5B9u << (i - 10);
++	return (uint16_t)(reg & 0x3FF);
++}
++
++/* Which offset this 26-bit block carries (0..4), or -1 */
++static int block_kind(uint32_t block)
++{
++	uint16_t info = (uint16_t)(block >> 10);
++	uint16_t check = (uint16_t)(block & 0x3FF);
++	uint16_t syn = checkword(info) ^ check;
++	int i;
++	for (i = 0; i < 5; i++)
++		if (syn == offsets[i])
++			return i;
++	return -1;
++}
++
++static void clear_found(rds_state *s)
++{
++	s->pi = -1;
++	s->pty = -1;
++	memset(s->ps, 0, sizeof(s->ps));
++	memset(s->ps_work, ' ', 8);
++	s->ps_work[8] = 0;
++	memset(s->ps_last, 0, sizeof(s->ps_last));
++	s->ps_segments = 0;
++	memset(s->rt, 0, sizeof(s->rt));
++	memset(s->rt_work, ' ', 64);
++	s->rt_work[64] = 0;
++	s->rt_ab = -1;
++	s->rt_segments = 0;
++	s->rt_len = 64;
++	s->rt_done = 0;
++}
++
++void rds_init(rds_state *s, int rate)
++{
++	memset(s, 0, sizeof(*s));
++	pthread_mutex_init(&s->lock, NULL);
++	s->rate = rate;
++	s->nco_step = 2.0 * M_PI * RDS_CARRIER / rate;
++	s->dec_factor = (int)lround(rate / BB_RATE);
++	if (s->dec_factor < 1)
++		s->dec_factor = 1;
++	s->bit_phase = 0;
++	clear_found(s);
++}
++
++void rds_reset(rds_state *s)
++{
++	pthread_mutex_lock(&s->lock);
++	clear_found(s);
++	pthread_mutex_unlock(&s->lock);
++	s->synced = 0;
++	s->bits_seen = 0;
++	s->bad_blocks = 0;
++	s->have_prev = 0;
++	memset(s->phase_energy, 0, sizeof(s->phase_energy));
++}
++
++/* Printable, or a space */
++static char ch(int c)
++{
++	return (c >= 0x20 && c < 0x7F) ? (char)c : ' ';
++}
++
++static void trim_copy(char *dst, const char *src, int n)
++{
++	int end = n;
++	while (end > 0 && src[end - 1] == ' ')
++		end--;
++	memcpy(dst, src, end);
++	dst[end] = 0;
++}
++
++static void group_done(rds_state *s)
++{
++	uint16_t b;
++	int type, version, i;
++
++	if (!s->group_ok[1])
++		return;
++	b = s->group[1];
++	type = b >> 12;
++	version = (b >> 11) & 1;
++
++	pthread_mutex_lock(&s->lock);
++	if (s->group_ok[0])
++		s->pi = s->group[0];
++	s->pty = (b >> 5) & 0x1F;
++
++	if (type == 0 && s->group_ok[3])
++	{
++		/* PS: two characters a group, four segments */
++		int seg = b & 3;
++		s->ps_work[seg * 2] = ch(s->group[3] >> 8);
++		s->ps_work[seg * 2 + 1] = ch(s->group[3] & 0xFF);
++		s->ps_segments |= 1 << seg;
++		if (s->ps_segments == 0xF)
++		{
++			/* The same twice in a row: shown (a name sent a piece at a
++			 * time, or changing, doesn't flicker half-done) */
++			if (strcmp(s->ps_last, s->ps_work) == 0)
++				trim_copy(s->ps, s->ps_work, 8);
++			memcpy(s->ps_last, s->ps_work, 9);
++			s->ps_segments = 0;
++		}
++	}
++	else if (type == 2)
++	{
++		/* RadioText: 2A four characters a segment (64), 2B two (32) */
++		int ab = (b >> 4) & 1;
++		int seg = b & 0xF;
++		int per = version ? 2 : 4;
++		char c[4];
++		int n = 0;
++		if (s->rt_ab != ab)
++		{
++			/* A/B flipped: a new text */
++			memset(s->rt_work, ' ', 64);
++			s->rt_segments = 0;
++			s->rt_len = version ? 32 : 64;
++			s->rt_done = 0;
++			s->rt_ab = ab;
++		}
++		if (!version && s->group_ok[2])
++		{
++			c[n++] = s->group[2] >> 8;
++			c[n++] = s->group[2] & 0xFF;
++		}
++		else if (!version)
++		{
++			pthread_mutex_unlock(&s->lock);
++			return;
++		}
++		if (s->group_ok[3])
++		{
++			c[n++] = s->group[3] >> 8;
++			c[n++] = s->group[3] & 0xFF;
++		}
++		if (n == per)
++		{
++			for (i = 0; i < per; i++)
++			{
++				int pos = seg * per + i;
++				if (pos >= 64)
++					break;
++				if (c[i] == 0x0D)
++				{
++					/* The end of a shorter text */
++					s->rt_len = pos;
++					break;
++				}
++				s->rt_work[pos] = ch(c[i]);
++			}
++			s->rt_segments |= 1u << seg;
++			/* All the segments up to its end: shown */
++			{
++				int need = (s->rt_len + per - 1) / per;
++				uint32_t mask = need >= 32 ? 0xFFFFFFFFu : ((1u << need) - 1);
++				if ((s->rt_segments & mask) == mask)
++				{
++					char text[65];
++					trim_copy(text, s->rt_work, s->rt_len);
++					/* Spaces at the start trimmed too */
++					{
++						char *p = text;
++						while (*p == ' ')
++							p++;
++						memmove(s->rt, p, strlen(p) + 1);
++					}
++				}
++			}
++		}
++	}
++	pthread_mutex_unlock(&s->lock);
++}
++
++static void bit_in(rds_state *s, int bit)
++{
++	int kind;
++	s->shift = ((s->shift << 1) | (uint32_t)bit) & 0x3FFFFFF;
++	if (s->bits_seen < 26)
++	{
++		s->bits_seen++;
++		if (s->bits_seen < 26)
++			return;
++	}
++
++	if (!s->synced)
++	{
++		kind = block_kind(s->shift);
++		if (kind < 0)
++			return;
++		/* Found a block: from here on, blocks every 26 bits */
++		s->synced = 1;
++		s->bad_blocks = 0;
++		s->block_index = kind == 4 ? 2 : kind;
++		s->bit_in_block = 0;
++		memset(s->group_ok, 0, sizeof(s->group_ok));
++		s->group[s->block_index] = (uint16_t)(s->shift >> 10);
++		s->group_ok[s->block_index] = 1;
++		if (s->block_index == 3)
++			group_done(s);
++		s->block_index = (s->block_index + 1) & 3;
++		return;
++	}
++
++	if (++s->bit_in_block < 26)
++		return;
++	s->bit_in_block = 0;
++	kind = block_kind(s->shift);
++	{
++		int expect = s->block_index;
++		int ok = kind == expect || (expect == 2 && kind == 4);
++		if (expect == 0)
++			memset(s->group_ok, 0, sizeof(s->group_ok));
++		if (ok)
++		{
++			s->group[expect] = (uint16_t)(s->shift >> 10);
++			s->group_ok[expect] = 1;
++			if (s->bad_blocks > 0)
++				s->bad_blocks--;
++		}
++		else
++		{
++			s->group_ok[expect] = 0;
++			/* Too many bad: lost, look for a block again */
++			if (++s->bad_blocks > 20)
++			{
++				s->synced = 0;
++				return;
++			}
++		}
++		if (expect == 3)
++			group_done(s);
++		s->block_index = (expect + 1) & 3;
++	}
++}
++
++/* A sample at 19 kHz (16 a bit) */
++static void symbol_sample(rds_state *s, float i, float q)
++{
++	float yi = 0, yq = 0;
++	int k, best;
++
++	s->hist_i[s->hist_pos] = i;
++	s->hist_q[s->hist_pos] = q;
++	s->hist_pos = (s->hist_pos + 1) & 15;
++
++	/* Biphase: the first half of the bit one way, the second the other */
++	for (k = 0; k < SPB; k++)
++	{
++		int idx = (s->hist_pos + k) & 15; /* oldest first */
++		float sign = k < SPB / 2 ? 1.0f : -1.0f;
++		yi += sign * s->hist_i[idx];
++		yq += sign * s->hist_q[idx];
++	}
++
++	{
++		int phase = (int)(s->sample_count & 15);
++		float e = yi * yi + yq * yq;
++		s->phase_energy[phase] = 0.995f * s->phase_energy[phase] + 0.005f * e;
++		s->sample_count++;
++
++		/* The bit's timing: the phase with the most energy (moved only when
++		 * another is clearly better) */
++		best = s->bit_phase;
++		for (k = 0; k < 16; k++)
++			if (s->phase_energy[k] > s->phase_energy[best] * 1.1f)
++				best = k;
++		s->bit_phase = best;
++
++		if (phase != s->bit_phase)
++			return;
++	}
++
++	/* A bit: the same as the last one's phase is 0, flipped is 1 */
++	if (s->have_prev)
++	{
++		float dot = yi * s->prev_bit_i + yq * s->prev_bit_q;
++		bit_in(s, dot < 0 ? 1 : 0);
++	}
++	s->prev_bit_i = yi;
++	s->prev_bit_q = yq;
++	s->have_prev = 1;
++}
++
++void rds_process(rds_state *s, const float *mpx, int len)
++{
++	int n;
++	/* Two-stage one-pole low-pass at about 2.4 kHz at the input rate */
++	const float a = 1.0f - expf(-2.0f * (float)M_PI * 2400.0f / (float)s->rate);
++	const double step_out = RDS_BITRATE * SPB / BB_RATE; /* 19000/24000 */
++
++	for (n = 0; n < len; n++)
++	{
++		float c = (float)cos(s->nco_phase), sn = (float)sin(s->nco_phase);
++		float i = mpx[n] * c, q = -mpx[n] * sn;
++		s->nco_phase += s->nco_step;
++		if (s->nco_phase > 2.0 * M_PI)
++			s->nco_phase -= 2.0 * M_PI;
++
++		s->lp_i[0] += a * (i - s->lp_i[0]);
++		s->lp_q[0] += a * (q - s->lp_q[0]);
++		s->lp_i[1] += a * (s->lp_i[0] - s->lp_i[1]);
++		s->lp_q[1] += a * (s->lp_q[0] - s->lp_q[1]);
++		s->lp_i[2] += a * (s->lp_i[1] - s->lp_i[2]);
++		s->lp_q[2] += a * (s->lp_q[1] - s->lp_q[2]);
++
++		if (++s->dec_count < s->dec_factor)
++			continue;
++		s->dec_count = 0;
++
++		{
++			/* 24 kHz -> 19 kHz, linear between samples */
++			float bi = s->lp_i[2], bq = s->lp_q[2];
++			while (s->resample_pos < 1.0)
++			{
++				float t = (float)s->resample_pos;
++				symbol_sample(s, s->last_i + t * (bi - s->last_i), s->last_q + t * (bq - s->last_q));
++				s->resample_pos += 1.0 / step_out;
++			}
++			s->resample_pos -= 1.0;
++			s->last_i = bi;
++			s->last_q = bq;
++		}
++	}
++}
++
++void rds_get(rds_state *s, int *pi, int *pty, char *ps, char *rt)
++{
++	pthread_mutex_lock(&s->lock);
++	*pi = s->pi;
++	*pty = s->pty;
++	memcpy(ps, s->ps, 9);
++	memcpy(rt, s->rt, 65);
++	pthread_mutex_unlock(&s->lock);
++}
+diff --git a/src/rds.h b/src/rds.h
+new file mode 100644
+index 0000000..54ef230
+--- /dev/null
++++ b/src/rds.h
+@@ -0,0 +1,65 @@
++/*
++ * RDS (Radio Data System) decoder for rtl_fm_streamer (Ozark OS): from the
++ * FM multiplex (MPX, the demodulated signal before stereo decoding), the
++ * station's name (PS), RadioText (RT), PI and the programme type.
++ */
++#ifndef RDS_H
++#define RDS_H
++
++#include <pthread.h>
++#include <stdint.h>
++
++typedef struct
++{
++	/* Down to baseband: 57 kHz mixed out, low-passed, at 24 kHz */
++	double nco_phase, nco_step;
++	int rate;
++	float lp_i[3], lp_q[3];  /* two cascaded one-pole stages per rail */
++	float acc_i, acc_q;
++	int dec_count, dec_factor;
++	/* Resampled to 19 kHz: 16 samples a bit */
++	double resample_pos;
++	float last_i, last_q;
++	/* The bit's matched filter (biphase) over the last 16 samples */
++	float hist_i[16], hist_q[16];
++	int hist_pos;
++	unsigned long sample_count;
++	float phase_energy[16];
++	int bit_phase;
++	float prev_bit_i, prev_bit_q;
++	int have_prev;
++	/* Blocks and groups */
++	uint32_t shift;   /* the last 26 bits */
++	int bits_seen;
++	int synced;
++	int block_index;  /* 0..3 = A..D, where the next block is */
++	int bit_in_block;
++	int bad_blocks;
++	uint16_t group[4];
++	int group_ok[4];
++
++	/* What it found (rds_lock while reading or writing) */
++	pthread_mutex_t lock;
++	int pi;
++	int pty;
++	char ps[9];
++	char ps_work[9];
++	int ps_segments;  /* bit per 2-character segment received */
++	char rt[65];
++	char rt_work[65];
++	int rt_ab;
++	uint32_t rt_segments;
++	int rt_len;
++	int rt_done;
++	char ps_last[9];  /* PS seen twice the same before it's shown */
++} rds_state;
++
++void rds_init(rds_state *s, int rate);
++/* The MPX at the rate given to rds_init */
++void rds_process(rds_state *s, const float *mpx, int len);
++/* Forget the station (retuned) */
++void rds_reset(rds_state *s);
++/* Copies under the lock: ps[9], rt[65] */
++void rds_get(rds_state *s, int *pi, int *pty, char *ps, char *rt);
++
++#endif
+diff --git a/src/rtl_fm_streamer.c b/src/rtl_fm_streamer.c
+index 4a53ef2..0fa42db 100644
+--- a/src/rtl_fm_streamer.c
++++ b/src/rtl_fm_streamer.c
+@@ -79,6 +79,10 @@
+ #include "rtl-sdr.h"
+ #include "convenience/convenience.h"
+ #include "jsonrpc-c/jsonrpc-c.h"
++#include "rds.h"
++
++/* RDS from the multiplex (Ozark OS): GetRds */
++static rds_state rds;
+ 
+ #define VERSION "0.0.7"
+ 
+@@ -936,6 +940,9 @@ void full_demod(struct demod_state *d)
+ 	// FM demodulation
+ 	fm_demod_f32(d); /* lowpassed -> result */
+ 
++	// RDS from the multiplex, before stereo decoding
++	rds_process(&rds, (float*) d->result, d->result_len);
++
+ 	/* todo, fm noise squelch */
+ 	// use nicer filter here too?
+ 	if (d->post_downsample > 1)
+@@ -1564,6 +1571,7 @@ JsonRPC_SetFrequency(jrpc_context * ctx, cJSON * params, cJSON *id)
+ 		printf("Set frequency to %i Hz\n", Frequency);
+ 
+ 		controller.freqs[0] = Frequency;
++		rds_reset(&rds);
+ 
+ 		// Tune
+ 		optimal_settings(controller.freqs[0], demod.rate_in);
+@@ -1637,6 +1645,23 @@ JsonRPC_GetSignal(jrpc_context * ctx, cJSON * params, cJSON *id)
+ 	return out;
+ }
+ 
++/* What RDS has found on this station: {"pi", "pty", "ps", "rt"} (-1 and
++ * empty strings until it has) */
++cJSON *
++JsonRPC_GetRds(jrpc_context * ctx, cJSON * params, cJSON *id)
++{
++	int pi, pty;
++	char ps[9], rt[65];
++	cJSON *out = cJSON_CreateObject();
++
++	rds_get(&rds, &pi, &pty, ps, rt);
++	cJSON_AddNumberToObject(out, "pi", pi);
++	cJSON_AddNumberToObject(out, "pty", pty);
++	cJSON_AddStringToObject(out, "ps", ps);
++	cJSON_AddStringToObject(out, "rt", rt);
++	return out;
++}
++
+ cJSON *
+ JsonRPC_SetMute(jrpc_context * ctx, cJSON * params, cJSON *id)
+ {
+@@ -1660,6 +1685,7 @@ JsonRPC_thread_fn(void *arg)
+ 	jrpc_register_procedure(&json_rpc.Server, JsonRPC_GetPowerLevel, "GetPowerLevel", NULL);
+ 	jrpc_register_procedure(&json_rpc.Server, JsonRPC_GetSignal, "GetSignal", NULL);
+ 	jrpc_register_procedure(&json_rpc.Server, JsonRPC_SetMute, "SetMute", NULL);
++	jrpc_register_procedure(&json_rpc.Server, JsonRPC_GetRds, "GetRds", NULL);
+ 	jrpc_register_procedure(&json_rpc.Server, JsonRPC_Exit, "Exit", NULL);
+ 	jrpc_server_run(&json_rpc.Server);
+ 	jrpc_server_destroy(&json_rpc.Server);
+@@ -1822,6 +1848,7 @@ int main(int argc, char **argv)
+ 
+ 	/* quadruple sample_rate to limit to Δθ to ±π/2 */
+ 	demod.rate_in *= demod.post_downsample;
++	rds_init(&rds, demod.rate_in);
+ 
+ 	if (!output.rate)
+ 	{

@@ -1,0 +1,129 @@
+From 8b558c52c16ae9fd3f215f316002e1fc28ef5da7 Mon Sep 17 00:00:00 2001
+From: Ozark <ozark@localhost>
+Date: Mon, 14 Dec 2026 20:45:12 -0600
+Subject: [PATCH] Media: the radio and the other players take turns; radio
+ buffer 1 s
+
+- Starting the radio pauses Android Auto's music (a Pause button press;
+  its navigation and calls carry on), the local player and Bluetooth music
+- Android Auto's music starting (phone, steering wheel) or the local player
+  starting stops the radio
+- Play and Pause are offered to the phone among Android Auto's buttons (all
+  were off by default), so the pause reaches it
+- The RTL-SDR stream's queue: 1 s (was 2 s), for quicker station changes
+---
+ include/app/pages/media.hpp       |  1 +
+ plugins/radio/rtl_sdr/rtl_sdr.cpp |  4 ++--
+ src/app/pages/media.cpp           | 28 ++++++++++++++++++++++++++--
+ src/app/pages/openauto.cpp        | 10 ++++++++++
+ 4 files changed, 39 insertions(+), 4 deletions(-)
+
+diff --git a/include/app/pages/media.hpp b/include/app/pages/media.hpp
+index d93e8ea..50e1eb3 100644
+--- a/include/app/pages/media.hpp
++++ b/include/app/pages/media.hpp
+@@ -73,6 +73,7 @@ class RadioPlayerTab : public QWidget {
+     QPushButton *fm_button;
+     QPushButton *am_button;
+     bool am_ok = true;  // the tuner receives AM
++    bool aa_playing = false;  // Android Auto's music
+     QWidget *band_divider = nullptr;
+     QLabel *unit;
+     QLabel *band_caption;
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.cpp b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+index 1ab4fcf..9e271af 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.cpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+@@ -68,11 +68,11 @@ void RtlSdr::start_player()
+     // Stereo at the current station (the path tunes it); retuned live after
+     const QString url = this->hz > 0 ? QString("http://127.0.0.1:%1/%2/1").arg(kStreamPort).arg(this->hz)
+                                      : QString("http://127.0.0.1:%1/").arg(kStreamPort);
+-    // Played as it arrives (sync=false), with up to 2 s queued to ride out
++    // Played as it arrives (sync=false), with up to 1 s queued to ride out
+     // the streamer's bursts: timed as a live source, late chunks were
+     // dropped and it was choppy (tried on the radio)
+     this->player.start("gst-launch-1.0", {"-q", "souphttpsrc", "location=" + url, "!", "queue",
+-                                          "max-size-time=2000000000", "!", "wavparse", "!", "audioconvert", "!",
++                                          "max-size-time=1000000000", "!", "wavparse", "!", "audioconvert", "!",
+                                           "audioresample", "!", "pulsesink", "sync=false", "client-name=FM radio",
+                                           "stream-properties=props,media.role=music"});
+ }
+diff --git a/src/app/pages/media.cpp b/src/app/pages/media.cpp
+index 8bc8102..69649b6 100644
+--- a/src/app/pages/media.cpp
++++ b/src/app/pages/media.cpp
+@@ -244,6 +244,20 @@ RadioPlayerTab::RadioPlayerTab(Arbiter &arbiter, QWidget *parent)
+     connect(&this->arbiter, &Arbiter::color_changed, this, tint_play);
+     connect(this->play_button, &QPushButton::clicked, [this](bool checked){ this->set_playing(checked); });
+ 
++    // Android Auto's music: paused when the radio starts; when it starts
++    // (on the phone, the steering wheel), the radio stops
++    AAHandler *aa = this->arbiter.android_auto().handler;
++    connect(aa, &AAHandler::aa_media_playback_update, this,
++            [this](const aasdk::proto::messages::MediaInfoChannelPlaybackData &playback) {
++                const bool playing = playback.playback_state() == aasdk::proto::messages::MediaInfoChannelPlaybackData::PLAY;
++                QMetaObject::invokeMethod(this, [this, playing] {
++                    const bool started = playing && !this->aa_playing;
++                    this->aa_playing = playing;
++                    if (started && this->play_button->isChecked())
++                        this->set_playing(false);
++                }, Qt::QueuedConnection);
++            });
++
+     connect(&MediaRemote::instance(), &MediaRemote::request, this, [this](const QString &source, const QString &action, const QVariantMap &params) {
+         if (source != "radio")
+             return;
+@@ -294,10 +308,18 @@ void RadioPlayerTab::set_playing(bool playing)
+ {
+     RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance());
+     if (plugin) {
+-        if (playing)
++        if (playing) {
++            // One thing playing: Android Auto's music, the local player and
++            // Bluetooth music pause (Android Auto's navigation and calls don't)
++            if (this->aa_playing)
++                this->arbiter.android_auto().handler->injectButtonPressHelper(aasdk::proto::enums::ButtonCode::PAUSE,
++                                                                              Action::ActionState::Triggered);
++            MediaRemote::instance().request("local", "pause", {});
++            MediaRemote::instance().request("bluetooth", "pause", {});
+             plugin->play();
+-        else
++        } else {
+             plugin->stop();
++        }
+     }
+     this->play_button->setChecked(plugin && playing);
+     this->report();
+@@ -832,6 +854,8 @@ void LocalPlayerTab::open_folder(const QString &path)
+ 
+ void LocalPlayerTab::play()
+ {
++    // One thing playing: the radio stops
++    MediaRemote::instance().request("radio", "stop", {});
+     if (this->playing_paths.isEmpty() && !this->track_paths.isEmpty()) {
+         for (const QString &file : this->track_paths)
+             this->player->playlist()->addMedia(QMediaContent(QUrl::fromLocalFile(file)));
+diff --git a/src/app/pages/openauto.cpp b/src/app/pages/openauto.cpp
+index 583c1fd..c6ea9bb 100644
+--- a/src/app/pages/openauto.cpp
++++ b/src/app/pages/openauto.cpp
+@@ -25,6 +25,16 @@ OpenAutoWorker::OpenAutoWorker(std::function<void(bool)> callback, bool night_mo
+       app(std::make_shared<openauto::App>(io_service, usb_wrapper, tcp_wrapper, android_auto_entity_factory, usb_hub,
+                                           connected_accessories_enumerator))
+ {
++    // Play and Pause among the buttons offered to the phone: the radio
++    // pauses Android Auto's music when it starts (they're read when the phone
++    // connects, so before then)
++    auto codes = this->configuration->getButtonCodes();
++    for (auto code : {aasdk::proto::enums::ButtonCode::PLAY, aasdk::proto::enums::ButtonCode::PAUSE}) {
++        if (std::find(codes.begin(), codes.end(), code) == codes.end())
++            codes.push_back(code);
++    }
++    this->configuration->setButtonCodes(codes);
++
+     this->create_usb_workers();
+     this->create_io_service_workers();
+ 
+-- 
+2.43.0
+

@@ -1,0 +1,377 @@
+From 71be721d7b64af7881d03cd7b39bcb81845d7cb3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 19 Dec 2026 00:04:10 -0600
+Subject: [PATCH] Settings > Advanced: the radio tuner's noise filter and gain
+
+A new Advanced tab. Its FM radio tuner card has the noise filter (moved
+from the Radio tab) and the tuner's gain: automatic (the default), or a
+slider over the tuner's steps (0 to 49.6 dB), set live through the
+streamer and remembered. The Radio tab reports them; the settings go to
+it as requests. The RDS log line has the tuner's gain.
+---
+ include/app/pages/media.hpp       |   1 -
+ include/app/pages/settings.hpp    |  12 ++++
+ include/plugins/radio_plugin.hpp  |   4 ++
+ plugins/radio/rtl_sdr/rtl_sdr.cpp |  14 +++-
+ plugins/radio/rtl_sdr/rtl_sdr.hpp |   5 ++
+ src/app/pages/media.cpp           |  49 +++++--------
+ src/app/pages/settings.cpp        | 111 ++++++++++++++++++++++++++++++
+ 7 files changed, 160 insertions(+), 36 deletions(-)
+
+diff --git a/include/app/pages/media.hpp b/include/app/pages/media.hpp
+index 2d5e1d1..c52f4fb 100644
+--- a/include/app/pages/media.hpp
++++ b/include/app/pages/media.hpp
+@@ -91,7 +91,6 @@ class RadioPlayerTab : public QWidget {
+ 
+     // Seek (hold a chevron) and scan: station to station by signal
+     QPushButton *scan_button = nullptr;
+-    QPushButton *filter_button = nullptr;
+     QTimer *scan_timer = nullptr;   // how long scan stays on a station
+     int seek_dir = 0;               // 0: not seeking
+     bool scanning = false;
+diff --git a/include/app/pages/settings.hpp b/include/app/pages/settings.hpp
+index 2f088a6..6918520 100644
+--- a/include/app/pages/settings.hpp
++++ b/include/app/pages/settings.hpp
+@@ -105,6 +105,18 @@ class ActionsSettingsTab : public QWidget {
+     Config *config;
+ };
+ 
++// Settings > Advanced: things set once and left (the radio tuner's noise
++// filter and gain)
++class AdvancedSettingsTab : public QWidget {
++    Q_OBJECT
++
++   public:
++    AdvancedSettingsTab(Arbiter &arbiter, QWidget *parent = nullptr);
++
++   private:
++    Arbiter &arbiter;
++};
++
+ class AboutSettingsTab : public QWidget {
+     Q_OBJECT
+ 
+diff --git a/include/plugins/radio_plugin.hpp b/include/plugins/radio_plugin.hpp
+index 06c0ece..f5c462a 100644
+--- a/include/plugins/radio_plugin.hpp
++++ b/include/plugins/radio_plugin.hpp
+@@ -30,6 +30,10 @@ class RadioPlugin : public Plugin {
+     virtual bool has_noise_filter() const { return false; }
+     virtual bool noise_filter() const { return false; }
+     virtual void set_noise_filter(bool on) { (void)on; }
++    // The tuner's gain in dB, negative for automatic (kept by the tuner)
++    virtual bool has_gain() const { return false; }
++    virtual double gain() const { return -1; }
++    virtual void set_gain(double db) { (void)db; }
+     // What the station sends (RDS), whenever it changes: station (its
+     // name) and title (its RadioText); artist where a tuner has it. Empty
+     // when there's nothing.
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.cpp b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+index b86e2d2..63a5879 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.cpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+@@ -31,6 +31,7 @@ RtlSdr::RtlSdr()
+         this->send_frequency();
+         this->call("SetMute", QJsonArray({this->muted ? 1 : 0}), 2);
+         this->call("SetNoiseFilter", QJsonArray({this->filter ? 1 : 0}), 3);
++        this->call("SetGain", QJsonArray({this->tuner_gain}), 4);
+         // (Re)started: the sound straight away
+         if (this->playing && this->player.state() == QProcess::NotRunning) {
+             this->play_retry.stop();
+@@ -83,6 +84,7 @@ RtlSdr::RtlSdr()
+     this->rds_poll.start();
+ 
+     this->filter = this->settings.value("noise_filter", true).toBool();
++    this->tuner_gain = this->settings.value("gain", -1.0).toDouble();
+     this->start_server();
+     this->connect_retry.start();
+ }
+@@ -94,6 +96,13 @@ void RtlSdr::set_noise_filter(bool on)
+     this->call("SetNoiseFilter", QJsonArray({on ? 1 : 0}), 3);
+ }
+ 
++void RtlSdr::set_gain(double db)
++{
++    this->tuner_gain = db < 0 ? -1 : db;
++    this->settings.setValue("gain", this->tuner_gain);
++    this->call("SetGain", QJsonArray({this->tuner_gain}), 4);
++}
++
+ RtlSdr::~RtlSdr()
+ {
+     this->playing = false;
+@@ -250,12 +259,13 @@ void RtlSdr::read_replies()
+                 // How RDS is doing, in the log every 10 s (for diagnosis)
+                 if (++this->rds_replies % 10 == 0)
+                     qInfo("[Radio] RDS %.1f MHz: %s, blocks %d good %d bad, subcarrier %.1f dB, name '%s', text '%s'; "
+-                          "signal %.1f dB, pilot %d, stereo %.2f, treble cut %.2f, volume %.2f",
++                          "signal %.1f dB, pilot %d, stereo %.2f, treble cut %.2f, volume %.2f, tuner gain %.1f dB",
+                           this->hz / 1e6, rds.value("synced").toInt() ? "in sync" : "no sync",
+                           rds.value("ok").toInt(), rds.value("bad").toInt(), rds.value("level").toDouble(),
+                           qPrintable(rds.value("ps").toString()), qPrintable(rds.value("rt").toString()),
+                           rds.value("cnr").toDouble(), rds.value("pilot").toInt(), rds.value("stereo").toDouble(),
+-                          rds.value("cut").toDouble(), rds.value("gain").toDouble());
++                          rds.value("cut").toDouble(), rds.value("gain").toDouble(),
++                          rds.value("tuner_gain").toDouble());
+                 if (!this->muted)
+                     this->set_info({{"station", rds.value("ps").toString().trimmed()},
+                                     {"title", rds.value("rt").toString().trimmed()},
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.hpp b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+index bff95e9..a985ebb 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.hpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+@@ -40,6 +40,10 @@ class RtlSdr : public QObject, RadioPlugin {
+     bool has_noise_filter() const override { return true; }
+     bool noise_filter() const override { return this->filter; }
+     void set_noise_filter(bool on) override;
++    // Live, through the streamer (patched in Ozark OS); automatic by default
++    bool has_gain() const override { return true; }
++    double gain() const override { return this->tuner_gain; }
++    void set_gain(double db) override;
+     void on_info(std::function<void(const QVariantMap &info)> changed) override { this->info_changed = changed; }
+ 
+    private:
+@@ -53,6 +57,7 @@ class RtlSdr : public QObject, RadioPlugin {
+     bool playing = false;
+     bool muted = false;
+     bool filter = true;
++    double tuner_gain = -1;
+     int next_id = 10;
+     QByteArray replies;  // what the streamer sent, split into objects
+     QHash<int, std::function<void(double, double)>> waiting;  // signal() by id
+diff --git a/src/app/pages/media.cpp b/src/app/pages/media.cpp
+index 0f3d8f7..d76bd48 100644
+--- a/src/app/pages/media.cpp
++++ b/src/app/pages/media.cpp
+@@ -367,6 +367,16 @@ RadioPlayerTab::RadioPlayerTab(Arbiter &arbiter, QWidget *parent)
+             const int dir = action == "seek" ? (params.value("dir", 1).toInt() < 0 ? -1 : 1) : action == "next" ? 1 : -1;
+             this->start_seek(dir, false);
+         }
++        // Settings > Advanced
++        else if (action == "noise_filter" || action == "tuner_gain") {
++            if (RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance())) {
++                if (action == "noise_filter")
++                    plugin->set_noise_filter(params.value("on").toBool());
++                else
++                    plugin->set_gain(params.value("db", -1.0).toDouble());
++            }
++            this->report();
++        }
+         else if (action == "scan") {
+             if (params.value("on", !this->scanning).toBool())
+                 this->start_seek(1, true);
+@@ -447,6 +457,7 @@ void RadioPlayerTab::save_preset(int index)
+ 
+ void RadioPlayerTab::report()
+ {
++    RadioPlugin *plugin_now = qobject_cast<RadioPlugin *>(this->loader.instance());
+     QVariantList presets;
+     const QStringList saved = this->settings.value("Pages/Media/Radio/Presets/" + this->band_key()).toStringList();
+     for (int i = 0; i < PRESETS; i++) {
+@@ -468,6 +479,10 @@ void RadioPlayerTab::report()
+         {"station", this->hd_info.value("station").toString()},
+         {"song", this->hd_info.value("title").toString()},
+         {"artist", this->hd_info.value("artist").toString()},
++        // Settings > Advanced shows and sets these
++        {"noise_filter", plugin_now && plugin_now->noise_filter()},
++        {"tuner_gain", plugin_now ? plugin_now->gain() : -1.0},
++        {"tuner_settings", plugin_now && plugin_now->has_noise_filter()},
+         {"seeking", this->seek_dir != 0 && !this->scanning},
+         {"scanning", this->scanning},
+         {"can_seek", this->can_seek()},
+@@ -570,10 +585,6 @@ void RadioPlayerTab::load_plugin()
+                 this->set_band(Tuner::Band::FM);
+             plugin->am(this->tuner->band() == Tuner::Band::AM);
+             plugin->freq(this->tuner->hz());
+-            if (this->filter_button) {
+-                this->filter_button->setVisible(plugin->has_noise_filter());
+-                this->filter_button->setChecked(plugin->noise_filter());
+-            }
+             plugin->on_info([this](const QVariantMap &info) {
+                 QMetaObject::invokeMethod(this, [this, info] {
+                     this->hd_info = info;
+@@ -649,35 +660,7 @@ QWidget *RadioPlayerTab::station_widget()
+     this->tuner->setFixedWidth(int(780 * s));
+ 
+     layout->addStretch(1);
+-    // The weak-signal noise filter: on (lit) or off
+-    this->filter_button = new QPushButton("NOISE FILTER", widget);
+-    this->filter_button->setCheckable(true);
+-    this->filter_button->setProperty("radio", "filter");
+-    this->filter_button->setFont(this->arbiter.forge().font(10, true));
+-    this->filter_button->setFixedHeight(int(36 * s));
+-    this->filter_button->hide();
+-    if (RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance())) {
+-        this->filter_button->setVisible(plugin->has_noise_filter());
+-        this->filter_button->setChecked(plugin->noise_filter());
+-    }
+-    connect(this->filter_button, &QPushButton::clicked, [this](bool checked) {
+-        if (RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance()))
+-            plugin->set_noise_filter(checked);
+-        this->toast(checked ? "Noise filter on: weak stations go towards mono, with less hiss"
+-                            : "Noise filter off");
+-    });
+-
+-    // The station's name centred, the filter at the right (a spacer as wide
+-    // on the left keeps the name in the middle)
+-    auto caption_row = new QHBoxLayout();
+-    auto balance = new QWidget(widget);
+-    caption_row->addWidget(balance);
+-    caption_row->addStretch(1);
+-    caption_row->addWidget(this->band_caption);
+-    caption_row->addStretch(1);
+-    caption_row->addWidget(this->filter_button);
+-    balance->setFixedWidth(this->filter_button->sizeHint().width());
+-    layout->addLayout(caption_row);
++    layout->addWidget(this->band_caption);
+     layout->addWidget(station);
+     layout->addWidget(this->unit);
+     layout->addWidget(this->hd_meta);
+diff --git a/src/app/pages/settings.cpp b/src/app/pages/settings.cpp
+index 1149014..e0e01a2 100644
+--- a/src/app/pages/settings.cpp
++++ b/src/app/pages/settings.cpp
+@@ -2,6 +2,9 @@
+ #include <BluezQt/PendingCall>
+ #include <QLabel>
+ #include <QPainter>
++#include <QSignalBlocker>
++#include <QSlider>
++#include "app/services/media_remote.hpp"
+ #include <QPainterPath>
+ #include <QGridLayout>
+ #include <QSvgRenderer>
+@@ -60,6 +63,7 @@ void SettingsPage::init()
+         {"Date & time", "schedule", "Clock and time zone"},
+         {"Actions", "keyboard", "Keys and shortcuts"},
+         {"Update", "save_alt", "Ozark OS, modules"},
++        {"Advanced", "developer_board", "Radio tuner"},
+         {"About", "info", "Version and credits"},
+         {"Restart", "power_settings_new", "Restart the radio"},  // not a tab: asks, then restarts
+     };
+@@ -74,6 +78,7 @@ void SettingsPage::init()
+     this->addTab(new DateTimeSettingsTab(this->arbiter, this), "Date && time");
+     this->addTab(new ActionsSettingsTab(this->arbiter), "Actions");
+     this->addTab(new UpdateSettingsTab(this->arbiter, this), "Update");
++    this->addTab(new AdvancedSettingsTab(this->arbiter, this), "Advanced");
+     this->addTab(new AboutSettingsTab(this->arbiter), "About");
+     this->setCurrentIndex(0);
+ 
+@@ -751,6 +756,112 @@ QWidget *ActionsSettingsTab::action_input(Action *action)
+     return widget;
+ }
+ 
++namespace {
++// The RTL-SDR tuner's (R820T) gain steps, dB
++const double kGainSteps[] = {0.0,  0.9,  1.4,  2.7,  3.7,  7.7,  8.7,  12.5, 14.4, 15.7, 16.6, 19.7, 20.7, 22.9, 25.4,
++                             28.0, 29.7, 32.8, 33.8, 36.4, 37.2, 38.6, 40.2, 42.1, 43.4, 43.9, 44.5, 48.0, 49.6};
++const int kGainCount = sizeof(kGainSteps) / sizeof(kGainSteps[0]);
++
++int nearest_gain_step(double db)
++{
++    int best = 0;
++    for (int i = 1; i < kGainCount; i++)
++        if (qAbs(kGainSteps[i] - db) < qAbs(kGainSteps[best] - db))
++            best = i;
++    return best;
++}
++}  // namespace
++
++AdvancedSettingsTab::AdvancedSettingsTab(Arbiter &arbiter, QWidget *parent)
++    : QWidget(parent)
++    , arbiter(arbiter)
++{
++    const double scale = this->arbiter.layout().scale;
++    auto outer = new QVBoxLayout(this);
++    outer->setContentsMargins(0, 0, 0, 0);
++    QVBoxLayout *column;
++    outer->addWidget(Card::page(this->arbiter, this, &column));
++
++    // The FM radio's tuner (the RTL-SDR dongle): set through the Radio tab,
++    // which has the tuner (MediaRemote)
++    auto radio = Card::card(this->arbiter, column, "FM radio tuner");
++
++    auto filter = new Switch();
++    filter->scale(scale);
++    filter->setChecked(true);
++    connect(filter, &Switch::stateChanged, this, [](bool on) {
++        emit MediaRemote::instance().request("radio", "noise_filter", {{"on", on}});
++    });
++    Card::row(this->arbiter, radio, "Noise filter", filter,
++              "On weak stations: towards mono, less treble and hiss, a softer volume at the very edge");
++    Card::divider(this->arbiter, radio);
++
++    auto automatic = new Switch();
++    automatic->scale(scale);
++    automatic->setChecked(true);
++    Card::row(this->arbiter, radio, "Automatic gain", automatic, "The tuner sets its own gain");
++    Card::divider(this->arbiter, radio);
++
++    // Gain: the tuner's steps; applied when let go
++    auto gain_widget = new QWidget();
++    auto gain_row = new QHBoxLayout(gain_widget);
++    gain_row->setContentsMargins(0, 0, 0, 0);
++    gain_row->setSpacing(int(12 * scale));
++    auto slider = new QSlider(Qt::Horizontal);
++    slider->setRange(0, kGainCount - 1);
++    slider->setTracking(false);
++    slider->setValue(nearest_gain_step(28.0));
++    slider->setMinimumWidth(int(260 * scale));
++    auto value = new QLabel();
++    value->setFont(this->arbiter.forge().font(14));
++    value->setMinimumWidth(QFontMetrics(value->font()).horizontalAdvance("00.0 dB") + int(8 * scale));
++    value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
++    gain_row->addWidget(slider, 1);
++    gain_row->addWidget(value);
++    auto show_value = [value](int step) { value->setText(QString("%1 dB").arg(kGainSteps[step], 0, 'f', 1)); };
++    show_value(slider->value());
++    connect(slider, &QSlider::sliderMoved, value, show_value);
++    connect(slider, &QSlider::valueChanged, this, [show_value](int step) {
++        show_value(step);
++        emit MediaRemote::instance().request("radio", "tuner_gain", {{"db", kGainSteps[step]}});
++    });
++    Card::row(this->arbiter, radio, "Gain", gain_widget,
++              "Higher brings in distant stations; lower helps near strong ones (overload, interference)");
++    connect(automatic, &Switch::stateChanged, this, [slider, gain_widget](bool on) {
++        gain_widget->setEnabled(!on);
++        emit MediaRemote::instance().request("radio", "tuner_gain",
++                                             {{"db", on ? -1.0 : kGainSteps[slider->value()]}});
++    });
++    gain_widget->setEnabled(false);
++
++    auto note = new QLabel("Needs the RTL-SDR tuner (Media > Radio).");
++    note->setProperty("md", "caption");
++    note->setWordWrap(true);
++    note->hide();
++    column->addWidget(note);
++
++    // What the tuner has now (it keeps them across restarts)
++    auto sync = [filter, automatic, slider, gain_widget, value, show_value, note, radio] {
++        const QVariantMap st = MediaRemote::instance().state().value("radio").toMap();
++        const bool has = st.value("tuner_settings").toBool();
++        radio->setEnabled(has);
++        note->setVisible(!has);
++        if (!has)
++            return;
++        const QSignalBlocker b1(filter), b2(automatic), b3(slider);
++        filter->setChecked(st.value("noise_filter").toBool());
++        const double gain = st.value("tuner_gain", -1.0).toDouble();
++        automatic->setChecked(gain < 0);
++        gain_widget->setEnabled(gain >= 0);
++        if (gain >= 0)
++            slider->setValue(nearest_gain_step(gain));
++        show_value(slider->value());
++    };
++    connect(&MediaRemote::instance(), &MediaRemote::changed, this, sync);
++    sync();
++    column->addStretch(1);
++}
++
+ AboutSettingsTab::AboutSettingsTab(Arbiter &arbiter)
+     : QWidget()
+     , arbiter(arbiter)
+-- 
+2.43.0
+

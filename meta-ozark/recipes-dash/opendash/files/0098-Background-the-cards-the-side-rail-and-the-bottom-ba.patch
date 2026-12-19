@@ -1,0 +1,35 @@
+From bbcdd4ebc34aa92264657975123a0b6dc99865e3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 23:40:40 -0600
+Subject: [PATCH] Background: the cards, the side rail and the bottom bar more
+ see-through
+
+With a background set, cards are 62 % opaque (were 80), raised cards 72
+(86), accent ones 76 (86); the side rail's pill and the bottom bar turn
+see-through too (72 and 78 %).
+---
+ src/app/session.cpp | 8 +++++---
+ 1 file changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/src/app/session.cpp b/src/app/session.cpp
+index 949483d..36232db 100644
+--- a/src/app/session.cpp
++++ b/src/app/session.cpp
+@@ -573,9 +573,11 @@ QString Session::Core::stylesheet(Theme::Mode mode, float scale) const
+     QString raw = this->stylesheet(mode);
+     if (!this->background.isEmpty()) {
+         raw += "\nQMainWindow, QMainWindow > QFrame { background-color: transparent; }"
+-               "\nQFrame[md=\"card\"] { background-color: @md-surface-container-low/80; }"
+-               "\nQFrame[md=\"card-high\"] { background-color: @md-surface-container-high/86; }"
+-               "\nQFrame[md=\"card-accent\"] { background-color: @md-primary-container/86; }\n";
++               "\nQFrame[md=\"card\"] { background-color: @md-surface-container-low/62; }"
++               "\nQFrame[md=\"card-high\"] { background-color: @md-surface-container-high/72; }"
++               "\nQFrame[md=\"card-accent\"] { background-color: @md-primary-container/76; }"
++               "\n#NavBar { background-color: @md-surface-container-low/72; }"
++               "\n#ControlBar { background-color: @md-surface-container-low/78; }\n";
+     }
+     const QString source = Md3::scheme(this->arbiter_.theme().color(mode), mode == Theme::Dark).apply(raw);
+     QString stylesheet;
+-- 
+2.43.0
+

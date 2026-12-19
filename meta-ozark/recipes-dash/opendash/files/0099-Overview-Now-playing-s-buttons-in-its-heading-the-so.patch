@@ -1,0 +1,113 @@
+From 2ff9b5919437d88c6a125c70fe48fcd2dc899c7c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 23:45:23 -0600
+Subject: [PATCH] Overview: Now playing's buttons in its heading; the song on
+ two lines
+
+Play and next move up beside "Now playing" (smaller, 48 px; a tap on the
+card still opens Media), so the art and the text get the card's whole
+width, and the second line (song and artist, or a station's RadioText)
+wraps onto two lines before it's cut short.
+---
+ src/app/pages/overview.cpp | 39 +++++++++++++++++++++++++++++++-------
+ 1 file changed, 32 insertions(+), 7 deletions(-)
+
+diff --git a/src/app/pages/overview.cpp b/src/app/pages/overview.cpp
+index 2c55ba5..97e1f14 100644
+--- a/src/app/pages/overview.cpp
++++ b/src/app/pages/overview.cpp
+@@ -1,3 +1,4 @@
++#include <QTextLayout>
+ #include <QSvgRenderer>
+ 
+ #include "app/arbiter.hpp"
+@@ -19,6 +20,8 @@ namespace {
+ class ElidedLabel : public QLabel {
+    public:
+     using QLabel::QLabel;
++    // Up to this many lines, wrapped at words, the last cut short with "…"
++    void set_lines(int lines) { this->lines = qMax(1, lines); }
+     void set_full(const QString &text)
+     {
+         this->full = text;
+@@ -34,8 +37,28 @@ class ElidedLabel : public QLabel {
+     }
+ 
+    private:
+-    void elide() { this->setText(this->fontMetrics().elidedText(this->full, Qt::ElideRight, qMax(this->width(), 20))); }
++    void elide()
++    {
++        const int width = qMax(this->width(), 20);
++        QString rest = this->full.simplified();
++        QStringList shown;
++        while (shown.size() < this->lines - 1 && this->fontMetrics().horizontalAdvance(rest) > width) {
++            QTextLayout layout(rest, this->font());
++            layout.beginLayout();
++            QTextLine line = layout.createLine();
++            line.setLineWidth(width);
++            const int n = line.textLength();
++            layout.endLayout();
++            if (n <= 0 || n >= rest.size())
++                break;
++            shown << rest.left(n).trimmed();
++            rest = rest.mid(n).trimmed();
++        }
++        shown << this->fontMetrics().elidedText(rest, Qt::ElideRight, width);
++        this->setText(shown.join('\n'));
++    }
+     QString full;
++    int lines = 1;
+ };
+ 
+ const char *kLightService = "org.ozark.Lighting1";
+@@ -534,10 +557,9 @@ QFrame *OverviewPage::now_playing()
+     f.setWeight(QFont::DemiBold);
+     title->setFont(f);
+     head->addWidget(title, 1);
+-    auto all = this->see_all();
+-    connect(all, &QPushButton::clicked, this, [this] { this->open("Media"); });
+-    head->addWidget(all);
+     layout->addLayout(head);
++    // The buttons sit in the heading (a tap on the card opens Media), so the
++    // song and its artist get the card's whole width under it
+ 
+     auto row = new QHBoxLayout();
+     row->setSpacing(int(14 * s));
+@@ -560,20 +582,22 @@ QFrame *OverviewPage::now_playing()
+     subtitle->setProperty("ov", "caption");
+     subtitle->setFont(this->arbiter.forge().font(10));
+     subtitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
++    // A song and its artist, or a station's RadioText: two lines before "…"
++    subtitle->set_lines(2);
+     this->media_subtitle = subtitle;
+     text->addWidget(this->media_subtitle);
+     row->addLayout(text, 1);
+ 
+     this->media_play = new QPushButton(card);
+     this->media_play->setProperty("md", "filled");
+-    const int b = int(60 * s);
++    const int b = int(48 * s);
+     this->media_play->setFixedSize(b, b);
+     this->media_play->setStyleSheet(QString("border-radius: %1px; padding: 0px;").arg(b / 2));
+     connect(this->media_play, &QPushButton::clicked, this, [] {
+         auto &media = MediaRemote::instance();
+         emit media.request(media.active(), "toggle", {});
+     });
+-    row->addWidget(this->media_play);
++    head->addWidget(this->media_play);
+ 
+     this->media_next = new QPushButton(card);
+     this->media_next->setFixedSize(b, b);
+@@ -582,7 +606,8 @@ QFrame *OverviewPage::now_playing()
+         auto &media = MediaRemote::instance();
+         emit media.request(media.active(), "next", {});
+     });
+-    row->addWidget(this->media_next);
++    head->addWidget(this->media_next);
++    head->setSpacing(int(8 * s));
+     layout->addStretch();
+     layout->addLayout(row);
+     layout->addStretch();
+-- 
+2.43.0
+

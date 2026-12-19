@@ -1,0 +1,383 @@
+Upstream-Status: Inappropriate [Ozark OS: the radio's noise filter and gain]
+
+A weak-signal noise filter, as car radios have: from the multiplex it
+estimates the carrier-to-noise ratio (the noise around 85 kHz) and whether
+a stereo pilot is there, and blends stereo towards mono, cuts the treble
+and at the weakest mutes softly. SetNoiseFilter [1|0] turns it on (the
+default) or off; GetRds reports its readings. SetGain [dB] sets the
+tuner's gain live (negative: automatic).
+
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 467f6ea..07fbe73 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -35,7 +35,7 @@ endif()
+ ########################################################################
+ # Build utility
+ ########################################################################
+-add_executable(rtl_fm_streamer rtl_fm_streamer.c rds.c)
++add_executable(rtl_fm_streamer rtl_fm_streamer.c rds.c noise_filter.c)
+ 
+ set(INSTALL_TARGETS rtl_fm_streamer)
+ 
+diff --git a/src/noise_filter.c b/src/noise_filter.c
+new file mode 100644
+index 0000000..fd9a2b2
+--- /dev/null
++++ b/src/noise_filter.c
+@@ -0,0 +1,183 @@
++#include <math.h>
++#include <string.h>
++
++#include "noise_filter.h"
++
++#define PILOT_HZ 19000.0
++#define NOISE_HZ 85000.0
++/* CNR (dB) = -10 log10(noise power around 85 kHz) - this, in rtl_fm's
++ * radians: from a simulation of the FM chain (noise in 200 kHz) */
++#define CNR_OFFSET 10.8f
++/* The pilot's power over the noise's (dB) above this: stereo is being sent
++ * (with no pilot it sits near -23) */
++#define PILOT_PRESENT -12.0f
++/* Stereo from mono (CNR dB) */
++#define STEREO_FROM 13.0f
++#define STEREO_FULL 21.0f
++/* Treble cut: none above, down to 3 kHz at the bottom */
++#define CUT_FROM 12.0f
++#define CUT_FULL 5.0f
++/* Soft mute: none above, to a quarter (-12 dB) at the bottom */
++#define MUTE_FROM 8.0f
++#define MUTE_FULL 2.0f
++
++static float clampf(float v, float lo, float hi)
++{
++	return v < lo ? lo : (v > hi ? hi : v);
++}
++
++void nf_init(noise_filter *nf, int rate)
++{
++	memset(nf, 0, sizeof(*nf));
++	nf->enabled = 1;
++	nf->rate = (float) rate;
++	nf->p_re = 1;
++	nf->p_cos = (float) cos(2 * M_PI * PILOT_HZ / rate);
++	nf->p_sin = (float) -sin(2 * M_PI * PILOT_HZ / rate);
++	nf->n_re = 1;
++	nf->n_cos = (float) cos(2 * M_PI * NOISE_HZ / rate);
++	nf->n_sin = (float) -sin(2 * M_PI * NOISE_HZ / rate);
++	/* low passes: ~300 Hz around the pilot, ~5 kHz around the noise */
++	nf->pa = 1.0f - expf(-2.0f * (float) M_PI * 300.0f / rate);
++	nf->na = 1.0f - expf(-2.0f * (float) M_PI * 5000.0f / rate);
++	nf->cnr = 40;
++	nf->blend = 1;
++	nf->gain = 1;
++}
++
++void nf_measure(noise_filter *nf, const float *mpx, int len)
++{
++	int i;
++	double pp = 0, np = 0;
++	int count = 0;
++	for (i = 0; i < len; i++)
++	{
++		float x = mpx[i], t;
++		/* mix down */
++		float pi = x * nf->p_re, pq = x * nf->p_im;
++		float ni = x * nf->n_re, nq = x * nf->n_im;
++		t = nf->p_re * nf->p_cos - nf->p_im * nf->p_sin;
++		nf->p_im = nf->p_re * nf->p_sin + nf->p_im * nf->p_cos;
++		nf->p_re = t;
++		t = nf->n_re * nf->n_cos - nf->n_im * nf->n_sin;
++		nf->n_im = nf->n_re * nf->n_sin + nf->n_im * nf->n_cos;
++		nf->n_re = t;
++		/* low pass */
++		nf->pi1 += nf->pa * (pi - nf->pi1); nf->pq1 += nf->pa * (pq - nf->pq1);
++		nf->pi2 += nf->pa * (nf->pi1 - nf->pi2); nf->pq2 += nf->pa * (nf->pq1 - nf->pq2);
++		nf->ni1 += nf->na * (ni - nf->ni1); nf->nq1 += nf->na * (nq - nf->nq1);
++		nf->ni2 += nf->na * (nf->ni1 - nf->ni2); nf->nq2 += nf->na * (nf->nq1 - nf->nq2);
++		pp += (double) nf->pi2 * nf->pi2 + (double) nf->pq2 * nf->pq2;
++		np += (double) nf->ni2 * nf->ni2 + (double) nf->nq2 * nf->nq2;
++		count++;
++	}
++	/* the phasors kept at length 1 */
++	if (++nf->renorm >= 8)
++	{
++		float m = 1.0f / sqrtf(nf->p_re * nf->p_re + nf->p_im * nf->p_im);
++		nf->p_re *= m; nf->p_im *= m;
++		m = 1.0f / sqrtf(nf->n_re * nf->n_re + nf->n_im * nf->n_im);
++		nf->n_re *= m; nf->n_im *= m;
++		nf->renorm = 0;
++	}
++	if (!count)
++		return;
++	pp /= count;
++	np /= count;
++	if (!nf->have_pow)
++	{
++		nf->pilot_pow = pp;
++		nf->noise_pow = np;
++		nf->have_pow = 1;
++	}
++	else
++	{
++		/* about half a second at rtl_fm's block size */
++		nf->pilot_pow += 0.15 * (pp - nf->pilot_pow);
++		nf->noise_pow += 0.15 * (np - nf->noise_pow);
++	}
++	{
++		float cnr = nf->noise_pow > 0 ? -10.0f * log10f((float) nf->noise_pow) - CNR_OFFSET : 60.0f;
++		float pilot_db = (nf->noise_pow > 0 && nf->pilot_pow > 0) ? 10.0f * log10f((float) (nf->pilot_pow / nf->noise_pow)) : -60.0f;
++		float want_blend, want_cut_hz, want_gain;
++		/* with a little hysteresis */
++		if (pilot_db > PILOT_PRESENT + (nf->pilot ? -2.0f : 2.0f))
++			nf->pilot = 1;
++		else
++			nf->pilot = 0;
++		nf->cnr = cnr;
++		want_blend = nf->pilot ? clampf((cnr - STEREO_FROM) / (STEREO_FULL - STEREO_FROM), 0, 1) : 0;
++		{
++			float t = clampf((CUT_FROM - cnr) / (CUT_FROM - CUT_FULL), 0, 1);
++			/* 15 kHz (no cut) to 3 kHz, evenly on a log scale */
++			want_cut_hz = t > 0 ? 15000.0f * powf(3000.0f / 15000.0f, t) : 0;
++		}
++		want_gain = 1.0f - 0.75f * clampf((MUTE_FROM - cnr) / (MUTE_FROM - MUTE_FULL), 0, 1);
++		if (!nf->enabled)
++		{
++			want_blend = 1;
++			want_cut_hz = 0;
++			want_gain = 1;
++		}
++		/* blend and gain move gently (no pumping); the cut as a coefficient */
++		nf->blend += 0.2f * (want_blend - nf->blend);
++		nf->gain += 0.2f * (want_gain - nf->gain);
++		{
++			float want_cut = want_cut_hz > 0 ? 1.0f - expf(-2.0f * (float) M_PI * want_cut_hz / 48000.0f) : 0;
++			nf->cut += 0.2f * (want_cut - nf->cut);
++			if (want_cut == 0 && nf->cut < 0.02f)
++				nf->cut = 0;
++		}
++	}
++}
++
++float nf_blend(noise_filter *nf)
++{
++	return nf->blend;
++}
++
++void nf_apply(noise_filter *nf, float *audio, int len, int channels)
++{
++	int i;
++	float g = nf->gain;
++	/* cut: a one-pole low pass whose coefficient is cut (1: none); at
++	 * coefficient 0 it isn't applied */
++	if (nf->cut > 0)
++	{
++		float a = nf->cut;
++		if (channels == 2)
++		{
++			for (i = 0; i + 1 < len; i += 2)
++			{
++				nf->hl += a * (audio[i] - nf->hl);
++				nf->hr += a * (audio[i + 1] - nf->hr);
++				audio[i] = nf->hl * g;
++				audio[i + 1] = nf->hr * g;
++			}
++		}
++		else
++		{
++			for (i = 0; i < len; i++)
++			{
++				nf->hl += a * (audio[i] - nf->hl);
++				audio[i] = nf->hl * g;
++			}
++		}
++	}
++	else if (g < 0.999f)
++	{
++		for (i = 0; i < len; i++)
++			audio[i] *= g;
++	}
++	else
++	{
++		/* keep the cut's state following, for a smooth start */
++		if (channels == 2 && len >= 2)
++		{
++			nf->hl = audio[len - 2];
++			nf->hr = audio[len - 1];
++		}
++		else if (len >= 1)
++			nf->hl = audio[len - 1];
++	}
++}
+diff --git a/src/noise_filter.h b/src/noise_filter.h
+new file mode 100644
+index 0000000..4c43ee2
+--- /dev/null
++++ b/src/noise_filter.h
+@@ -0,0 +1,45 @@
++/*
++ * Weak-signal noise filter for rtl_fm_streamer (Ozark OS), as car radios do
++ * it: from the multiplex it estimates the signal's carrier-to-noise ratio
++ * (the noise above the broadcast, around 85 kHz, which grows as the signal
++ * weakens) and whether there's a stereo pilot, and from those blends stereo
++ * towards mono (the stereo part is ~20 dB noisier), cuts the treble, and at
++ * the weakest mutes softly.
++ */
++#ifndef NOISE_FILTER_H
++#define NOISE_FILTER_H
++
++typedef struct
++{
++	int enabled;
++	float rate;
++	/* Mixers (19 kHz pilot, 85 kHz noise) as rotating phasors */
++	float p_re, p_im, p_cos, p_sin;
++	float n_re, n_im, n_cos, n_sin;
++	int renorm;
++	/* Low passes after mixing: two stages each, I and Q */
++	float pi1, pq1, pi2, pq2, pa;
++	float ni1, nq1, ni2, nq2, na;
++	/* Block powers, smoothed */
++	double pilot_pow, noise_pow;
++	int have_pow;
++	/* What it decided (smoothed) */
++	float cnr;        /* dB, estimated */
++	int pilot;        /* a stereo pilot is there */
++	float blend;      /* 1 stereo .. 0 mono */
++	float cut;        /* treble: one-pole coefficient (0: no cut) */
++	float gain;       /* soft mute: 1 .. 0.25 */
++	/* The treble cut's state, left and right */
++	float hl, hr;
++} noise_filter;
++
++void nf_init(noise_filter *nf, int rate);
++/* The multiplex (before stereo decoding), at the rate given to nf_init */
++void nf_measure(noise_filter *nf, const float *mpx, int len);
++/* After de-emphasis: the treble cut and the soft mute; stereo interleaved
++ * when channels is 2 */
++void nf_apply(noise_filter *nf, float *audio, int len, int channels);
++/* For the stereo decoder: how much of L-R to keep */
++float nf_blend(noise_filter *nf);
++
++#endif
+diff --git a/src/rtl_fm_streamer.c b/src/rtl_fm_streamer.c
+index d9836f1..98af1ce 100644
+--- a/src/rtl_fm_streamer.c
++++ b/src/rtl_fm_streamer.c
+@@ -80,9 +80,12 @@
+ #include "convenience/convenience.h"
+ #include "jsonrpc-c/jsonrpc-c.h"
+ #include "rds.h"
++#include "noise_filter.h"
+ 
+ /* RDS from the multiplex (Ozark OS): GetRds */
+ static rds_state rds;
++/* Weak-signal noise filter (Ozark OS): SetNoiseFilter, readings in GetSignal */
++static noise_filter nf;
+ /* DumpMpx: the multiplex to a file for this many more samples (diagnosis) */
+ static FILE *mpx_dump;
+ static long mpx_dump_left;
+@@ -679,6 +682,7 @@ void lp_real_f32(struct demod_state *fm)
+ {
+ 	int i, j, k, l, o = 0, fast = (int) fm->rate_out, slow = (int) fm->rate_out2;
+ 	float v, vm, vp, vs, *ib = (float*) fm->result;
++	float blend = nf_blend(&nf);
+ 
+ 	switch (fm->lpr.mode)
+ 	{
+@@ -787,8 +791,9 @@ void lp_real_f32(struct demod_state *fm)
+ 
+ 				/* we can overwrite input, but not for downsample input buffer 16384 */
+ 				// Calculate stereo signal
+-				ib[o] = vm + vs;
+-				ib[o + 1] = vm - vs;
++				// Weak signal: towards mono (Ozark OS noise filter)
++				ib[o] = vm + blend * vs;
++				ib[o + 1] = vm - blend * vs;
+ 				o += 2;
+ 			}
+ 		}
+@@ -946,6 +951,7 @@ void full_demod(struct demod_state *d)
+ 
+ 	// RDS from the multiplex, before stereo decoding
+ 	rds_process(&rds, (float*) d->result, d->result_len);
++	nf_measure(&nf, (float*) d->result, d->result_len);
+ 	pthread_mutex_lock(&mpx_dump_lock);
+ 	if (mpx_dump)
+ 	{
+@@ -973,6 +979,9 @@ void full_demod(struct demod_state *d)
+ 	if (d->deemph)
+ 		deemph_filter_f32(d);
+ 
++	// Weak signal: treble cut and soft mute (Ozark OS noise filter)
++	nf_apply(&nf, (float*) d->result, d->result_len, d->lpr.mode == 2 ? 2 : 1);
++
+ 	if (json_rpc.Mute)
+ 	{
+ 		float *ob = (float*) d->result;
+@@ -1686,6 +1695,13 @@ JsonRPC_GetRds(jrpc_context * ctx, cJSON * params, cJSON *id)
+ 		cJSON_AddNumberToObject(out, "synced", synced);
+ 		cJSON_AddNumberToObject(out, "level", level > 0 ? 10 * log10(level) : -200);
+ 	}
++	/* the noise filter's readings, for the log */
++	cJSON_AddNumberToObject(out, "cnr", nf.cnr);
++	cJSON_AddNumberToObject(out, "pilot", nf.pilot);
++	cJSON_AddNumberToObject(out, "stereo", nf.blend);
++	cJSON_AddNumberToObject(out, "cut", nf.cut);
++	cJSON_AddNumberToObject(out, "gain", nf.gain);
++	cJSON_AddNumberToObject(out, "tuner_gain", dongle.gain == AUTO_GAIN ? -1 : dongle.gain / 10.0);
+ 	return out;
+ }
+ 
+@@ -1706,6 +1722,34 @@ JsonRPC_DumpMpx(jrpc_context * ctx, cJSON * params, cJSON *id)
+ 	return cJSON_CreateNumber(mpx_dump ? demod.rate_in : 0);
+ }
+ 
++/* SetGain [dB]: the tuner's gain, live: a negative value is automatic (the
++ * default), anything else the nearest step the tuner has. Answers the gain
++ * set (dB; -1 automatic) */
++cJSON *
++JsonRPC_SetGain(jrpc_context * ctx, cJSON * params, cJSON *id)
++{
++	double db = (params && params->child) ? params->child->valuedouble : -1;
++	if (!dongle.dev)
++		return cJSON_CreateNumber(-1);
++	if (db < 0)
++	{
++		dongle.gain = AUTO_GAIN;
++		verbose_auto_gain(dongle.dev);
++		return cJSON_CreateNumber(-1);
++	}
++	dongle.gain = nearest_gain(dongle.dev, (int) (db * 10));
++	verbose_gain_set(dongle.dev, dongle.gain);
++	return cJSON_CreateNumber(dongle.gain / 10.0);
++}
++
++/* SetNoiseFilter [1|0]: the weak-signal filter on (the default) or off */
++cJSON *
++JsonRPC_SetNoiseFilter(jrpc_context * ctx, cJSON * params, cJSON *id)
++{
++	nf.enabled = (params && params->child) ? params->child->valueint != 0 : 1;
++	return cJSON_CreateNumber(nf.enabled);
++}
++
+ cJSON *
+ JsonRPC_SetMute(jrpc_context * ctx, cJSON * params, cJSON *id)
+ {
+@@ -1731,6 +1775,8 @@ JsonRPC_thread_fn(void *arg)
+ 	jrpc_register_procedure(&json_rpc.Server, JsonRPC_SetMute, "SetMute", NULL);
+ 	jrpc_register_procedure(&json_rpc.Server, JsonRPC_GetRds, "GetRds", NULL);
+ 	jrpc_register_procedure(&json_rpc.Server, JsonRPC_DumpMpx, "DumpMpx", NULL);
++	jrpc_register_procedure(&json_rpc.Server, JsonRPC_SetNoiseFilter, "SetNoiseFilter", NULL);
++	jrpc_register_procedure(&json_rpc.Server, JsonRPC_SetGain, "SetGain", NULL);
+ 	jrpc_register_procedure(&json_rpc.Server, JsonRPC_Exit, "Exit", NULL);
+ 	jrpc_server_run(&json_rpc.Server);
+ 	jrpc_server_destroy(&json_rpc.Server);
+@@ -1894,6 +1940,7 @@ int main(int argc, char **argv)
+ 	/* quadruple sample_rate to limit to Δθ to ±π/2 */
+ 	demod.rate_in *= demod.post_downsample;
+ 	rds_init(&rds, demod.rate_in);
++	nf_init(&nf, demod.rate_in);
+ 
+ 	if (!output.rate)
+ 	{

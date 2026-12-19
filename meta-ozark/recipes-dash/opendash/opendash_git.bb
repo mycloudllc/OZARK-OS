@@ -115,6 +115,11 @@ SRC_URI = " \
     file://0095-Radio-RDS-diagnosis-in-the-log-braces-in-RadioText-d.patch \
     file://0096-Settings-Appearance-Background-off-road-pictures-beh.patch \
     file://0097-Radio-no-HD-Radio-RDS-stays.patch \
+    file://0098-Background-the-cards-the-side-rail-and-the-bottom-ba.patch \
+    file://0099-Overview-Now-playing-s-buttons-in-its-heading-the-so.patch \
+    file://0100-Radio-a-bigger-labelled-Play-Stop-a-noise-filter-swi.patch \
+    file://0101-Settings-Advanced-the-radio-tuner-s-noise-filter-and.patch \
+    file://0102-Settings-Update-a-Testing-channel.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \

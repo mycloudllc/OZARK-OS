@@ -11,6 +11,7 @@ LIC_FILES_CHKSUM = "file://COPYING;md5=751419260aa954499f7abaabaa882bbe"
 SRC_URI = "git://github.com/AlbrechtL/rtl_fm_streamer.git;protocol=https;branch=master \
            file://0001-Seek-signal-and-mute-over-JSON-RPC.patch \
            file://0002-RDS-over-JSON-RPC.patch \
+           file://0003-Noise-filter-and-live-tuner-gain.patch \
            "
 SRCREV = "d216ea7eebfabb62e43731c3564c45fe85520e6a"
 PV = "0.5+git"

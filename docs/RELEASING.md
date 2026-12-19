@@ -41,9 +41,11 @@ git checkout main && git merge --ff-only beta && git push      # beta is ready t
 (`.../releases/latest/download/ozark-update.json`, or `ozark-update-orangepi-3b.json` on the
 Orange Pi); **Beta** reads the feeds on the `beta-channel` release
 (`.../releases/download/beta-channel/...`), which each beta (and each release) build points at its
-own files. Both addresses are built into the image (`OZARK_UPDATE_FEED`,
-`OZARK_UPDATE_BETA_FEED` in `ozark-update_1.0.bb`). Going back to Stable keeps the beta that's
-installed until a newer release comes out: radios never install an older version.
+own files; **Testing** reads the feeds on the `testing-channel` release, which every build
+(testing, beta and release) points at its own files, so a radio on Testing gets whatever is
+newest. The addresses are built into the image (`OZARK_UPDATE_FEED`, `OZARK_UPDATE_BETA_FEED`,
+`OZARK_UPDATE_TESTING_FEED` in `ozark-update_1.0.bb`). Going back to Stable or Beta keeps the build
+that's installed until a newer one comes out on that channel: radios never install an older version.
 
 ## Making a release
 

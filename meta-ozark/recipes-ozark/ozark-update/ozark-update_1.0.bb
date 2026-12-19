@@ -36,8 +36,10 @@ OZARK_UPDATE_FEED_NAME:raspberrypi4-64 = "ozark-update.json"
 OZARK_UPDATE_FEED ?= "https://github.com/mycloudllc/OZARK-OS/releases/latest/download/${OZARK_UPDATE_FEED_NAME}"
 # Settings > Update's channels: Stable is the feed above (the newest release
 # from main); Beta the beta-channel release, which each build from the beta
-# branch updates (docs/RELEASING.md)
+# branch updates; Testing the testing-channel release, which every build
+# updates (docs/RELEASING.md)
 OZARK_UPDATE_BETA_FEED ?= "https://github.com/mycloudllc/OZARK-OS/releases/download/beta-channel/${OZARK_UPDATE_FEED_NAME}"
+OZARK_UPDATE_TESTING_FEED ?= "https://github.com/mycloudllc/OZARK-OS/releases/download/testing-channel/${OZARK_UPDATE_FEED_NAME}"
 
 # Public half of the update signing key (scripts/make-keys.sh)
 OZARK_UPDATE_KEY ?= "${OZARK_KEYS_DIR}/swupdate-public.pem"
@@ -63,7 +65,8 @@ do_install() {
     install -d ${D}${sysconfdir}/ozark
     sed -e 's|@FEED@|${OZARK_UPDATE_FEED}|' ${S}/update.conf > ${D}${sysconfdir}/ozark/update.conf
     install -d ${D}${datadir}/ozark
-    printf "STABLE_FEED='%s'\nBETA_FEED='%s'\n" "${OZARK_UPDATE_FEED}" "${OZARK_UPDATE_BETA_FEED}" \
+    printf "STABLE_FEED='%s'\nBETA_FEED='%s'\nTESTING_FEED='%s'\n" \
+        "${OZARK_UPDATE_FEED}" "${OZARK_UPDATE_BETA_FEED}" "${OZARK_UPDATE_TESTING_FEED}" \
         > ${D}${datadir}/ozark/update-channels
 
     # Which updates fit (sw-description's hardware-compatibility)

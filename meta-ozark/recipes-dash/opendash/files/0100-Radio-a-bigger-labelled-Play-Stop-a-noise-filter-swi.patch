@@ -1,0 +1,262 @@
+From c88e57b7e5a88e4194fa54037bd038fe3e7b00e7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 23:57:32 -0600
+Subject: [PATCH] Radio: a bigger labelled Play/Stop; a noise filter switch
+
+Play is a pill with its label (Play, Stop) beside the presets, larger
+than before. NOISE FILTER, at the right of the station's name, turns the
+streamer's weak-signal filter on (the default, remembered) or off; the
+RDS log line has the filter's readings (signal, pilot, stereo, treble
+cut, volume).
+---
+ assets/stylesheets/dark.qss       | 21 ++++++++++++++-
+ assets/stylesheets/light.qss      | 21 ++++++++++++++-
+ include/app/pages/media.hpp       |  1 +
+ include/plugins/radio_plugin.hpp  |  5 ++++
+ plugins/radio/rtl_sdr/rtl_sdr.cpp | 16 ++++++++++--
+ plugins/radio/rtl_sdr/rtl_sdr.hpp |  5 ++++
+ src/app/pages/media.cpp           | 43 +++++++++++++++++++++++++++++--
+ 7 files changed, 106 insertions(+), 6 deletions(-)
+
+diff --git a/assets/stylesheets/dark.qss b/assets/stylesheets/dark.qss
+index 0df15ba..784eadb 100644
+--- a/assets/stylesheets/dark.qss
++++ b/assets/stylesheets/dark.qss
+@@ -543,8 +543,27 @@ QPushButton[radio="scan"]:checked {
+ 
+ QPushButton[radio="play"] {
+     background-color: @md-primary;
++    color: @md-on-primary;
+     border: 0px;
+-    border-radius: 30px;
++    border-radius: 34px;
++    padding: 0px 22px;
++}
++
++QPushButton[radio="play"]:pressed {
++    background-color: @md-primary/80;
++}
++
++/* The noise filter: lit (accent text on a soft accent pill) when on */
++QPushButton[radio="filter"] {
++    color: @md-on-surface-variant;
++    background-color: @md-surface-container-low;
++    border-radius: 14px;
++    padding: 4px 14px;
++}
++
++QPushButton[radio="filter"]:checked {
++    color: @md-primary;
++    background-color: @md-primary/18;
+ }
+ 
+ QFrame[radio="divider"] {
+diff --git a/assets/stylesheets/light.qss b/assets/stylesheets/light.qss
+index 5bbf47b..8218e61 100644
+--- a/assets/stylesheets/light.qss
++++ b/assets/stylesheets/light.qss
+@@ -543,8 +543,27 @@ QPushButton[radio="scan"]:checked {
+ 
+ QPushButton[radio="play"] {
+     background-color: @md-primary;
++    color: @md-on-primary;
+     border: 0px;
+-    border-radius: 30px;
++    border-radius: 34px;
++    padding: 0px 22px;
++}
++
++QPushButton[radio="play"]:pressed {
++    background-color: @md-primary/80;
++}
++
++/* The noise filter: lit (accent text on a soft accent pill) when on */
++QPushButton[radio="filter"] {
++    color: @md-on-surface-variant;
++    background-color: @md-surface-container-low;
++    border-radius: 14px;
++    padding: 4px 14px;
++}
++
++QPushButton[radio="filter"]:checked {
++    color: @md-primary;
++    background-color: @md-primary/18;
+ }
+ 
+ QFrame[radio="divider"] {
+diff --git a/include/app/pages/media.hpp b/include/app/pages/media.hpp
+index c52f4fb..2d5e1d1 100644
+--- a/include/app/pages/media.hpp
++++ b/include/app/pages/media.hpp
+@@ -91,6 +91,7 @@ class RadioPlayerTab : public QWidget {
+ 
+     // Seek (hold a chevron) and scan: station to station by signal
+     QPushButton *scan_button = nullptr;
++    QPushButton *filter_button = nullptr;
+     QTimer *scan_timer = nullptr;   // how long scan stays on a station
+     int seek_dir = 0;               // 0: not seeking
+     bool scanning = false;
+diff --git a/include/plugins/radio_plugin.hpp b/include/plugins/radio_plugin.hpp
+index 71eaa00..06c0ece 100644
+--- a/include/plugins/radio_plugin.hpp
++++ b/include/plugins/radio_plugin.hpp
+@@ -25,6 +25,11 @@ class RadioPlugin : public Plugin {
+     virtual void signal(std::function<void(double quality, double power)> done) { (void)done; }
+     // Silence while seeking from station to station
+     virtual void mute(bool muted) { (void)muted; }
++    // A weak-signal noise filter (towards mono, less treble, a soft mute as
++    // the signal fades), kept on or off by the tuner
++    virtual bool has_noise_filter() const { return false; }
++    virtual bool noise_filter() const { return false; }
++    virtual void set_noise_filter(bool on) { (void)on; }
+     // What the station sends (RDS), whenever it changes: station (its
+     // name) and title (its RadioText); artist where a tuner has it. Empty
+     // when there's nothing.
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.cpp b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+index fac1c70..b86e2d2 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.cpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+@@ -30,6 +30,7 @@ RtlSdr::RtlSdr()
+         // streamer starts unmuted, an old one may have been left muted)
+         this->send_frequency();
+         this->call("SetMute", QJsonArray({this->muted ? 1 : 0}), 2);
++        this->call("SetNoiseFilter", QJsonArray({this->filter ? 1 : 0}), 3);
+         // (Re)started: the sound straight away
+         if (this->playing && this->player.state() == QProcess::NotRunning) {
+             this->play_retry.stop();
+@@ -81,10 +82,18 @@ RtlSdr::RtlSdr()
+     });
+     this->rds_poll.start();
+ 
++    this->filter = this->settings.value("noise_filter", true).toBool();
+     this->start_server();
+     this->connect_retry.start();
+ }
+ 
++void RtlSdr::set_noise_filter(bool on)
++{
++    this->filter = on;
++    this->settings.setValue("noise_filter", on);
++    this->call("SetNoiseFilter", QJsonArray({on ? 1 : 0}), 3);
++}
++
+ RtlSdr::~RtlSdr()
+ {
+     this->playing = false;
+@@ -240,10 +249,13 @@ void RtlSdr::read_replies()
+                 const QJsonObject rds = reply.value("result").toObject();
+                 // How RDS is doing, in the log every 10 s (for diagnosis)
+                 if (++this->rds_replies % 10 == 0)
+-                    qInfo("[Radio] RDS %.1f MHz: %s, blocks %d good %d bad, subcarrier %.1f dB, name '%s', text '%s'",
++                    qInfo("[Radio] RDS %.1f MHz: %s, blocks %d good %d bad, subcarrier %.1f dB, name '%s', text '%s'; "
++                          "signal %.1f dB, pilot %d, stereo %.2f, treble cut %.2f, volume %.2f",
+                           this->hz / 1e6, rds.value("synced").toInt() ? "in sync" : "no sync",
+                           rds.value("ok").toInt(), rds.value("bad").toInt(), rds.value("level").toDouble(),
+-                          qPrintable(rds.value("ps").toString()), qPrintable(rds.value("rt").toString()));
++                          qPrintable(rds.value("ps").toString()), qPrintable(rds.value("rt").toString()),
++                          rds.value("cnr").toDouble(), rds.value("pilot").toInt(), rds.value("stereo").toDouble(),
++                          rds.value("cut").toDouble(), rds.value("gain").toDouble());
+                 if (!this->muted)
+                     this->set_info({{"station", rds.value("ps").toString().trimmed()},
+                                     {"title", rds.value("rt").toString().trimmed()},
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.hpp b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+index b309ff2..bff95e9 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.hpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+@@ -36,6 +36,10 @@ class RtlSdr : public QObject, RadioPlugin {
+     bool can_seek() const override { return true; }
+     void signal(std::function<void(double quality, double power)> done) override;
+     void mute(bool muted) override;
++    // The streamer's (patched in Ozark OS); on unless turned off (remembered)
++    bool has_noise_filter() const override { return true; }
++    bool noise_filter() const override { return this->filter; }
++    void set_noise_filter(bool on) override;
+     void on_info(std::function<void(const QVariantMap &info)> changed) override { this->info_changed = changed; }
+ 
+    private:
+@@ -48,6 +52,7 @@ class RtlSdr : public QObject, RadioPlugin {
+     int hz = 0;
+     bool playing = false;
+     bool muted = false;
++    bool filter = true;
+     int next_id = 10;
+     QByteArray replies;  // what the streamer sent, split into objects
+     QHash<int, std::function<void(double, double)>> waiting;  // signal() by id
+diff --git a/src/app/pages/media.cpp b/src/app/pages/media.cpp
+index cd549b6..0f3d8f7 100644
+--- a/src/app/pages/media.cpp
++++ b/src/app/pages/media.cpp
+@@ -330,6 +330,12 @@ RadioPlayerTab::RadioPlayerTab(Arbiter &arbiter, QWidget *parent)
+         this->play_button->setIcon(icon);
+         this->play_button->setIconSize(QSize(side, side));
+     };
++    // A labelled pill, Play or Stop, so it stands out from the presets
++    this->play_button->setText("Play");
++    connect(this->play_button, &QPushButton::toggled, this, [this](bool on) {
++        this->play_button->setText(on ? "Stop" : "Play");
++        this->play_button->setAccessibleName(on ? "Stop" : "Play");
++    });
+     tint_play();
+     connect(&this->arbiter, &Arbiter::mode_changed, this, tint_play);
+     connect(&this->arbiter, &Arbiter::color_changed, this, tint_play);
+@@ -564,6 +570,10 @@ void RadioPlayerTab::load_plugin()
+                 this->set_band(Tuner::Band::FM);
+             plugin->am(this->tuner->band() == Tuner::Band::AM);
+             plugin->freq(this->tuner->hz());
++            if (this->filter_button) {
++                this->filter_button->setVisible(plugin->has_noise_filter());
++                this->filter_button->setChecked(plugin->noise_filter());
++            }
+             plugin->on_info([this](const QVariantMap &info) {
+                 QMetaObject::invokeMethod(this, [this, info] {
+                     this->hd_info = info;
+@@ -639,7 +649,35 @@ QWidget *RadioPlayerTab::station_widget()
+     this->tuner->setFixedWidth(int(780 * s));
+ 
+     layout->addStretch(1);
+-    layout->addWidget(this->band_caption);
++    // The weak-signal noise filter: on (lit) or off
++    this->filter_button = new QPushButton("NOISE FILTER", widget);
++    this->filter_button->setCheckable(true);
++    this->filter_button->setProperty("radio", "filter");
++    this->filter_button->setFont(this->arbiter.forge().font(10, true));
++    this->filter_button->setFixedHeight(int(36 * s));
++    this->filter_button->hide();
++    if (RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance())) {
++        this->filter_button->setVisible(plugin->has_noise_filter());
++        this->filter_button->setChecked(plugin->noise_filter());
++    }
++    connect(this->filter_button, &QPushButton::clicked, [this](bool checked) {
++        if (RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance()))
++            plugin->set_noise_filter(checked);
++        this->toast(checked ? "Noise filter on: weak stations go towards mono, with less hiss"
++                            : "Noise filter off");
++    });
++
++    // The station's name centred, the filter at the right (a spacer as wide
++    // on the left keeps the name in the middle)
++    auto caption_row = new QHBoxLayout();
++    auto balance = new QWidget(widget);
++    caption_row->addWidget(balance);
++    caption_row->addStretch(1);
++    caption_row->addWidget(this->band_caption);
++    caption_row->addStretch(1);
++    caption_row->addWidget(this->filter_button);
++    balance->setFixedWidth(this->filter_button->sizeHint().width());
++    layout->addLayout(caption_row);
+     layout->addWidget(station);
+     layout->addWidget(this->unit);
+     layout->addWidget(this->hd_meta);
+@@ -907,7 +945,8 @@ QWidget *RadioPlayerTab::bottom_widget()
+         return line;
+     };
+ 
+-    this->play_button->setFixedSize(int(60 * s), int(60 * s));
++    this->play_button->setFixedSize(int(148 * s), int(68 * s));
++    this->play_button->setFont(this->arbiter.forge().font(16, true));
+ 
+     // Scan: station to station, 5 seconds each, until tapped again (or a
+     // station is picked)
+-- 
+2.43.0
+

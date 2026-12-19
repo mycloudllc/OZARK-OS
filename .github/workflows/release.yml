@@ -7,8 +7,9 @@
 #   beta     v0.3.0-beta.N (N counts up by itself): a pre-release, and the
 #            beta-channel release's feeds point at it, so radios on the Beta
 #            channel get it
-#   testing  v0.3.0-test.N: a pre-release offered to no radio (install it
-#            from a USB drive)
+#   testing  v0.3.0-test.N: a pre-release; the testing-channel release's
+#            feeds point at it (and at each beta and release), so radios on
+#            the Testing channel get it
 #
 # Or push a version tag yourself (git tag -a v0.3.0 -m "Summary"; git push
 # origin v0.3.0): a tag with a suffix (v0.3.0-rc1) is a pre-release radios skip.
@@ -280,11 +281,12 @@ jobs:
             --notes-file release-notes.md \
             "${flags[@]}"
 
-      # Radios on the Beta channel read their feed from the beta-channel
-      # release (fixed addresses): it's updated to point at this one's files,
-      # for a beta and for a release (newer than the betas before it)
-      - name: Point the Beta channel at it
-        if: contains(env.TAG, '-beta.') || !contains(env.TAG, '-')
+      # Radios on the Beta and Testing channels read their feeds from the
+      # beta-channel and testing-channel releases (fixed addresses): they're
+      # updated to point at this one's files. Beta: a beta or a release (newer
+      # than the betas before it). Testing: every build, so radios on it get
+      # whatever is newest
+      - name: Point the Beta and Testing channels at it
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -300,14 +302,24 @@ jobs:
           json.dump(d, open(dst, "w"), indent=2)
           PY
           done
-          notes="The Beta channel's update feeds: radios set to Beta in Settings > Update read them. Now: $TAG."
-          if gh release view beta-channel --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit beta-channel --repo "$GITHUB_REPOSITORY" --notes "$notes" --prerelease --latest=false
-          else
-            gh release create beta-channel --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "Beta channel" --notes "$notes" --prerelease --latest=false
-          fi
-          gh release upload beta-channel channel-out/* --repo "$GITHUB_REPOSITORY" --clobber
+          case "$TAG" in
+            *-beta.*) channels="beta testing" ;;
+            *-test.*) channels=testing ;;
+            *-*) channels= ;;  # another pre-release (v0.3.0-rc1): no channel
+            *) channels="beta testing" ;;  # a release
+          esac
+          for channel in $channels; do
+            name="$(echo "${channel:0:1}" | tr a-z A-Z)${channel:1}"
+            notes="The $name channel's update feeds: radios set to $name in Settings > Update read them. Now: $TAG."
+            if gh release view "$channel-channel" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release edit "$channel-channel" --repo "$GITHUB_REPOSITORY" --notes "$notes" --prerelease --latest=false
+            else
+              gh release create "$channel-channel" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+                --title "$name channel" --notes "$notes" --prerelease --latest=false
+            fi
+            gh release upload "$channel-channel" channel-out/* --repo "$GITHUB_REPOSITORY" --clobber
+            echo "$name channel: $TAG"
+          done
           cat channel-out/*.json
 
       - name: Remove the signing key

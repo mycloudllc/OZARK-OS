@@ -1,0 +1,60 @@
+From 37f46baaf049d575e841744926c43e9e68b83e9c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 19 Dec 2026 00:13:06 -0600
+Subject: [PATCH] Settings > Update: a Testing channel
+
+The Channel selector has Testing next to Stable and Beta: the feeds on
+the testing-channel release, which every build (testing, beta and
+release) points at, so a radio on it gets whatever is newest.
+---
+ src/app/pages/update_settings.cpp | 16 +++++++++-------
+ 1 file changed, 9 insertions(+), 7 deletions(-)
+
+diff --git a/src/app/pages/update_settings.cpp b/src/app/pages/update_settings.cpp
+index 4e52d8d..0ecf108 100644
+--- a/src/app/pages/update_settings.cpp
++++ b/src/app/pages/update_settings.cpp
+@@ -143,23 +143,25 @@ QWidget *UpdateSettingsTab::settings_widget()
+ 
+     // Online
+     auto online = Card::card(this->arbiter, column, "Online update");
+-    // Stable (releases) or Beta (builds to try first): each sets the address
+-    // built into the image for it. Custom: an address typed in below.
+-    this->channel = new Selector({"Stable", "Beta"}, "Stable", font14, this->arbiter);
++    // Stable (releases), Beta (builds to try first) or Testing (every build,
++    // the newest work): each sets the address built into the image for it.
++    // Custom: an address typed in below.
++    this->channel = new Selector({"Stable", "Beta", "Testing"}, "Stable", font14, this->arbiter);
+     connect(this->channel, &Selector::item_changed, [this](const QString &item) {
+         if (this->loading || item == "Custom")
+             return;
+         this->run({"channel", item.toLower()}, nullptr, [this, item](bool ok, const QString &message) {
+             this->report(ok, !ok ? message
+-                             : item == "Stable" ? QString("On the Stable channel. A beta that's installed stays until a newer release is out.")
+-                                                : QString("On the Beta channel: builds to try before they're released."));
++                             : item == "Stable" ? QString("On the Stable channel. A beta or test build that's installed stays until a newer release is out.")
++                             : item == "Beta"   ? QString("On the Beta channel: builds to try before they're released. A test build that's installed stays until a newer beta is out.")
++                                                : QString("On the Testing channel: every build, the newest work. These can have bugs."));
+             this->filled = false;  // the new address
+             this->refresh();
+             if (ok)
+                 this->check();
+         });
+     });
+-    Card::row(this->arbiter, online, "Channel", this->channel, "Beta gets builds to try before they're released", true);
++    Card::row(this->arbiter, online, "Channel", this->channel, "Beta: builds to try. Testing: every build", true);
+     Card::divider(this->arbiter, online);
+     this->feed = new TextEntry(this->arbiter, "Update address (https://...)", TextEntry::Text);
+     this->feed->set_placeholder("None");
+@@ -403,7 +405,7 @@ void UpdateSettingsTab::show_status(const QMap<QString, QString> &s)
+         this->loading = true;
+         this->feed->set_value(s.value("feed"));
+         const QString channel = s.value("channel", "custom");
+-        QStringList channels{"Stable", "Beta"};
++        QStringList channels{"Stable", "Beta", "Testing"};
+         if (channel == "custom")
+             channels << "Custom";
+         this->channel->set_options(channels);
+-- 
+2.43.0
+

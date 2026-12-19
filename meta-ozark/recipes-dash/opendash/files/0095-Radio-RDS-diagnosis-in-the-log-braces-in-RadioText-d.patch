@@ -1,0 +1,70 @@
+From 17092db21067f3c969dfe45ce80b76a01958e9f2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 18:23:39 -0600
+Subject: [PATCH] Radio: RDS diagnosis in the log; braces in RadioText don't
+ break replies
+
+Every 10 s on analog the log has how RDS is doing (in sync or not, blocks
+good and bad, the subcarrier's level, the name and text so far). The
+streamer's replies are split by their braces outside strings.
+---
+ plugins/radio/rtl_sdr/rtl_sdr.cpp | 21 ++++++++++++++++++++-
+ plugins/radio/rtl_sdr/rtl_sdr.hpp |  1 +
+ 2 files changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.cpp b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+index 1a94510..cb2db68 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.cpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+@@ -447,9 +447,22 @@ void RtlSdr::read_replies()
+     this->replies += this->socket.readAll();
+     int depth = 0, start = -1;
+     int used = 0;
++    bool in_string = false, escaped = false;
+     for (int i = 0; i < this->replies.size(); i++) {
+         const char c = this->replies.at(i);
+-        if (c == '{') {
++        // Braces inside strings (RadioText can have them) don't count
++        if (in_string) {
++            if (escaped)
++                escaped = false;
++            else if (c == '\\')
++                escaped = true;
++            else if (c == '"')
++                in_string = false;
++            continue;
++        }
++        if (c == '"') {
++            in_string = true;
++        } else if (c == '{') {
+             if (depth++ == 0)
+                 start = i;
+         } else if (c == '}' && depth > 0 && --depth == 0) {
+@@ -459,6 +472,12 @@ void RtlSdr::read_replies()
+             if (this->rds_waiting.remove(id)) {
+                 // RDS: the station's name and its RadioText (on analog)
+                 const QJsonObject rds = reply.value("result").toObject();
++                // How RDS is doing, in the log every 10 s (for diagnosis)
++                if (++this->rds_replies % 10 == 0)
++                    qInfo("[Radio] RDS %.1f MHz: %s, blocks %d good %d bad, subcarrier %.1f dB, name '%s', text '%s'",
++                          this->hz / 1e6, rds.value("synced").toInt() ? "in sync" : "no sync",
++                          rds.value("ok").toInt(), rds.value("bad").toInt(), rds.value("level").toDouble(),
++                          qPrintable(rds.value("ps").toString()), qPrintable(rds.value("rt").toString()));
+                 if (this->mode == Mode::Analog && !this->muted)
+                     this->set_info({{"station", rds.value("ps").toString().trimmed()},
+                                     {"title", rds.value("rt").toString().trimmed()},
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.hpp b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+index d25f56a..9f8cc39 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.hpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+@@ -59,6 +59,7 @@ class RtlSdr : public QObject, RadioPlugin {
+     QByteArray replies;  // what the streamer sent, split into objects
+     QHash<int, std::function<void(double, double)>> waiting;  // signal() by id
+     QSet<int> rds_waiting;  // GetRds by id
++    int rds_replies = 0;
+     // One request at a time: the streamer's JSON-RPC server reads only the
+     // first of requests that arrive together, and the rest lag behind (a
+     // mute or a retune left undone). The next goes when the answer comes.
+-- 
+2.43.0
+

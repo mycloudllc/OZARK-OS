@@ -3,7 +3,7 @@
   "name": "Lighting controller",
   "version": "3.2.0",
   "chip": "esp32",
-  "flash": [{"offset": "0x0", "file": "lighting-3.2.0.bin"}],
+  "flash": [{"offset": "0x1000", "file": "lighting-3.2.0-bootloader.bin"}, {"offset": "0x8000", "file": "lighting-3.2.0-partitions.bin"}, {"offset": "0xe000", "file": "lighting-3.2.0-boot_app0.bin"}, {"offset": "0x10000", "file": "lighting-3.2.0-app.bin"}],
   "ota": "lighting-3.2.0-app.bin",
   "match": {"service": "lighting"}
 }

@@ -1,0 +1,332 @@
+From 2205f395a9ba82b5ac5861bae53e8072828c2ea8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 18:55:58 -0600
+Subject: [PATCH] Settings > Appearance > Background: off-road pictures behind
+ every page
+
+Eight backgrounds (topo map, Ozark ridges, tire tracks, trail, dunes,
+boulders, forest trail, nav grid), each in a dark and a light version
+that follows Dark mode, picked from their pictures. The window draws the
+picture (filling it, cropped), and with one set the cards turn a little
+see-through. The pictures are installed under
+/usr/share/opendash/backgrounds (or $DASH_BACKGROUNDS).
+---
+ include/app/arbiter.hpp        |  2 +
+ include/app/pages/settings.hpp |  2 +
+ include/app/session.hpp        |  9 ++++
+ include/app/window.hpp         |  5 ++
+ src/app/arbiter.cpp            |  8 ++++
+ src/app/pages/settings.cpp     | 87 ++++++++++++++++++++++++++++++++++
+ src/app/session.cpp            | 26 +++++++++-
+ src/app/window.cpp             | 38 +++++++++++++++
+ 8 files changed, 176 insertions(+), 1 deletion(-)
+
+diff --git a/include/app/arbiter.hpp b/include/app/arbiter.hpp
+index 7ea7cde..a6e9372 100644
+--- a/include/app/arbiter.hpp
++++ b/include/app/arbiter.hpp
+@@ -43,6 +43,7 @@ class Arbiter : public QObject {
+     void decrease_volume(uint8_t val);
+     void increase_volume(uint8_t val);
+     void set_cursor(bool enabled);
++    void set_background(const QString &name);
+     void set_action(Action *action, QString key);
+ 
+     QMainWindow *window();
+@@ -74,5 +75,6 @@ class Arbiter : public QObject {
+     void brightness_changed(uint8_t brightness);
+     void volume_changed(uint8_t volume);
+     void cursor_changed(bool enabled);
++    void background_changed(const QString &name);
+     void action_changed(Action *action, QString key);
+ };
+diff --git a/include/app/pages/settings.hpp b/include/app/pages/settings.hpp
+index 0addfab..2f088a6 100644
+--- a/include/app/pages/settings.hpp
++++ b/include/app/pages/settings.hpp
+@@ -54,6 +54,8 @@ class MainSettingsTab : public QWidget {
+ 
+    private:
+     QWidget *settings_widget();
++    // Settings > Appearance > Background: the pictures to pick from
++    void pick_background();
+ 
+     Arbiter &arbiter;
+     Config *config;
+diff --git a/include/app/session.hpp b/include/app/session.hpp
+index eef41d1..994ca37 100644
+--- a/include/app/session.hpp
++++ b/include/app/session.hpp
+@@ -199,6 +199,15 @@ class Session {
+ 
+     struct Core {
+         bool cursor;
++        // Settings > Appearance > Background: one of backgrounds() (empty:
++        // none, the plain surface)
++        QString background;
++
++        // The backgrounds there are: name -> what Settings calls it
++        static const QList<QPair<QString, QString>> &backgrounds();
++        // A background's picture for the mode (installed under
++        // /usr/share/opendash/backgrounds, or $DASH_BACKGROUNDS)
++        static QString background_path(const QString &name, Theme::Mode mode);
+ 
+         Core(QSettings &settings, Arbiter &arbiter);
+         QString stylesheet(Theme::Mode mode, float scale) const;
+diff --git a/include/app/window.hpp b/include/app/window.hpp
+index 5c674f2..60e924e 100644
+--- a/include/app/window.hpp
++++ b/include/app/window.hpp
+@@ -62,10 +62,15 @@ class MainWindow : public QMainWindow {
+ 
+    protected:
+     void showEvent(QShowEvent *event) override;
++    // The background (Settings > Appearance), under everything
++    void paintEvent(QPaintEvent *event) override;
++    void resizeEvent(QResizeEvent *event) override;
+ 
+    private:
+     Arbiter arbiter;
+     QStackedWidget *stack;
++    QPixmap background;  // scaled to the window, or none
++    void load_background();
+ 
+     MainWindow *init(QRect geometry);
+ };
+diff --git a/src/app/arbiter.cpp b/src/app/arbiter.cpp
+index 1b86c3b..cc87674 100644
+--- a/src/app/arbiter.cpp
++++ b/src/app/arbiter.cpp
+@@ -228,6 +228,14 @@ void Arbiter::set_cursor(bool enabled)
+     emit cursor_changed(enabled);
+ }
+ 
++void Arbiter::set_background(const QString &name)
++{
++    this->session_.core_.background = name;
++    this->settings().setValue("Core/background", name);
++    this->session_.update();
++    emit background_changed(name);
++}
++
+ void Arbiter::set_action(Action *action, QString key)
+ {
+     auto id = QString::number(this->core().action_id(action));
+diff --git a/src/app/pages/settings.cpp b/src/app/pages/settings.cpp
+index 58da00f..1149014 100644
+--- a/src/app/pages/settings.cpp
++++ b/src/app/pages/settings.cpp
+@@ -2,6 +2,8 @@
+ #include <BluezQt/PendingCall>
+ #include <QLabel>
+ #include <QPainter>
++#include <QPainterPath>
++#include <QGridLayout>
+ #include <QSvgRenderer>
+ #include <QLayoutItem>
+ #include <QScrollArea>
+@@ -355,6 +357,23 @@ QWidget *MainSettingsTab::settings_widget()
+     connect(&this->arbiter, &Arbiter::color_changed, color, [color](QColor c) { color->update(c); });
+     Card::row(this->arbiter, appearance, "Theme color", color, "The accent the whole screen is tinted from");
+     Card::divider(this->arbiter, appearance);
++    // Background: a picture under every page (its dark or light version,
++    // with the mode); the button opens the pictures to pick from
++    auto background = new QPushButton();
++    background->setProperty("md", "tonal");
++    background->setFont(this->arbiter.forge().font(14));
++    auto background_name = [](const QString &name) {
++        for (const auto &entry : Session::Core::backgrounds())
++            if (entry.first == name)
++                return entry.second;
++        return QString("None");
++    };
++    background->setText(background_name(this->arbiter.core().background));
++    connect(&this->arbiter, &Arbiter::background_changed, background,
++            [background, background_name](const QString &name) { background->setText(background_name(name)); });
++    connect(background, &QPushButton::clicked, this, [this] { this->pick_background(); });
++    Card::row(this->arbiter, appearance, "Background", background, "Behind every page, dark or light with the mode");
++    Card::divider(this->arbiter, appearance);
+     auto cursor = new Switch();
+     cursor->scale(scale);
+     cursor->setChecked(this->arbiter.core().cursor);
+@@ -848,3 +867,71 @@ QWidget *AboutSettingsTab::load_msg()
+     column->addStretch();
+     return page;
+ }
++
++// The backgrounds as pictures (in the mode's version), with None first: a
++// tap picks one and closes
++void MainSettingsTab::pick_background()
++{
++    const double s = this->arbiter.layout().scale;
++    auto dialog = new Dialog(this->arbiter, true, this->arbiter.window());
++    dialog->setAttribute(Qt::WA_DeleteOnClose);
++    dialog->set_title("Background");
++    dialog->set_cancel_text("Close");
++
++    auto body = new QWidget();
++    auto grid = new QGridLayout(body);
++    grid->setContentsMargins(0, 0, 0, 0);
++    grid->setSpacing(int(12 * s));
++    const QSize thumb(int(144 * s), int(90 * s));
++    const QString current = this->arbiter.core().background;
++
++    QList<QPair<QString, QString>> entries = {{QString(), "None"}};
++    entries += Session::Core::backgrounds();
++    int i = 0;
++    for (const auto &entry : entries) {
++        const QString name = entry.first;
++        auto tile = new QPushButton();
++        tile->setCheckable(true);
++        tile->setChecked(name == current);
++        tile->setProperty("md", "chip");
++        tile->setFixedSize(thumb.width() + int(16 * s), thumb.height() + int(44 * s));
++        auto column = new QVBoxLayout(tile);
++        column->setContentsMargins(int(8 * s), int(8 * s), int(8 * s), int(6 * s));
++        column->setSpacing(int(4 * s));
++        auto picture = new QLabel();
++        picture->setFixedSize(thumb);
++        picture->setAlignment(Qt::AlignCenter);
++        picture->setAttribute(Qt::WA_TransparentForMouseEvents);
++        QPixmap pixmap(name.isEmpty() ? QString() : Session::Core::background_path(name, this->arbiter.theme().mode));
++        if (!pixmap.isNull()) {
++            const QPixmap scaled = pixmap.scaled(thumb, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
++            QPixmap rounded(thumb);
++            rounded.fill(Qt::transparent);
++            QPainter p(&rounded);
++            p.setRenderHint(QPainter::Antialiasing);
++            QPainterPath clip;
++            clip.addRoundedRect(QRectF(0, 0, thumb.width(), thumb.height()), 12 * s, 12 * s);
++            p.setClipPath(clip);
++            p.drawPixmap((thumb.width() - scaled.width()) / 2, (thumb.height() - scaled.height()) / 2, scaled);
++            p.end();
++            picture->setPixmap(rounded);
++        } else {
++            picture->setText(name.isEmpty() ? "Plain" : "Not installed");
++            picture->setFont(this->arbiter.forge().font(12));
++        }
++        column->addWidget(picture);
++        auto label = new QLabel(entry.second);
++        label->setFont(this->arbiter.forge().font(13));
++        label->setAlignment(Qt::AlignCenter);
++        label->setAttribute(Qt::WA_TransparentForMouseEvents);
++        column->addWidget(label);
++        connect(tile, &QPushButton::clicked, dialog, [this, dialog, name] {
++            this->arbiter.set_background(name);
++            dialog->close();
++        });
++        grid->addWidget(tile, i / 4, i % 4);
++        i++;
++    }
++    dialog->set_body(body);
++    dialog->open();
++}
+diff --git a/src/app/session.cpp b/src/app/session.cpp
+index 5e6bf7f..949483d 100644
+--- a/src/app/session.cpp
++++ b/src/app/session.cpp
+@@ -452,8 +452,23 @@ Session::AndroidAuto::AndroidAuto(Arbiter &arbiter)
+ 
+ }
+ 
++const QList<QPair<QString, QString>> &Session::Core::backgrounds()
++{
++    static const QList<QPair<QString, QString>> list = {
++        {"topo", "Topo map"}, {"ridges", "Ozark ridges"}, {"tracks", "Tire tracks"}, {"trail", "Trail"},
++        {"dunes", "Dunes"},   {"rocks", "Boulders"},      {"forest", "Forest trail"}, {"navgrid", "Nav grid"}};
++    return list;
++}
++
++QString Session::Core::background_path(const QString &name, Theme::Mode mode)
++{
++    const QString dir = qEnvironmentVariable("DASH_BACKGROUNDS", "/usr/share/opendash/backgrounds");
++    return QString("%1/%2-%3.jpg").arg(dir, name, mode == Theme::Dark ? "dark" : "light");
++}
++
+ Session::Core::Core(QSettings &settings, Arbiter &arbiter)
+     : cursor(settings.value("Core/cursor", true).toBool())
++    , background(settings.value("Core/background", QString()).toString())
+     , arbiter_(arbiter)
+ {
+     this->stylesheets_[Session::Theme::Light] = this->parse_stylesheet(":/stylesheets/light.qss");
+@@ -553,7 +568,16 @@ QString Session::Core::stylesheet(Theme::Mode mode, float scale) const
+     static const QRegularExpression regex("(?<![\\w.#-])(-?\\d+)px\\b");
+ 
+     // Material 3 colours from the theme colour (@md-<role> in the stylesheets)
+-    const QString source = Md3::scheme(this->arbiter_.theme().color(mode), mode == Theme::Dark).apply(this->stylesheet(mode));
++    // With a background: the window lets it show, and the cards over it are
++    // see-through enough for it to show through them too
++    QString raw = this->stylesheet(mode);
++    if (!this->background.isEmpty()) {
++        raw += "\nQMainWindow, QMainWindow > QFrame { background-color: transparent; }"
++               "\nQFrame[md=\"card\"] { background-color: @md-surface-container-low/80; }"
++               "\nQFrame[md=\"card-high\"] { background-color: @md-surface-container-high/86; }"
++               "\nQFrame[md=\"card-accent\"] { background-color: @md-primary-container/86; }\n";
++    }
++    const QString source = Md3::scheme(this->arbiter_.theme().color(mode), mode == Theme::Dark).apply(raw);
+     QString stylesheet;
+     stylesheet.reserve(source.size());
+     int last = 0;
+diff --git a/src/app/window.cpp b/src/app/window.cpp
+index 4527ed8..3e01fb4 100644
+--- a/src/app/window.cpp
++++ b/src/app/window.cpp
+@@ -1,3 +1,4 @@
++#include <QPainter>
+ #include <QGraphicsDropShadowEffect>
+ #include <QHBoxLayout>
+ #include <QLabel>
+@@ -245,6 +246,10 @@ MainWindow::MainWindow(QRect geometry)
+     this->stack->addWidget(dash);
+     dash->init();
+ 
++    this->load_background();
++    connect(&this->arbiter, &Arbiter::background_changed, this, [this] { this->load_background(); });
++    connect(&this->arbiter, &Arbiter::mode_changed, this, [this] { this->load_background(); });
++
+     this->arbiter.system().brightness.set();
+ 
+     new Osd(this->arbiter, this);
+@@ -269,6 +274,39 @@ MainWindow *MainWindow::init(QRect geometry)
+     return this;
+ }
+ 
++// The picture, filling the window (cropped, never stretched)
++void MainWindow::load_background()
++{
++    const QString name = this->arbiter.core().background;
++    this->background = QPixmap();
++    if (!name.isEmpty()) {
++        QPixmap picture(Session::Core::background_path(name, this->arbiter.theme().mode));
++        if (!picture.isNull()) {
++            const QSize size = this->size();
++            const QPixmap scaled = picture.scaled(size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
++            this->background = scaled.copy((scaled.width() - size.width()) / 2, (scaled.height() - size.height()) / 2,
++                                           size.width(), size.height());
++        }
++    }
++    this->update();
++}
++
++void MainWindow::paintEvent(QPaintEvent *event)
++{
++    QMainWindow::paintEvent(event);
++    if (this->background.isNull())
++        return;
++    QPainter painter(this);
++    painter.drawPixmap(0, 0, this->background);
++}
++
++void MainWindow::resizeEvent(QResizeEvent *event)
++{
++    QMainWindow::resizeEvent(event);
++    if (!this->arbiter.core().background.isEmpty())
++        this->load_background();
++}
++
+ void MainWindow::showEvent(QShowEvent *event)
+ {
+     QWidget::showEvent(event);
+-- 
+2.43.0
+

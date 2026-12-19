@@ -66,7 +66,8 @@ mkdir -p "$OUT"
 rm -f "$OUT"/*.bin
 FULL=$ID-$VERSION.bin
 APPBIN=$ID-$VERSION-app.bin
-# One image from 0x0 for esptool over USB; the app alone for ArduinoOTA over Wi-Fi
+# One image from 0x0 for a PC (esptool); the app alone for ArduinoOTA over
+# Wi-Fi (and, with the other parts, for the radio over USB: below)
 python3 -m esptool --chip "$CHIP" merge_bin -o "$OUT/$FULL" $ARGS "$APP_OFFSET" "$APP"
 cp "$APP" "$OUT/$APPBIN"
 # The merged image: the bootloader at its offset, the app at the app offset
@@ -76,15 +77,37 @@ if [ "$(dd if="$OUT/$FULL" bs=1 skip="$(offset_of "$APP_OFFSET")" count=1 2>/dev
     echo "$OUT/$FULL has no ESP32 app at $APP_OFFSET" >&2; exit 1
 fi
 
+# For the radio over USB: each part at its own offset (bootloader, partition
+# table, boot_app0, app), so what lies between them is left alone. The
+# merged image fills the gaps with 0xFF, which erases the board's NVS
+# (0x9000): its settings, such as the lighting controller's pins and LED
+# counts. The merged image stays for a PC (a new or wiped board).
+FLASH=$(python3 - "$OUT" "$ID" "$VERSION" "$APP_OFFSET" "$APP" $ARGS <<'PY'
+import json, os, shutil, sys
+out, ident, version, app_offset, app = sys.argv[1:6]
+rest = sys.argv[6:]
+parts = list(zip(rest[0::2], rest[1::2])) + [(app_offset, app)]
+flash = []
+for offset, path in parts:
+    name = f"{ident}-{version}-{os.path.splitext(os.path.basename(path))[0]}.bin"
+    if path == app:
+        name = f"{ident}-{version}-app.bin"
+    else:
+        shutil.copy(path, os.path.join(out, name))
+    flash.append({"offset": offset, "file": name})
+print(json.dumps(flash))
+PY
+)
+
 cat > "$OUT/manifest.json" <<JSON
 {
   "id": "$ID",
   "name": "$NAME",
   "version": "$VERSION",
   "chip": "$CHIP",
-  "flash": [{"offset": "0x0", "file": "$FULL"}],
+  "flash": $FLASH,
   "ota": "$APPBIN",
   "match": $MATCH
 }
 JSON
-echo "Wrote $OUT: $FULL, $APPBIN, manifest.json"
+echo "Wrote $OUT: $FULL (for a PC), the parts for the radio ($FLASH), $APPBIN, manifest.json"

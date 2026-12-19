@@ -1,7 +1,9 @@
 Upstream-Status: Inappropriate [Ozark OS: RDS in Dash's radio]
 
 Decode RDS from the multiplex (the station name, RadioText, PI, programme
-type) and answer it over JSON-RPC (GetRds); forgotten on SetFrequency.
+type) and answer it over JSON-RPC (GetRds, with the blocks decoded and the
+subcarrier level for diagnosis); forgotten on SetFrequency. DumpMpx
+[seconds] writes the multiplex to /tmp/ozark-mpx.f32 (diagnosis).
 
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
 index 644ea8f..467f6ea 100644
@@ -18,10 +20,10 @@ index 644ea8f..467f6ea 100644
  
 diff --git a/src/rds.c b/src/rds.c
 new file mode 100644
-index 0000000..963ff42
+index 0000000..2c785b0
 --- /dev/null
 +++ b/src/rds.c
-@@ -0,0 +1,368 @@
+@@ -0,0 +1,383 @@
 +/*
 + * RDS decoder (Ozark OS). The 57 kHz subcarrier is BPSK at 1187.5 bit/s,
 + * each bit biphase coded and the data differentially coded, so: mix 57 kHz
@@ -107,6 +109,8 @@ index 0000000..963ff42
 +	s->synced = 0;
 +	s->bits_seen = 0;
 +	s->bad_blocks = 0;
++	s->blocks_ok = 0;
++	s->blocks_bad = 0;
 +	s->have_prev = 0;
 +	memset(s->phase_energy, 0, sizeof(s->phase_energy));
 +}
@@ -269,6 +273,10 @@ index 0000000..963ff42
 +		if (expect == 0)
 +			memset(s->group_ok, 0, sizeof(s->group_ok));
 +		if (ok)
++			s->blocks_ok++;
++		else
++			s->blocks_bad++;
++		if (ok)
 +		{
 +			s->group[expect] = (uint16_t)(s->shift >> 10);
 +			s->group_ok[expect] = 1;
@@ -323,6 +331,7 @@ index 0000000..963ff42
 +			if (s->phase_energy[k] > s->phase_energy[best] * 1.1f)
 +				best = k;
 +		s->bit_phase = best;
++		s->level = s->phase_energy[best];
 +
 +		if (phase != s->bit_phase)
 +			return;
@@ -381,6 +390,14 @@ index 0000000..963ff42
 +	}
 +}
 +
++void rds_stats(rds_state *s, unsigned long *ok, unsigned long *bad, int *synced, float *level)
++{
++	*ok = s->blocks_ok;
++	*bad = s->blocks_bad;
++	*synced = s->synced;
++	*level = s->level;
++}
++
 +void rds_get(rds_state *s, int *pi, int *pty, char *ps, char *rt)
 +{
 +	pthread_mutex_lock(&s->lock);
@@ -392,10 +409,10 @@ index 0000000..963ff42
 +}
 diff --git a/src/rds.h b/src/rds.h
 new file mode 100644
-index 0000000..54ef230
+index 0000000..33c1386
 --- /dev/null
 +++ b/src/rds.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,70 @@
 +/*
 + * RDS (Radio Data System) decoder for rtl_fm_streamer (Ozark OS): from the
 + * FM multiplex (MPX, the demodulated signal before stereo decoding), the
@@ -450,6 +467,10 @@ index 0000000..54ef230
 +	int rt_len;
 +	int rt_done;
 +	char ps_last[9];  /* PS seen twice the same before it's shown */
++	/* For diagnosis: blocks good and bad since the last retune, and the
++	 * subcarrier's level (the best bit timing's energy) */
++	unsigned long blocks_ok, blocks_bad;
++	float level;
 +} rds_state;
 +
 +void rds_init(rds_state *s, int rate);
@@ -459,13 +480,14 @@ index 0000000..54ef230
 +void rds_reset(rds_state *s);
 +/* Copies under the lock: ps[9], rt[65] */
 +void rds_get(rds_state *s, int *pi, int *pty, char *ps, char *rt);
++void rds_stats(rds_state *s, unsigned long *ok, unsigned long *bad, int *synced, float *level);
 +
 +#endif
 diff --git a/src/rtl_fm_streamer.c b/src/rtl_fm_streamer.c
-index 4a53ef2..0fa42db 100644
+index 4a53ef2..d9836f1 100644
 --- a/src/rtl_fm_streamer.c
 +++ b/src/rtl_fm_streamer.c
-@@ -79,6 +79,10 @@
+@@ -79,6 +79,14 @@
  #include "rtl-sdr.h"
  #include "convenience/convenience.h"
  #include "jsonrpc-c/jsonrpc-c.h"
@@ -473,20 +495,37 @@ index 4a53ef2..0fa42db 100644
 +
 +/* RDS from the multiplex (Ozark OS): GetRds */
 +static rds_state rds;
++/* DumpMpx: the multiplex to a file for this many more samples (diagnosis) */
++static FILE *mpx_dump;
++static long mpx_dump_left;
++static pthread_mutex_t mpx_dump_lock = PTHREAD_MUTEX_INITIALIZER;
  
  #define VERSION "0.0.7"
  
-@@ -936,6 +940,9 @@ void full_demod(struct demod_state *d)
+@@ -936,6 +944,22 @@ void full_demod(struct demod_state *d)
  	// FM demodulation
  	fm_demod_f32(d); /* lowpassed -> result */
  
 +	// RDS from the multiplex, before stereo decoding
 +	rds_process(&rds, (float*) d->result, d->result_len);
++	pthread_mutex_lock(&mpx_dump_lock);
++	if (mpx_dump)
++	{
++		long n = d->result_len < mpx_dump_left ? d->result_len : mpx_dump_left;
++		fwrite(d->result, sizeof(float), n, mpx_dump);
++		mpx_dump_left -= n;
++		if (mpx_dump_left <= 0)
++		{
++			fclose(mpx_dump);
++			mpx_dump = NULL;
++		}
++	}
++	pthread_mutex_unlock(&mpx_dump_lock);
 +
  	/* todo, fm noise squelch */
  	// use nicer filter here too?
  	if (d->post_downsample > 1)
-@@ -1564,6 +1571,7 @@ JsonRPC_SetFrequency(jrpc_context * ctx, cJSON * params, cJSON *id)
+@@ -1564,6 +1588,7 @@ JsonRPC_SetFrequency(jrpc_context * ctx, cJSON * params, cJSON *id)
  		printf("Set frequency to %i Hz\n", Frequency);
  
  		controller.freqs[0] = Frequency;
@@ -494,7 +533,7 @@ index 4a53ef2..0fa42db 100644
  
  		// Tune
  		optimal_settings(controller.freqs[0], demod.rate_in);
-@@ -1637,6 +1645,23 @@ JsonRPC_GetSignal(jrpc_context * ctx, cJSON * params, cJSON *id)
+@@ -1637,6 +1662,50 @@ JsonRPC_GetSignal(jrpc_context * ctx, cJSON * params, cJSON *id)
  	return out;
  }
  
@@ -512,21 +551,49 @@ index 4a53ef2..0fa42db 100644
 +	cJSON_AddNumberToObject(out, "pty", pty);
 +	cJSON_AddStringToObject(out, "ps", ps);
 +	cJSON_AddStringToObject(out, "rt", rt);
++	{
++		unsigned long ok, bad;
++		int synced;
++		float level;
++		rds_stats(&rds, &ok, &bad, &synced, &level);
++		cJSON_AddNumberToObject(out, "ok", (double) ok);
++		cJSON_AddNumberToObject(out, "bad", (double) bad);
++		cJSON_AddNumberToObject(out, "synced", synced);
++		cJSON_AddNumberToObject(out, "level", level > 0 ? 10 * log10(level) : -200);
++	}
 +	return out;
++}
++
++/* DumpMpx [seconds]: the multiplex (float, demod.rate_in a second) to
++ * /tmp/ozark-mpx.f32, for diagnosing RDS */
++cJSON *
++JsonRPC_DumpMpx(jrpc_context * ctx, cJSON * params, cJSON *id)
++{
++	int seconds = (params && params->child) ? params->child->valueint : 10;
++	if (seconds < 1 || seconds > 60)
++		seconds = 10;
++	pthread_mutex_lock(&mpx_dump_lock);
++	if (mpx_dump)
++		fclose(mpx_dump);
++	mpx_dump = fopen("/tmp/ozark-mpx.f32", "wb");
++	mpx_dump_left = (long) seconds * demod.rate_in;
++	pthread_mutex_unlock(&mpx_dump_lock);
++	return cJSON_CreateNumber(mpx_dump ? demod.rate_in : 0);
 +}
 +
  cJSON *
  JsonRPC_SetMute(jrpc_context * ctx, cJSON * params, cJSON *id)
  {
-@@ -1660,6 +1685,7 @@ JsonRPC_thread_fn(void *arg)
+@@ -1660,6 +1729,8 @@ JsonRPC_thread_fn(void *arg)
  	jrpc_register_procedure(&json_rpc.Server, JsonRPC_GetPowerLevel, "GetPowerLevel", NULL);
  	jrpc_register_procedure(&json_rpc.Server, JsonRPC_GetSignal, "GetSignal", NULL);
  	jrpc_register_procedure(&json_rpc.Server, JsonRPC_SetMute, "SetMute", NULL);
 +	jrpc_register_procedure(&json_rpc.Server, JsonRPC_GetRds, "GetRds", NULL);
++	jrpc_register_procedure(&json_rpc.Server, JsonRPC_DumpMpx, "DumpMpx", NULL);
  	jrpc_register_procedure(&json_rpc.Server, JsonRPC_Exit, "Exit", NULL);
  	jrpc_server_run(&json_rpc.Server);
  	jrpc_server_destroy(&json_rpc.Server);
-@@ -1822,6 +1848,7 @@ int main(int argc, char **argv)
+@@ -1822,6 +1893,7 @@ int main(int argc, char **argv)
  
  	/* quadruple sample_rate to limit to Δθ to ±π/2 */
  	demod.rate_in *= demod.post_downsample;

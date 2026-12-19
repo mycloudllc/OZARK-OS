@@ -30,10 +30,13 @@ board that's blank: write a new or wiped board once from a PC (`esptool` and the
 
 ## How a board is updated
 
-- **USB**: `esptool` (`python3 -m esptool`, from `python3-esptool` in the image) writes the full
-  image (bootloader, partitions and app) at 460800 baud. The board resets into its bootloader by
-  itself (DTR/RTS). The service holding the port (`ozark-lightd` or `ozark-vehicled`) is stopped
-  while the firmware is written, then started again.
+- **USB**: `esptool` (`python3 -m esptool`, from `python3-esptool` in the image) writes the
+  bootloader, the partition table, `boot_app0` and the app, each at its own offset, at 460800
+  baud. What lies between them is left alone, so the board keeps its settings in NVS (the
+  lighting controller's pins, LED counts and looks); the merged image would fill the gaps and
+  erase them. The board resets into its bootloader by itself (DTR/RTS). The service holding the
+  port (`ozark-lightd` or `ozark-vehicled`) is stopped while the firmware is written, then started
+  again.
 - **Wi-Fi**: the ArduinoOTA protocol (`espota`), sending the app image only. The board needs
   ArduinoOTA running and an OTA partition layout. If it has an OTA password, put it in the
   manifest.
@@ -54,8 +57,9 @@ scripts/build-module-firmware.sh ../obd-reader obd "OBD reader" '{"service": "ve
 ```
 
 It runs `pio run`, merges the bootloader, partition table and app into
-`<id>-<version>.bin` with `esptool merge_bin`, copies the app alone as `<id>-<version>-app.bin`,
-and writes `manifest.json`. The version is the project's `FW_VERSION` build flag. The board
+`<id>-<version>.bin` with `esptool merge_bin` (for a PC, on a new or wiped board), copies each
+part as `<id>-<version>-<part>.bin` (the app as `<id>-<version>-app.bin`), and writes
+`manifest.json`, whose `flash` list is the parts at their offsets (what the radio writes). The version is the project's `FW_VERSION` build flag. The board
 should report that same string, so the radio can compare it with the bundle:
 
 - the lighting controller: in `GetStatus` (`firmware`)
@@ -75,10 +79,15 @@ image. A manifest without its images is listed, but no update is offered.
 {
   "id": "lighting",
   "name": "Lighting controller",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "chip": "esp32",
-  "flash": [{ "offset": "0x0", "file": "lighting-3.1.0.bin" }],
-  "ota": "lighting-3.1.0-app.bin",
+  "flash": [
+    { "offset": "0x1000", "file": "lighting-3.2.0-bootloader.bin" },
+    { "offset": "0x8000", "file": "lighting-3.2.0-partitions.bin" },
+    { "offset": "0xe000", "file": "lighting-3.2.0-boot_app0.bin" },
+    { "offset": "0x10000", "file": "lighting-3.2.0-app.bin" }
+  ],
+  "ota": "lighting-3.2.0-app.bin",
   "password": "",
   "match": { "service": "lighting" }
 }

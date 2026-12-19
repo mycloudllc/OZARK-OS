@@ -112,6 +112,9 @@ SRC_URI = " \
     file://0092-Radio-seek-stations-by-power-above-the-empty-channel.patch \
     file://0093-Radio-HD-Radio-first-analog-when-there-s-none.patch \
     file://0094-Radio-RDS-on-analog-stations-quicker-back-to-analog-.patch \
+    file://0095-Radio-RDS-diagnosis-in-the-log-braces-in-RadioText-d.patch \
+    file://0096-Settings-Appearance-Background-off-road-pictures-beh.patch \
+    file://0097-Radio-no-HD-Radio-RDS-stays.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \
@@ -120,6 +123,7 @@ SRC_URI = " \
     file://dash.conf \
     file://org.ozark.Dash1.conf \
     file://psplash-ozark-img.png \
+    file://backgrounds/ \
 "
 SRCREV = "2d56f99cff5990e420297ca02e7cf45fe2aebb81"
 PV = "0.0+git"
@@ -177,6 +181,11 @@ do_install() {
 
     install -d ${D}${datadir}/opendash
     install -m 0644 ${WORKDIR}/psplash-ozark-img.png ${D}${datadir}/opendash/splash.png
+
+    # Settings > Appearance > Background: the off-road backgrounds, dark and
+    # light (drawn by backgrounds/generate.py)
+    install -d ${D}${datadir}/opendash/backgrounds
+    install -m 0644 ${WORKDIR}/backgrounds/*.jpg ${D}${datadir}/opendash/backgrounds/
 
     # System-wide defaults (the Accessories plugins); user changes go to ~/.config
     install -d ${D}${sysconfdir}/xdg/openDsh
@@ -251,10 +260,9 @@ RDEPENDS:${PN} += " \
 "
 # The RTL-SDR radio plugin (Media > Radio, 'Rtl Sdr'): rtl_fm_streamer
 # demodulates, gst-launch-1.0 plays its WAV stream over HTTP into the sound
-# server; nrsc5 decodes HD Radio (its WAV played the same way, from a pipe)
+# server (with RDS)
 RADIO_RTLSDR = " \
     rtl-fm-streamer \
-    nrsc5 \
     gstreamer1.0 \
     gstreamer1.0-plugins-good-soup \
     gstreamer1.0-plugins-good-wavparse \

@@ -21,6 +21,7 @@ SRC_URI = " \
     file://0011-Wireless-AA-when-the-phone-stops-answering-pings-hav.patch \
     file://0012-Set-the-clock-from-the-phone-s-Android-Auto-pings.patch \
     file://0013-RtAudio-silence-instead-of-repeated-sound-when-the-p.patch \
+    file://0014-Audio-focus-guidance-only-while-the-head-unit-s-own-.patch \
 "
 SRCREV = "e7caeb4d49186af867c1d4693c9f3bf9e9ef99e0"
 PV = "2.1.0+git"

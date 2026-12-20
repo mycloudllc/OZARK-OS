@@ -1,0 +1,99 @@
+From 5338c650431fd956c2146f2f2782c851fea4d061 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 19 Dec 2026 15:19:46 -0600
+Subject: [PATCH 103/104] Settings: Restart at the top, the tiles back to three
+ rows
+
+Restart was a 13th tile once Advanced came in: a fourth row, too short
+for each tile's icon, name and summary, so they ran into each other.
+It's a button at the top right of the tiles' page now (it still asks).
+Past twelve tiles, five across.
+---
+ include/app/pages/settings.hpp |  1 +
+ src/app/pages/settings.cpp     | 23 ++++++++++++++++-------
+ 2 files changed, 17 insertions(+), 7 deletions(-)
+
+diff --git a/include/app/pages/settings.hpp b/include/app/pages/settings.hpp
+index 6918520..ecf9d87 100644
+--- a/include/app/pages/settings.hpp
++++ b/include/app/pages/settings.hpp
+@@ -33,6 +33,7 @@ class SettingsPage : public QTabWidget, public Page {
+     QList<Category> categories;
+     QWidget *tab_header = nullptr;
+     QPushButton *back = nullptr;
++    QPushButton *restart_button = nullptr;
+     QLabel *title = nullptr;
+     QList<QPushButton *> tiles;
+     QList<QLabel *> tile_icons;
+diff --git a/src/app/pages/settings.cpp b/src/app/pages/settings.cpp
+index e0e01a2..5db518d 100644
+--- a/src/app/pages/settings.cpp
++++ b/src/app/pages/settings.cpp
+@@ -65,7 +65,6 @@ void SettingsPage::init()
+         {"Update", "save_alt", "Ozark OS, modules"},
+         {"Advanced", "developer_board", "Radio tuner"},
+         {"About", "info", "Version and credits"},
+-        {"Restart", "power_settings_new", "Restart the radio"},  // not a tab: asks, then restarts
+     };
+     this->addTab(this->home(), "Settings");
+     this->addTab(new MainSettingsTab(this->arbiter), "General");
+@@ -107,6 +106,16 @@ void SettingsPage::init()
+     title_font.setBold(true);
+     this->title->setFont(title_font);
+     header->addWidget(this->title, 1);
++    // Restart (on the tiles' page): it was a 13th tile, a fourth row that
++    // squeezed every tile's icon into its name
++    this->restart_button = new QPushButton("Restart", this->tab_header);
++    this->restart_button->setProperty("md", "tonal");
++    this->restart_button->setFont(this->arbiter.forge().font(12));
++    this->arbiter.forge().iconize("power_settings_new", this->restart_button, 24);
++    this->restart_button->setFixedHeight(round);
++    this->restart_button->setStyleSheet(QString("padding: 0px %1px; border-radius: %2px;").arg(int(18 * scale)).arg(round / 2));
++    connect(this->restart_button, &QPushButton::clicked, this, [this] { this->restart_dialog()->open(); });
++    header->addWidget(this->restart_button);
+ 
+     connect(this, &QTabWidget::currentChanged, this, &SettingsPage::show_tab);
+     connect(&this->arbiter, &Arbiter::mode_changed, this, [this] { this->style_tiles(); });
+@@ -124,7 +133,9 @@ QWidget *SettingsPage::home()
+     auto grid = new QGridLayout(widget);
+     grid->setContentsMargins(int(6 * scale), int(4 * scale), int(14 * scale), int(10 * scale));
+     grid->setSpacing(int(12 * scale));
+-    const int columns = 4;
++    // Four across in three rows; five across past twelve (a fourth row
++    // leaves too little height for the icon, the name and the summary)
++    const int columns = this->categories.size() > 12 ? 5 : 4;
+     for (int i = 0; i < this->categories.size(); i++) {
+         const Category &c = this->categories[i];
+         auto tile = new QPushButton(widget);
+@@ -154,10 +165,7 @@ QWidget *SettingsPage::home()
+         column->addStretch();
+         for (auto label : {icon, name, summary})
+             label->setAttribute(Qt::WA_TransparentForMouseEvents);
+-        if (c.name == "Restart")
+-            connect(tile, &QPushButton::clicked, this, [this] { this->restart_dialog()->open(); });
+-        else
+-            connect(tile, &QPushButton::clicked, this, [this, i] { this->setCurrentIndex(i + 1); });
++        connect(tile, &QPushButton::clicked, this, [this, i] { this->setCurrentIndex(i + 1); });
+         this->tiles.append(tile);
+         grid->addWidget(tile, i / columns, i % columns);
+     }
+@@ -204,7 +212,7 @@ void SettingsPage::style_tiles()
+ }
+ 
+ // Head unit: restart is the only power control (no minimize, exit or shut
+-// down), on the home's last tile, and it asks first
++// down), at the top of the tiles' page, and it asks first
+ Dialog *SettingsPage::restart_dialog()
+ {
+     if (this->restart)
+@@ -231,6 +239,7 @@ void SettingsPage::show_tab(int index)
+     if (!this->tab_header)
+         return;
+     this->back->setVisible(index > 0);
++    this->restart_button->setVisible(index == 0);
+     this->title->setText(index > 0 ? this->categories.value(index - 1).name : "Settings");
+     this->title->setContentsMargins(index > 0 ? 0 : int(8 * this->arbiter.layout().scale), 0, 0, 0);
+ }
+-- 
+2.43.0
+

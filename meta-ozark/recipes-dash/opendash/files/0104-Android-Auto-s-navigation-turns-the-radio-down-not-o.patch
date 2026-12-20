@@ -1,0 +1,215 @@
+From b9ffff504a6790ead749f10c48b82fcd57954bf1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 19 Dec 2026 15:19:46 -0600
+Subject: [PATCH] Android Auto's navigation turns the radio down, not off
+
+The phone's navigation and voice asked for audio focus and OpenAuto gave
+it full focus, which the phone took as leave to start its music again,
+and that stopped the radio. While the radio or the local player plays,
+OpenAuto now gives guidance-only focus (OpenAuto 0014), and while the
+phone speaks the radio's stream (pactl, by its player's process) and the
+local player turn down to 30%, back up when it's done.
+---
+ include/app/services/media_remote.hpp |  5 +++-
+ include/plugins/radio_plugin.hpp      |  2 ++
+ plugins/radio/rtl_sdr/rtl_sdr.cpp     | 34 +++++++++++++++++++++++++++
+ plugins/radio/rtl_sdr/rtl_sdr.hpp     |  4 ++++
+ src/app/pages/media.cpp               | 14 +++++++++++
+ src/app/pages/openauto.cpp            |  2 ++
+ src/app/services/media_remote.cpp     | 16 +++++++++++++
+ 7 files changed, 76 insertions(+), 1 deletion(-)
+
+diff --git a/include/app/services/media_remote.hpp b/include/app/services/media_remote.hpp
+index 38ef171..911f4cd 100644
+--- a/include/app/services/media_remote.hpp
++++ b/include/app/services/media_remote.hpp
+@@ -27,9 +27,12 @@ class MediaRemote : public QObject {
+     // Show that source's tab on the Media page
+     void show(const QString &source);
+     void changed();
++    // Android Auto's navigation or voice is speaking: the radio and the
++    // local player turn down meanwhile
++    void guidance(bool speaking);
+ 
+    private:
+-    MediaRemote() = default;
++    MediaRemote();
+     QVariantMap sources;
+     QString active_ = "radio";
+ };
+diff --git a/include/plugins/radio_plugin.hpp b/include/plugins/radio_plugin.hpp
+index f5c462a..afacc5b 100644
+--- a/include/plugins/radio_plugin.hpp
++++ b/include/plugins/radio_plugin.hpp
+@@ -25,6 +25,8 @@ class RadioPlugin : public Plugin {
+     virtual void signal(std::function<void(double quality, double power)> done) { (void)done; }
+     // Silence while seeking from station to station
+     virtual void mute(bool muted) { (void)muted; }
++    // Quieter while navigation speaks (percent of full; 100 back to normal)
++    virtual void duck(int percent) { (void)percent; }
+     // A weak-signal noise filter (towards mono, less treble, a soft mute as
+     // the signal fades), kept on or off by the tuner
+     virtual bool has_noise_filter() const { return false; }
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.cpp b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+index 63a5879..40566e5 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.cpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+@@ -132,6 +132,9 @@ void RtlSdr::start_player()
+                                           "max-size-time=1000000000", "!", "wavparse", "!", "audioconvert", "!",
+                                           "audioresample", "!", "pulsesink", "sync=false", "client-name=FM radio",
+                                           "stream-properties=props,media.role=music"});
++    // Navigation speaking as it starts: down once its stream is up
++    if (this->duck_percent < 100)
++        QTimer::singleShot(800, this, [this] { this->apply_duck(); });
+ }
+ 
+ void RtlSdr::play()
+@@ -187,6 +190,37 @@ void RtlSdr::signal(std::function<void(double quality, double power)> done)
+     this->call("GetSignal", QJsonArray(), id);
+ }
+ 
++// The player's own stream turned down at once (pactl, by its process);
++// the streamer is a second behind, too late for a voice
++void RtlSdr::duck(int percent)
++{
++    percent = qBound(0, percent, 100);
++    if (percent == this->duck_percent)
++        return;
++    this->duck_percent = percent;
++    this->apply_duck();
++}
++
++void RtlSdr::apply_duck()
++{
++    const qint64 pid = this->player.processId();
++    if (pid <= 0)
++        return;
++    auto list = new QProcess(this);
++    connect(list, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, list, pid] {
++        list->deleteLater();
++        const QString out = QString::fromUtf8(list->readAllStandardOutput());
++        for (const QString &block : out.split("Sink Input #")) {
++            if (!block.contains(QString("application.process.id = \"%1\"").arg(pid)))
++                continue;
++            const QString id = block.section('\n', 0, 0).trimmed();
++            QProcess::startDetached("pactl", {"set-sink-input-volume", id, QString("%1%").arg(this->duck_percent)});
++        }
++    });
++    connect(list, &QProcess::errorOccurred, list, &QObject::deleteLater);
++    list->start("pactl", {"list", "sink-inputs"});
++}
++
+ void RtlSdr::mute(bool muted)
+ {
+     this->muted = muted;
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.hpp b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+index a985ebb..ea5171d 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.hpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+@@ -36,6 +36,7 @@ class RtlSdr : public QObject, RadioPlugin {
+     bool can_seek() const override { return true; }
+     void signal(std::function<void(double quality, double power)> done) override;
+     void mute(bool muted) override;
++    void duck(int percent) override;
+     // The streamer's (patched in Ozark OS); on unless turned off (remembered)
+     bool has_noise_filter() const override { return true; }
+     bool noise_filter() const override { return this->filter; }
+@@ -56,6 +57,9 @@ class RtlSdr : public QObject, RadioPlugin {
+     int hz = 0;
+     bool playing = false;
+     bool muted = false;
++    int duck_percent = 100;
++    // The player's stream volume (pactl), for duck()
++    void apply_duck();
+     bool filter = true;
+     double tuner_gain = -1;
+     int next_id = 10;
+diff --git a/src/app/pages/media.cpp b/src/app/pages/media.cpp
+index d76bd48..bf3429f 100644
+--- a/src/app/pages/media.cpp
++++ b/src/app/pages/media.cpp
+@@ -23,6 +23,10 @@
+ 
+ #include <algorithm>
+ 
++// How loud the radio and the local player stay while Android Auto's
++// navigation or voice speaks (percent)
++static constexpr int kGuidanceDuckPercent = 30;
++
+ namespace {
+ // A station: its envelope this steady or better (static reads about 6 dB),
+ // or its power this far above the empty channels (rtl_fm_streamer's
+@@ -355,6 +359,12 @@ RadioPlayerTab::RadioPlayerTab(Arbiter &arbiter, QWidget *parent)
+                 }, Qt::QueuedConnection);
+             });
+ 
++    // Android Auto's navigation or voice speaking: quieter, not stopped
++    connect(&MediaRemote::instance(), &MediaRemote::guidance, this, [this](bool speaking) {
++        if (RadioPlugin *plugin = qobject_cast<RadioPlugin *>(this->loader.instance()))
++            plugin->duck(speaking ? kGuidanceDuckPercent : 100);
++    });
++
+     connect(&MediaRemote::instance(), &MediaRemote::request, this, [this](const QString &source, const QString &action, const QVariantMap &params) {
+         if (source != "radio")
+             return;
+@@ -1127,6 +1137,10 @@ LocalPlayerTab::LocalPlayerTab(Arbiter &arbiter, QWidget *parent)
+         this->report();
+     });
+     connect(this->player, &QMediaPlayer::seekableChanged, [this]{ this->report(); });
++    // Android Auto's navigation or voice speaking: quieter, not paused
++    connect(&MediaRemote::instance(), &MediaRemote::guidance, this, [this](bool speaking) {
++        this->player->setVolume(speaking ? kGuidanceDuckPercent : 100);
++    });
+     connect(this->player, &QMediaPlayer::positionChanged, [this](qint64 position){
+         this->now_playing->set_position(position, this->player->duration());
+     });
+diff --git a/src/app/pages/openauto.cpp b/src/app/pages/openauto.cpp
+index 200ac32..ce4edbb 100644
+--- a/src/app/pages/openauto.cpp
++++ b/src/app/pages/openauto.cpp
+@@ -290,6 +290,8 @@ void OpenAutoPage::init()
+         } else {
+             // Its music went with it: the Bluetooth tab shows Bluetooth's again
+             emit MediaRemote::instance().request("bluetooth", "android_auto_ended", {});
++            // A prompt cut off by the disconnect: the radio back up
++            emit MediaRemote::instance().guidance(false);
+             if (this->before_aa && layout.curr_page == this && this->before_aa->enabled())
+                 this->arbiter.set_curr_page(this->before_aa);
+             this->before_aa = nullptr;
+diff --git a/src/app/services/media_remote.cpp b/src/app/services/media_remote.cpp
+index dcb5a4d..f77960e 100644
+--- a/src/app/services/media_remote.cpp
++++ b/src/app/services/media_remote.cpp
+@@ -2,6 +2,16 @@
+ 
+ #include <QTimer>
+ 
++#include "openauto/Service/HeadUnitAudio.hpp"
++
++MediaRemote::MediaRemote()
++{
++    // From openauto's thread: the phone's navigation or voice starts or stops
++    openauto::service::setGuidanceListener([this](bool speaking) {
++        QMetaObject::invokeMethod(this, [this, speaking] { emit this->guidance(speaking); }, Qt::QueuedConnection);
++    });
++}
++
+ MediaRemote &MediaRemote::instance()
+ {
+     static MediaRemote remote;
+@@ -38,6 +48,12 @@ void MediaRemote::report(const QString &source, const QVariantMap &state)
+     if (changed)
+         emit this->changed();
+ 
++    // While the radio or the local player plays, Android Auto's navigation
++    // gets guidance-only focus (full focus had the phone start its music
++    // again, which stopped the radio)
++    openauto::service::setHeadUnitMediaActive(this->sources.value("radio").toMap().value("playing").toBool() ||
++                                             this->sources.value("local").toMap().value("playing").toBool());
++
+     // One source at a time: the one that starts stops the others (the radio
+     // stops, the players pause). Android Auto's music and Bluetooth's are
+     // both "bluetooth"; that tab keeps those two apart itself. After this
+-- 
+2.43.0
+

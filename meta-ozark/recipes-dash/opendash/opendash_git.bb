@@ -120,6 +120,8 @@ SRC_URI = " \
     file://0100-Radio-a-bigger-labelled-Play-Stop-a-noise-filter-swi.patch \
     file://0101-Settings-Advanced-the-radio-tuner-s-noise-filter-and.patch \
     file://0102-Settings-Update-a-Testing-channel.patch \
+    file://0103-Settings-Restart-at-the-top-the-tiles-back-to-three-.patch \
+    file://0104-Android-Auto-s-navigation-turns-the-radio-down-not-o.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \
@@ -268,6 +270,7 @@ RDEPENDS:${PN} += " \
 # server (with RDS)
 RADIO_RTLSDR = " \
     rtl-fm-streamer \
+    pulseaudio-misc \
     gstreamer1.0 \
     gstreamer1.0-plugins-good-soup \
     gstreamer1.0-plugins-good-wavparse \

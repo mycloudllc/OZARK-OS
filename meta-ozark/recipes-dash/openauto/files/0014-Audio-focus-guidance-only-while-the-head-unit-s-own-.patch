@@ -1,0 +1,151 @@
+From 448e57a3adab31d0835318b64fe43a7cc50e2f0e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 19 Dec 2026 15:19:46 -0600
+Subject: [PATCH] Audio focus: guidance only while the head unit's own audio
+ plays
+
+The phone's navigation and voice were always given full focus, so the
+phone started its music again after each prompt (and the head unit's
+radio stopped for it). While the head unit says its own audio plays
+(setHeadUnitMediaActive), they get GAIN_TRANSIENT_GUIDANCE_ONLY. The head
+unit is told when they start and stop (setGuidanceListener), to turn
+its own audio down meanwhile.
+---
+ include/openauto/Service/HeadUnitAudio.hpp | 22 ++++++++
+ openauto/CMakeLists.txt                    |  1 +
+ openauto/Service/AndroidAutoEntity.cpp     | 65 +++++++++++++++++++++-
+ 3 files changed, 85 insertions(+), 3 deletions(-)
+ create mode 100644 include/openauto/Service/HeadUnitAudio.hpp
+
+diff --git a/include/openauto/Service/HeadUnitAudio.hpp b/include/openauto/Service/HeadUnitAudio.hpp
+new file mode 100644
+index 0000000..0a15e9e
+--- /dev/null
++++ b/include/openauto/Service/HeadUnitAudio.hpp
+@@ -0,0 +1,22 @@
++#pragma once
++
++#include <functional>
++
++namespace openauto
++{
++namespace service
++{
++
++// The head unit's own audio (its radio, its music player). While it plays,
++// the phone's navigation and voice are given guidance-only focus, so the
++// phone doesn't take that as leave to start its music again.
++void setHeadUnitMediaActive(bool active);
++bool isHeadUnitMediaActive();
++
++// Told when the phone's navigation or voice starts (true) and stops (false)
++// speaking, from the phone's audio focus requests, so the head unit can
++// lower its own audio meanwhile. Called on openauto's thread.
++void setGuidanceListener(std::function<void(bool speaking)> listener);
++
++}
++}
+diff --git a/openauto/CMakeLists.txt b/openauto/CMakeLists.txt
+index 8f2238a..0584090 100644
+--- a/openauto/CMakeLists.txt
++++ b/openauto/CMakeLists.txt
+@@ -60,6 +60,7 @@ add_library(openauto SHARED
+         ${CMAKE_SOURCE_DIR}/include/openauto/Service/IServiceFactory.hpp
+         ${CMAKE_SOURCE_DIR}/include/openauto/Service/BluetoothService.hpp
+         ${CMAKE_SOURCE_DIR}/include/openauto/Service/AndroidAutoEntity.hpp
++        ${CMAKE_SOURCE_DIR}/include/openauto/Service/HeadUnitAudio.hpp
+         ${CMAKE_SOURCE_DIR}/include/openauto/Service/ServiceFactory.hpp
+         ${CMAKE_SOURCE_DIR}/include/openauto/Service/SpeechAudioService.hpp
+         ${CMAKE_SOURCE_DIR}/include/openauto/Service/AndroidAutoEntityFactory.hpp
+diff --git a/openauto/Service/AndroidAutoEntity.cpp b/openauto/Service/AndroidAutoEntity.cpp
+index 48654f2..5429ec4 100644
+--- a/openauto/Service/AndroidAutoEntity.cpp
++++ b/openauto/Service/AndroidAutoEntity.cpp
+@@ -18,8 +18,11 @@
+ 
+ #include "aasdk/Channel/Control/ControlServiceChannel.hpp"
+ #include "openauto/Service/AndroidAutoEntity.hpp"
++#include "openauto/Service/HeadUnitAudio.hpp"
+ #include "OpenautoLog.hpp"
++#include <atomic>
+ #include <cerrno>
++#include <mutex>
+ #include <cstdlib>
+ #include <cstring>
+ #include <ctime>
+@@ -178,13 +181,69 @@ void AndroidAutoEntity::onServiceDiscoveryRequest(const aasdk::proto::messages::
+     controlServiceChannel_->receive(this->shared_from_this());
+ }
+ 
++namespace
++{
++std::atomic<bool> headUnitMediaActive{false};
++std::mutex guidanceMutex;
++std::function<void(bool)> guidanceListener;
++
++void tellGuidance(bool speaking)
++{
++    std::function<void(bool)> listener;
++    {
++        std::lock_guard<std::mutex> lock(guidanceMutex);
++        listener = guidanceListener;
++    }
++    if(listener)
++    {
++        listener(speaking);
++    }
++}
++}
++
++void setHeadUnitMediaActive(bool active)
++{
++    headUnitMediaActive = active;
++}
++
++bool isHeadUnitMediaActive()
++{
++    return headUnitMediaActive;
++}
++
++void setGuidanceListener(std::function<void(bool speaking)> listener)
++{
++    std::lock_guard<std::mutex> lock(guidanceMutex);
++    guidanceListener = std::move(listener);
++}
++
+ void AndroidAutoEntity::onAudioFocusRequest(const aasdk::proto::messages::AudioFocusRequest& request)
+ {
+     OPENAUTO_LOG(info) << "[AndroidAutoEntity] requested audio focus, type: " << request.audio_focus_type();
+ 
+-    aasdk::proto::enums::AudioFocusState::Enum audioFocusState =
+-            request.audio_focus_type() == aasdk::proto::enums::AudioFocusType::RELEASE ? aasdk::proto::enums::AudioFocusState::LOSS
+-                                                                                       : aasdk::proto::enums::AudioFocusState::GAIN;
++    // Release: the phone is done. Gain: its music (the head unit's own
++    // stops when that plays). Navigation or voice: while the head unit's own
++    // audio plays, guidance only (full focus would have the phone start its
++    // music again, which stopped the radio); the head unit lowers its audio
++    // while they speak.
++    const auto type = request.audio_focus_type();
++    aasdk::proto::enums::AudioFocusState::Enum audioFocusState;
++    if(type == aasdk::proto::enums::AudioFocusType::RELEASE)
++    {
++        audioFocusState = aasdk::proto::enums::AudioFocusState::LOSS;
++        tellGuidance(false);
++    }
++    else if(type == aasdk::proto::enums::AudioFocusType::GAIN)
++    {
++        audioFocusState = aasdk::proto::enums::AudioFocusState::GAIN;
++        tellGuidance(false);
++    }
++    else
++    {
++        audioFocusState = headUnitMediaActive ? aasdk::proto::enums::AudioFocusState::GAIN_TRANSIENT_GUIDANCE_ONLY
++                                              : aasdk::proto::enums::AudioFocusState::GAIN;
++        tellGuidance(true);
++    }
+ 
+     OPENAUTO_LOG(info) << "[AndroidAutoEntity] audio focus state: " << audioFocusState;
+ 
+-- 
+2.43.0
+

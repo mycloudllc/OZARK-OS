@@ -122,6 +122,9 @@ SRC_URI = " \
     file://0102-Settings-Update-a-Testing-channel.patch \
     file://0103-Settings-Restart-at-the-top-the-tiles-back-to-three-.patch \
     file://0104-Android-Auto-s-navigation-turns-the-radio-down-not-o.patch \
+    file://0105-Radio-turn-its-stream-down-with-wpctl-no-pactl-in-th.patch \
+    file://0106-Settings-the-tiles-see-through-over-a-background.patch \
+    file://0107-Radio-the-presets-across-the-whole-page.patch \
     file://trailcommand;subdir=git/plugins/launcher \
     file://lighting/common \
     file://lighting/interior_lighting \
@@ -270,7 +273,6 @@ RDEPENDS:${PN} += " \
 # server (with RDS)
 RADIO_RTLSDR = " \
     rtl-fm-streamer \
-    pulseaudio-misc \
     gstreamer1.0 \
     gstreamer1.0-plugins-good-soup \
     gstreamer1.0-plugins-good-wavparse \

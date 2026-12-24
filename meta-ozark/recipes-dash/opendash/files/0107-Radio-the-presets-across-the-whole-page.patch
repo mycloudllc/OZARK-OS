@@ -1,0 +1,169 @@
+From 2449680fcd954859991b97cc558c2c01457a9c6d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 19 Dec 2026 23:25:06 -0600
+Subject: [PATCH] Radio: the presets across the whole page
+
+The ten presets shared the bottom row with scan and play and were
+squeezed together. Scan sits under the left seek button and play under
+the right (as wide as them); the presets spread across the bottom.
+---
+ assets/stylesheets/dark.qss  |  6 ++---
+ assets/stylesheets/light.qss |  6 ++---
+ src/app/pages/media.cpp      | 43 +++++++++++++++++++++++-------------
+ 3 files changed, 34 insertions(+), 21 deletions(-)
+
+diff --git a/assets/stylesheets/dark.qss b/assets/stylesheets/dark.qss
+index 784eadb..9848237 100644
+--- a/assets/stylesheets/dark.qss
++++ b/assets/stylesheets/dark.qss
+@@ -533,7 +533,7 @@ QPushButton[radio="scan"] {
+     color: @md-on-surface-variant;
+     background-color: @md-surface-container-low;
+     border-radius: 18px;
+-    padding: 8px 16px;
++    padding: 0px;
+ }
+ 
+ QPushButton[radio="scan"]:checked {
+@@ -545,8 +545,8 @@ QPushButton[radio="play"] {
+     background-color: @md-primary;
+     color: @md-on-primary;
+     border: 0px;
+-    border-radius: 34px;
+-    padding: 0px 22px;
++    border-radius: 30px;
++    padding: 0px 8px;
+ }
+ 
+ QPushButton[radio="play"]:pressed {
+diff --git a/assets/stylesheets/light.qss b/assets/stylesheets/light.qss
+index 8218e61..353875b 100644
+--- a/assets/stylesheets/light.qss
++++ b/assets/stylesheets/light.qss
+@@ -533,7 +533,7 @@ QPushButton[radio="scan"] {
+     color: @md-on-surface-variant;
+     background-color: @md-surface-container-low;
+     border-radius: 18px;
+-    padding: 8px 16px;
++    padding: 0px;
+ }
+ 
+ QPushButton[radio="scan"]:checked {
+@@ -545,8 +545,8 @@ QPushButton[radio="play"] {
+     background-color: @md-primary;
+     color: @md-on-primary;
+     border: 0px;
+-    border-radius: 34px;
+-    padding: 0px 22px;
++    border-radius: 30px;
++    padding: 0px 8px;
+ }
+ 
+ QPushButton[radio="play"]:pressed {
+diff --git a/src/app/pages/media.cpp b/src/app/pages/media.cpp
+index bf3429f..9a7ae15 100644
+--- a/src/app/pages/media.cpp
++++ b/src/app/pages/media.cpp
+@@ -416,16 +416,29 @@ RadioPlayerTab::RadioPlayerTab(Arbiter &arbiter, QWidget *parent)
+     });
+ 
+     // Minimal: the station big in the middle with the band's scale under
+-    // it, seek on either side; band, presets and play along the bottom
++    // it, seek on either side with scan under the left and play under the
++    // right; the band and the presets across the bottom, the whole width
++    // for the presets (between scan and play they were squeezed together)
++    const double s = this->arbiter.layout().scale;
+     auto layout = new QVBoxLayout(this);
+     layout->addWidget(this->top_widget());
++    auto bottom = this->bottom_widget();
+     auto middle = new QHBoxLayout();
+-    middle->setSpacing(int(24 * this->arbiter.layout().scale));
+-    middle->addWidget(this->seek_button("chevron_left", -1), 0, Qt::AlignVCenter);
++    middle->setSpacing(int(24 * s));
++    auto side = [s](QWidget *seek, QWidget *control) {
++        auto column = new QVBoxLayout();
++        column->setSpacing(int(16 * s));
++        column->addStretch(1);
++        column->addWidget(seek, 0, Qt::AlignHCenter);
++        column->addWidget(control, 0, Qt::AlignHCenter);
++        column->addStretch(1);
++        return column;
++    };
++    middle->addLayout(side(this->seek_button("chevron_left", -1), this->scan_button));
+     middle->addWidget(this->station_widget(), 1);
+-    middle->addWidget(this->seek_button("chevron_right", 1), 0, Qt::AlignVCenter);
++    middle->addLayout(side(this->seek_button("chevron_right", 1), this->play_button));
+     layout->addLayout(middle, 1);
+-    layout->addWidget(this->bottom_widget());
++    layout->addWidget(bottom);
+ 
+     this->load_plugin();
+     const bool am = this->settings.value("Pages/Media/Radio/band", "fm").toString() == "am";
+@@ -905,7 +918,8 @@ void RadioPlayerTab::cancel_seek()
+     this->report();
+ }
+ 
+-// FM/AM, the presets as a row of numbers, and play
++// FM/AM and the presets across the page (scan and play: made here, placed
++// beside the station)
+ QWidget *RadioPlayerTab::bottom_widget()
+ {
+     const double s = this->arbiter.layout().scale;
+@@ -938,8 +952,9 @@ QWidget *RadioPlayerTab::bottom_widget()
+         return line;
+     };
+ 
+-    this->play_button->setFixedSize(int(148 * s), int(68 * s));
+-    this->play_button->setFont(this->arbiter.forge().font(16, true));
++    // As wide as the seek button it sits under
++    this->play_button->setFixedSize(int(96 * s), int(60 * s));
++    this->play_button->setFont(this->arbiter.forge().font(14, true));
+ 
+     // Scan: station to station, 5 seconds each, until tapped again (or a
+     // station is picked)
+@@ -947,6 +962,7 @@ QWidget *RadioPlayerTab::bottom_widget()
+     this->scan_button->setCheckable(true);
+     this->scan_button->setProperty("radio", "scan");
+     this->scan_button->setFont(this->arbiter.forge().font(12, true));
++    this->scan_button->setFixedSize(int(96 * s), int(48 * s));
+     connect(this->scan_button, &QPushButton::clicked, [this](bool checked) {
+         if (checked)
+             this->start_seek(1, true);
+@@ -954,15 +970,11 @@ QWidget *RadioPlayerTab::bottom_widget()
+             this->cancel_seek();
+     });
+ 
+-    layout->addStretch(1);
+-    layout->addWidget(this->scan_button);
++    // Scan and play go up beside the station (the page's layout)
+     layout->addLayout(band_row);
+     this->band_divider = divider();
+     layout->addWidget(this->band_divider);
+-    layout->addWidget(this->presets_widget());
+-    layout->addWidget(divider());
+-    layout->addWidget(this->play_button);
+-    layout->addStretch(1);
++    layout->addWidget(this->presets_widget(), 1);
+ 
+     return widget;
+ }
+@@ -1000,7 +1012,7 @@ QWidget *RadioPlayerTab::presets_widget()
+     auto widget = new QWidget(this);
+     auto layout = new QHBoxLayout(widget);
+     layout->setContentsMargins(0, 0, 0, 0);
+-    layout->setSpacing(int(4 * this->arbiter.layout().scale));
++    layout->setSpacing(int(8 * this->arbiter.layout().scale));
+ 
+     auto save = [this](int index) {
+         this->cancel_seek();
+@@ -1015,6 +1027,7 @@ QWidget *RadioPlayerTab::presets_widget()
+         button->setProperty("radio", "preset");
+         button->setFont(this->arbiter.forge().font(13));
+         button->setMinimumWidth(int(56 * this->arbiter.layout().scale));
++        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+         auto hold = new QTimer(button);
+         hold->setSingleShot(true);
+         hold->setInterval(800);
+-- 
+2.43.0
+

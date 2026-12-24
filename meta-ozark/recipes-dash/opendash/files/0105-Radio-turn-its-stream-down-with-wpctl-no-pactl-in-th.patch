@@ -1,0 +1,80 @@
+From 805c2515cd9586f58a9b79ed83722a1ee1550ca9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 19 Dec 2026 18:53:12 -0600
+Subject: [PATCH] Radio: turn its stream down with wpctl (no pactl in the
+ image)
+
+The image has PipeWire's tools but not pactl, so navigation didn't turn
+the radio down. Its node is found in pw-dump by the player's process and
+set with wpctl.
+---
+ plugins/radio/rtl_sdr/rtl_sdr.cpp | 29 +++++++++++++++++------------
+ plugins/radio/rtl_sdr/rtl_sdr.hpp |  2 +-
+ 2 files changed, 18 insertions(+), 13 deletions(-)
+
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.cpp b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+index 40566e5..b4c50b3 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.cpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.cpp
+@@ -190,8 +190,9 @@ void RtlSdr::signal(std::function<void(double quality, double power)> done)
+     this->call("GetSignal", QJsonArray(), id);
+ }
+ 
+-// The player's own stream turned down at once (pactl, by its process);
+-// the streamer is a second behind, too late for a voice
++// The player's own stream turned down at once (wpctl on its node, found in
++// pw-dump by the player's process); the streamer is a second behind, too
++// late for a voice
+ void RtlSdr::duck(int percent)
+ {
+     percent = qBound(0, percent, 100);
+@@ -206,19 +207,23 @@ void RtlSdr::apply_duck()
+     const qint64 pid = this->player.processId();
+     if (pid <= 0)
+         return;
+-    auto list = new QProcess(this);
+-    connect(list, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, list, pid] {
+-        list->deleteLater();
+-        const QString out = QString::fromUtf8(list->readAllStandardOutput());
+-        for (const QString &block : out.split("Sink Input #")) {
+-            if (!block.contains(QString("application.process.id = \"%1\"").arg(pid)))
++    auto dump = new QProcess(this);
++    connect(dump, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, dump, pid] {
++        dump->deleteLater();
++        const QJsonArray objects = QJsonDocument::fromJson(dump->readAllStandardOutput()).array();
++        for (const QJsonValue &value : objects) {
++            const QJsonObject object = value.toObject();
++            if (object.value("type").toString() != "PipeWire:Interface:Node")
+                 continue;
+-            const QString id = block.section('\n', 0, 0).trimmed();
+-            QProcess::startDetached("pactl", {"set-sink-input-volume", id, QString("%1%").arg(this->duck_percent)});
++            const QJsonObject props = object.value("info").toObject().value("props").toObject();
++            if (props.value("application.process.id").toVariant().toString() != QString::number(pid))
++                continue;
++            QProcess::startDetached("wpctl", {"set-volume", QString::number(object.value("id").toInt()),
++                                              QString::number(this->duck_percent / 100.0, 'f', 2)});
+         }
+     });
+-    connect(list, &QProcess::errorOccurred, list, &QObject::deleteLater);
+-    list->start("pactl", {"list", "sink-inputs"});
++    connect(dump, &QProcess::errorOccurred, dump, &QObject::deleteLater);
++    dump->start("pw-dump", QStringList());
+ }
+ 
+ void RtlSdr::mute(bool muted)
+diff --git a/plugins/radio/rtl_sdr/rtl_sdr.hpp b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+index ea5171d..db70809 100644
+--- a/plugins/radio/rtl_sdr/rtl_sdr.hpp
++++ b/plugins/radio/rtl_sdr/rtl_sdr.hpp
+@@ -58,7 +58,7 @@ class RtlSdr : public QObject, RadioPlugin {
+     bool playing = false;
+     bool muted = false;
+     int duck_percent = 100;
+-    // The player's stream volume (pactl), for duck()
++    // The player's stream volume (wpctl), for duck()
+     void apply_duck();
+     bool filter = true;
+     double tuner_gain = -1;
+-- 
+2.43.0
+

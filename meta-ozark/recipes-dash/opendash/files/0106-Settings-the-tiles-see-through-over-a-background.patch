@@ -1,0 +1,48 @@
+From 962e50d5d9ce630f4d43db41b3b18aa2e5b78323 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 19 Dec 2026 23:22:04 -0600
+Subject: [PATCH] Settings: the tiles see-through over a background
+
+The Settings tiles were drawn in their own solid colour, so the
+background didn't show through them as it does the cards. With a
+background they're 62% (pressed 85%), like the cards; it follows a
+change of background.
+---
+ src/app/pages/settings.cpp | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/src/app/pages/settings.cpp b/src/app/pages/settings.cpp
+index 5db518d..e960359 100644
+--- a/src/app/pages/settings.cpp
++++ b/src/app/pages/settings.cpp
+@@ -120,6 +120,7 @@ void SettingsPage::init()
+     connect(this, &QTabWidget::currentChanged, this, &SettingsPage::show_tab);
+     connect(&this->arbiter, &Arbiter::mode_changed, this, [this] { this->style_tiles(); });
+     connect(&this->arbiter, &Arbiter::color_changed, this, [this] { this->style_tiles(); });
++    connect(&this->arbiter, &Arbiter::background_changed, this, [this] { this->style_tiles(); });
+     this->style_tiles();
+     this->show_tab(0);
+     this->place_tab_strip();
+@@ -181,10 +182,18 @@ void SettingsPage::style_tiles()
+ {
+     const Md3 m = this->arbiter.theme().scheme();
+     const double scale = this->arbiter.layout().scale;
++    // With a background, see-through like the cards (62%), so it shows
++    // through them
++    const bool see_through = !this->arbiter.core().background.isEmpty();
++    auto rgba = [](QColor color, double alpha) {
++        return QString("rgba(%1, %2, %3, %4)").arg(color.red()).arg(color.green()).arg(color.blue()).arg(int(alpha * 255));
++    };
+     const QString sheet = QString(
+         "QPushButton { background-color: %1; border: none; border-radius: %3px; }"
+         "QPushButton:pressed { background-color: %2; }")
+-        .arg(m.surface_container_low.name(), m.surface_container_high.name()).arg(int(24 * scale));
++        .arg(rgba(m.surface_container_low, see_through ? 0.62 : 1.0),
++             rgba(m.surface_container_high, see_through ? 0.85 : 1.0))
++        .arg(int(24 * scale));
+     for (auto tile : this->tiles)
+         tile->setStyleSheet(sheet);
+     const int size = int(68 * scale), glyph = int(38 * scale);
+-- 
+2.43.0
+
